@@ -1,0 +1,37 @@
+{
+  "apiVersion": "iacstack.io/v1alpha1",
+  "kind": "IaCStack",
+  "metadata": {
+    "name": "lab-composite-ec2",
+    "namespace": "day2-operations",
+    "labels": {
+      "iacstack.io/service": "lab-composite",
+      "iacstack.io/team": "alpha",
+      "iacstack.io/environment": "sandbox"
+    }
+  },
+  "spec": {
+    "sourceRef": {
+      "repository": "https://github.com/iacstack/backstage-plugin-iacstack",
+      "path": "modules/ec2",
+      "version": "fb0aeeae07c927a66f3c948d83dcf71e348a285d"
+    },
+    "workflowRef": {
+      "name": "preview-ec2"
+    },
+    "lifecycle": {
+      "deletionPolicy": "Retain"
+    },
+    "inputs": {
+      "service": "lab-composite",
+      "size": "small",
+      "environment": "sandbox",
+      "owner": "alpha"
+    },
+    "dependsOn": [
+      {
+        "name": "lab-composite-network"
+      }
+    ]
+  }
+}
