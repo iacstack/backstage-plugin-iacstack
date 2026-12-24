@@ -44,6 +44,8 @@ These observations distinguish the [v0.5.0 release](https://github.com/iacstack/
 
 ## Release work in this repository
 
+The [Golden Path Builder](docs/golden-paths.md) covers the RFC-004 composition extension. Before joint promotion, validate the host Scaffolder task queue, protected review and explicit commit publication with two independent real users. Verify existing operations and GitOps proposals against the final controller SHA before extending the release mapping. Keep v0.5.0 compatibility and the separate development retry gate.
+
 Complete dual human approval and rejection trials, external onboarding, enterprise identity and host-portal upgrade checks, review dependency findings and validate package names with David. See [qualification](docs/qualification.md). No release automation is enabled.
 
 After both npm packages are actually public, verify install from a clean supported app, Apache-2.0 attribution, repository links, screenshots and frontend/backend documentation. With separate maintainer authorization, follow [Backstage Add to Directory](https://backstage.io/docs/plugins/add-to-directory/). Prepare one entry under `microsite/data/plugins/iacstack.yaml` in an upstream contribution. Include title, author, URL, one category, concise description, documentation, frontend npm name, date and only licensed icons. Run the upstream verification script and request review. No upstream submission is part of this integration.

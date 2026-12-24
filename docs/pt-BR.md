@@ -2,6 +2,16 @@
 
 O portal reúne o catálogo de serviços, a frota Kubernetes e as operações permitidas por identidade. A primeira entrega combina o frontend, o backend e o módulo Scaffolder. Os pacotes são candidatos locais. A publicação depende de revisão e autorização do mantenedor.
 
+## Golden Paths
+
+1. Registre o [template do Scaffolder](../examples/golden.yaml) e incorpore o [fragmento de configuração](../examples/golden-config.yaml) ao escopo do backend. A plataforma escolhe os tipos, aliases, origem, revisão imutável dos módulos, destinos e valores autorizados. Comece com `published: []`. O perfil de propostas usa a v0.5.0. No perfil experimental do controller, somente a mutação de retry foi liberada para teste.
+2. Conceda `iacstack.design` ao autor e `iacstack.consume` à squad em contas separadas. Ambos precisam de acesso à frota e credenciais Kubernetes individuais de leitura. O GitHub fica no backend. Proteja a branch, os templates, os diretórios de definições e os manifests com revisão humana independente.
+3. Em **Golden Paths**, o autor escolhe o destino e cria `commerce` na versão `v1`. Adiciona Network, EC2, RDS e Ansible, define nomes, marca dependências e escolhe os campos que a squad pode preencher com **Squad chooses**. Valores fixos e referências de segredo vêm de listas autorizadas. O plugin não lê nem resolve Secrets.
+4. **Preview files** mostra a [definição portátil](../blueprints/commerce/v1.yaml). **Submit for review** solicita um PR via Scaffolder. Após a revisão humana e o merge autorizado, a plataforma cadastra o SHA completo do commit revisado em `catalog.golden.published`. O plugin não aprova nem mescla PRs.
+5. A squad seleciona a versão, informa `orders`, tamanho médio, duas réplicas e backup ativo. Confere os [quatro YAMLs](../examples/golden/infra/golden/day2-operations) e solicita outro PR. O destino é `infra/<cluster>/<namespace>/`. O Argo CD sincroniza os manifests aprovados. O controller interpreta `dependsOn` e aplica sua governança. Um conflito exige consultar a tarefa, a branch e o PR existentes antes de reenviar.
+
+O [registro de desenvolvimento](golden-paths.md#development-verification) distingue o teste de interface e ação com fila e escrita GitHub simuladas da leitura real do commit e da sincronização no Kind. A revisão humana e a publicação efetiva do catálogo continuam pendentes. As prévias foram locais, sem provisionar AWS.
+
 ## Instalação em um portal existente
 
 1. Use Node 24.15 ou superior na linha 24.x. No checkout revisado, execute `npm ci --ignore-scripts`, `npm run build`, `npm run lint`, `npm test` e `npm pack --workspaces`.

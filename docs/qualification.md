@@ -2,6 +2,8 @@
 
 This page preserves the original v0.5.0 observations. See the [subsequent development matrix](retry.md#development-results) for the pinned controller retry, the repeated Kind suite, delivery-only technical decisions and the remaining gates. There has been no integrated promotion.
 
+The [Golden Path extension](golden-paths.md#development-verification) adds a six-scenario Kind and browser check with a separate deferred human review. Its final suite count includes the 21 automated checks from the retry development pass.
+
 **Decision: keep this candidate in review.** No npm publication, directory submission, merge or production deployment. The cases below are bounded integration results. An observed scenario does not certify every variant in the RFC.
 
 ## Environment and evidence boundary

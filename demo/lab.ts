@@ -101,8 +101,7 @@ export function labConfig() {
     }),
   );
 }
-export async function startLab() {
-  const scopes = labConfig();
+export async function startLab(scopes = labConfig()) {
   const app = express(),
     secret = randomUUID();
   app.use((req, res, next) => {

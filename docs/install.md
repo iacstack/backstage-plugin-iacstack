@@ -57,10 +57,14 @@ Merge [the example overlay](../examples/app-config.yaml) into **backend-only** c
 | retry | [Development only](retry.md). Detail, execution, requests, per-target runner attestation, get stack and get/create IaCStackRetryRequests. Keep separate from decide |
 | decide | detail, execution, artifact, review and get/create approvals. Human sign-in and fresh review required |
 | template | authorized template and environment, collision reads and a scoped GitHub integration |
+| design | [Golden Path author](golden-paths.md), allowed types and destination, reviewed Git publishing path |
+| consume | [Golden Path requester](golden-paths.md), approved Git commit, allowed fields, stack collision reads and GitOps proposal |
 
 All interactive users also need fleet. Runtime diagnostics require get on the named controller Deployment. Kubernetes self-review APIs and discovery must be available. Never bind a privileged account as fallback.
 
 ## Catalog and GitOps
+
+For Golden Paths also register [golden.yaml](../examples/golden.yaml), add the [scope fragment](../examples/golden-config.yaml) and follow the [publication procedure](golden-paths.md#author-review-and-publish). Keep author and requester identities separate. The GitHub integration needs read access to each explicitly approved definition. Golden Path proposals use the same released v0.5.0 profile as legacy templates. The controller development profile is limited to retry until the joint compatibility check.
 
 Register [instance.yaml](../examples/instance.yaml) and [environment.yaml](../examples/environment.yaml) as trusted Catalog locations in the default namespace. Example after copying both files to the backend working directory under examples:
 

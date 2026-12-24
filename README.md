@@ -12,6 +12,7 @@ Bring existing IaC Stack environments into Backstage. Request a single service o
 
 - **Fleet** aggregates the namespaces granted to the authenticated user. Filter by team, cluster, service, environment and operational state. Missing observations, failed connections and stale conditions remain visible.
 - **Infrastructure** attaches the same view to a configured Catalog entity. Select an allowed Software Template for a single EC2 request or a Network → EC2 and Database → Ansible blueprint. The Scaffolder action creates a new Git branch and PR. Git review and CD synchronization remain separate.
+- **[Golden Paths](docs/golden-paths.md)** lets platform authors compose reusable, versioned blueprints from approved templates. Squads choose a reviewed Git version, fill only exposed fields and preview every IaCStack YAML before submitting a separate GitOps proposal.
 - **Stack details** show status, workflow, source when publishable, governance, dependencies, individual requests and available history. Resolve steps and bounded text evidence on demand. Graph edges represent same-namespace `spec.dependsOn` only.
 - **Operations** can advance a pre-seeded reconcile slot, create a version-bound individual run, or submit a human decision for a reviewed managed gate. Only the controller and executor progress the operation. Approval does not grant or claim technical authorization.
 
