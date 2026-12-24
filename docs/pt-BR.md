@@ -5,7 +5,7 @@ O portal reúne o catálogo de serviços, a frota Kubernetes e as operações pe
 ## Golden Paths
 
 1. Registre o [template do Scaffolder](../examples/golden.yaml) e incorpore o [fragmento de configuração](../examples/golden-config.yaml) ao escopo do backend. A plataforma escolhe os tipos, aliases, origem, revisão imutável dos módulos, destinos e valores autorizados. Comece com `published: []`. O perfil de propostas usa a v0.5.0. No perfil experimental do controller, somente a mutação de retry foi liberada para teste.
-2. Conceda `iacstack.design` ao autor e `iacstack.consume` à squad em contas separadas. Ambos precisam de acesso à frota e credenciais Kubernetes individuais de leitura. O GitHub fica no backend. Proteja a branch, os templates, os diretórios de definições e os manifests com revisão humana independente.
+2. Conceda `iacstack.design` ao autor e `iacstack.consume` à squad em contas separadas. Ambos precisam de acesso à frota e credenciais Kubernetes individuais de leitura. As credenciais do SCM ficam no backend. Proteja a branch, os templates, os diretórios de definições e os manifests com revisão humana independente.
 3. Em **Golden Paths**, o autor escolhe o destino e cria `commerce` na versão `v1`. Adiciona Network, EC2, RDS e Ansible, define nomes, marca dependências e escolhe os campos que a squad pode preencher com **Squad chooses**. Valores fixos e referências de segredo vêm de listas autorizadas. O plugin não lê nem resolve Secrets.
 4. **Preview files** mostra a [definição portátil](../blueprints/commerce/v1.yaml). **Submit for review** solicita um PR via Scaffolder. Após a revisão humana e o merge autorizado, a plataforma cadastra o SHA completo do commit revisado em `catalog.golden.published`. O plugin não aprova nem mescla PRs.
 5. A squad seleciona a versão, informa `orders`, tamanho médio, duas réplicas e backup ativo. Confere os [quatro YAMLs](../examples/golden/infra/golden/day2-operations) e solicita outro PR. O destino é `infra/<cluster>/<namespace>/`. O Argo CD sincroniza os manifests aprovados. O controller interpreta `dependsOn` e aplica sua governança. Um conflito exige consultar a tarefa, a branch e o PR existentes antes de reenviar.
@@ -24,7 +24,7 @@ backend.add(import('@iacstack/backstage-plugin-iacstack-backend/scaffolder'));
 ```
 
 4. Adapte [a configuração de exemplo](../examples/app-config.yaml) no backend. Use um namespace por domínio de autorização, referências canônicas de entidades, endereços HTTPS confiáveis e arquivos montados com tokens rotativos. Cada usuário precisa de identidade Kubernetes exclusiva. O backend confere o subject efetivo. O administrador atesta a versão do runner e o suporte à autorização técnica antes de cadastrar cada alvo. A tabela de [permissões e RBAC](install.md#authorization) especifica os verbos por recurso. Não entregue tokens de Kubernetes às squads. Bloqueie contas de automação e exija autenticação humana forte para decisões.
-5. Registre [a instância](../examples/instance.yaml) e [o ambiente](../examples/environment.yaml) como Software Templates confiáveis no namespace default do catálogo. Configure a integração GitHub, a revisão obrigatória, os aliases, o módulo fixado por commit e o caminho GitOps. Restrinja quem pode criar templates ou usar ações genéricas do SCM. Proteja a branch de destino. Habilite a integração do Argo Server apenas em modo client com TLS e saídas sanitizadas.
+5. Registre [a instância](../examples/instance.yaml) e [o ambiente](../examples/environment.yaml) como Software Templates confiáveis no namespace default do catálogo. Configure a [integração do SCM](scm.md), a revisão obrigatória, os aliases, o módulo fixado por commit e o caminho GitOps. Restrinja quem pode criar templates ou usar ações genéricas do SCM. Proteja a branch de destino. Habilite a integração do Argo Server apenas em modo client com TLS e saídas sanitizadas.
 
 ## Jornada de exemplo
 
@@ -36,3 +36,11 @@ backend.add(import('@iacstack/backstage-plugin-iacstack-backend/scaffolder'));
 - Em **Governance**, apenas o aprovador humano pode conferir o resumo permitido, a tentativa, o ID do plano, o prazo e os campos exigidos. Rejeitar dispensa CHG. A autorização técnica e o claim são posteriores à aprovação. Uma suspensão nativa não libera esse fluxo.
 
 O [laboratório](lab.md) usa apenas Kind e exemplos locais. Confira as [evidências e lacunas](qualification.md) e o [roadmap](../ROADMAP.md) antes de habilitar escrita. Para remover, retire os registros, pacotes e permissões da integração. Preserve stacks, workflows, CRDs e vínculos de state.
+
+## GitHub e GitLab
+
+No backend, associe cada destino a uma integração Backstage autorizada. Em `catalog`, configure `provider: gitlab` e `host: gitlab.example.org` ou `provider: github` e o host do GitHub. Omitir os dois preserva github.com. O administrador define dono, repositório, branch protegida, módulo e revisão. Para um módulo no host alternativo inclua também o domínio em `sourceHosts`. Consulte [os exemplos e as restrições](scm.md).
+
+Registre somente os templates confiáveis. A plataforma propõe uma versão pelo Builder. Depois da revisão independente e do merge, o administrador fixa o SHA aprovado. A squad preenche os campos expostos e revisa cada YAML antes de enviar uma nova proposta. Acesse a tarefa do Scaffolder para obter o link do PR ou MR. Em caso de interrupção, confira a branch e a tarefa antes de reenviar. Mantenha a aprovação humana e a validação da revisão final no servidor Git.
+
+A escrita Git foi exercitada com transporte simulado. A leitura pública fixada no GitHub e a sincronização no Kind são verificações separadas. Bitbucket Cloud, Bitbucket Server e Azure DevOps ficam indisponíveis nas versões examinadas.

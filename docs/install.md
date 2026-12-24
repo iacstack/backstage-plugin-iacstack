@@ -56,7 +56,7 @@ Merge [the example overlay](../examples/app-config.yaml) into **backend-only** c
 | run | detail and requests plus get/create RunRequests. Require target inventory for every overridable input |
 | retry | [Development only](retry.md). Detail, execution, requests, per-target runner attestation, get stack and get/create IaCStackRetryRequests. Keep separate from decide |
 | decide | detail, execution, artifact, review and get/create approvals. Human sign-in and fresh review required |
-| template | authorized template and environment, collision reads and a scoped GitHub integration |
+| template | authorized template and environment, collision reads and a scoped SCM integration |
 | design | [Golden Path author](golden-paths.md), allowed types and destination, reviewed Git publishing path |
 | consume | [Golden Path requester](golden-paths.md), approved Git commit, allowed fields, stack collision reads and GitOps proposal |
 
@@ -64,7 +64,7 @@ All interactive users also need fleet. Runtime diagnostics require get on the na
 
 ## Catalog and GitOps
 
-For Golden Paths also register [golden.yaml](../examples/golden.yaml), add the [scope fragment](../examples/golden-config.yaml) and follow the [publication procedure](golden-paths.md#author-review-and-publish). Keep author and requester identities separate. The GitHub integration needs read access to each explicitly approved definition. Golden Path proposals use the same released v0.5.0 profile as legacy templates. The controller development profile is limited to retry until the joint compatibility check.
+For Golden Paths also register [golden.yaml](../examples/golden.yaml), add the [scope fragment](../examples/golden-config.yaml) and follow the [publication procedure](golden-paths.md#author-review-and-publish). Keep author and requester identities separate. The selected SCM integration needs read access to each explicitly approved definition. Golden Path proposals use the same released v0.5.0 profile as legacy templates. The controller development profile is limited to retry until the joint compatibility check.
 
 Register [instance.yaml](../examples/instance.yaml) and [environment.yaml](../examples/environment.yaml) as trusted Catalog locations in the default namespace. Example after copying both files to the backend working directory under examples:
 
@@ -75,7 +75,7 @@ catalog:
     - {type: file, target: ./examples/environment.yaml, rules: [{allow: [Template]}]}
 ```
 
-Configure the existing Backstage GitHub integration for github.com with repository-limited contents and pull-request write access. Require branch protection, review and directory ownership. Deny bypass and auto-merge for the bot. Bind each user and environment to one destination. The form accepts service name, environment and size. The action checks the authenticated initiator, trusted template ref, scope and collisions. It writes JSON Kubernetes manifests under `infra/<cluster>/<namespace>/` on a new deterministic branch. A pre-existing branch, path or stack stops the action. Inspect existing refs and PRs after uncertain delivery. Record the returned PR link, expected stacks and task ID. For durable changes use normal Git review.
+Configure the [Backstage SCM integration and trusted publisher](scm.md) for the approved host with repository-limited contents and PR or MR permissions. Require branch protection, review and directory ownership. Deny bypass and auto-merge for the bot. Bind each user and environment to one destination. The form accepts service name, environment and size. The action checks the authenticated initiator, trusted template ref, scope and collisions. It writes JSON Kubernetes manifests under `infra/<cluster>/<namespace>/` on a new deterministic branch. A pre-existing branch, path or stack stops the action. Inspect existing refs and review requests after uncertain delivery. Record the returned review link, expected stacks and task ID. For durable changes use normal Git review.
 
 Pre-register each workflow alias and corresponding modules under `modules/{network,ec2,database,ansible}`. Supply explicit input mappings and a separate, authorized output exchange in your workflows as needed. No output passes implicitly across a dependency. Configure CD for reviewed commits only. Tasks, PRs, sync, controller acceptance and infrastructure outcomes are separate events. No SCM polling or automatic rollback is implied.
 
