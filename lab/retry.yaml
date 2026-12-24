@@ -18,7 +18,7 @@ spec:
             template: preview
     - name: preflight
       container:
-        image: localhost/iacstack-backstage-v1-retry-cli:39539fc
+        image: localhost/iacstack-backstage-v1-retry-cli:af0d649
         imagePullPolicy: Never
         command: [bash, -ec, '[[ "$WORKFLOW" != *-1 ]]']
         env:
@@ -30,7 +30,7 @@ spec:
             globalName: execution-binding
             valueFrom: {path: /tmp/resolved-source}
       script:
-        image: localhost/iacstack-backstage-v1-retry-cli:39539fc
+        image: localhost/iacstack-backstage-v1-retry-cli:af0d649
         imagePullPolicy: Never
         command: [bash]
         env:
@@ -46,7 +46,7 @@ spec:
             globalName: execution-result
             valueFrom: {path: /tmp/execution-result}
       script:
-        image: localhost/iacstack-backstage-v1-retry-cli:39539fc
+        image: localhost/iacstack-backstage-v1-retry-cli:af0d649
         imagePullPolicy: Never
         command: [bash]
         env:

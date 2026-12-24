@@ -124,6 +124,11 @@ async function main() {
           await lab.drive(page, url, dir);
           return;
         }
+        if (process.env.RETRY_LAB === '1' && process.env.RETRY_ONLY === '1') {
+          await retryBrowser(page, url, dir, lab.api);
+          console.log('PASS focused retry UI');
+          return;
+        }
         if (process.env.RETRY_LAB === '1' && process.env.RETRY_READBACK === '1') {
           await page.setViewportSize({ width: 390, height: 915 });
           await page.getByLabel('Search stacks').fill('retry-ui');

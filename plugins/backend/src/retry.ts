@@ -16,7 +16,7 @@ import {
 import { authorized, Client, permit, retryKind, retryResource } from './access';
 
 // Mirror encoding/json.Marshal on the unstructured data used by execution.RetrySpec
-// at 39539fc. Sort UTF-8 bytes (even integer-like map keys), keep nulls and
+// at af0d649. Sort UTF-8 bytes (even integer-like map keys), keep nulls and
 // escape HTML separators. Refuse lossy integers or malformed Unicode.
 function wire(v: unknown): string {
   if (Array.isArray(v)) return '[' + v.map(wire).join(',') + ']';
@@ -77,6 +77,9 @@ export function retrySpec(s: Stack, raw: unknown, allowed: Record<string, string
     ref = stackRef(s);
   requireThat(
     x?.retryEligible === true &&
+      x.closure === 'Confirmed' &&
+      x.finishedAt &&
+      !x.observationEndedAt &&
       x.retryBlockedReason === undefined &&
       i &&
       !s.metadata.deletionTimestamp &&
@@ -121,6 +124,7 @@ export function retryIdentity(spec: z.infer<typeof schema>) {
   return retryConfirmation.parse({ ...z.object(identity).parse(spec), binding: retryDigest(spec) });
 }
 const status = z.object({
+  closure: z.string().optional().catch('Unknown'),
   observedGeneration: sequence.optional(),
   phase: z.string().optional(),
   reason: z.string().optional(),
@@ -167,6 +171,7 @@ export async function readRetry(
   const observed =
     t?.observedGeneration === m.generation &&
     t?.phase &&
+    (t.phase !== 'Succeeded' || t.closure === 'Confirmed') &&
     ['Accepted', 'Running', 'Succeeded', 'Failed', 'Rejected', 'Blocked'].includes(t.phase);
   return {
     name,

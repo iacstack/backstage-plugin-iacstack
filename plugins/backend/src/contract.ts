@@ -60,6 +60,8 @@ const gate = z.object({
 });
 const binding = z.object({ name: dns, uid: id, baseIntentHash: digest, overridesHash: digest });
 const execution = z.object({
+  closure: z.string().optional().catch('Unknown'),
+  observationEndedAt: timestamp.optional(),
   retryEligible: z.boolean().optional().catch(undefined),
   retryBlockedReason: z.string().max(96).optional().catch('EvidenceUnavailable'),
   retryRequest: z.object({ name: dns, uid: id }).optional().catch(undefined),

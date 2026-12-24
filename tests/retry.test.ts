@@ -36,6 +36,7 @@ const run = {
   attempt: 0,
   sequence: 4,
   retryEligible: true,
+  closure: 'Confirmed',
   finishedAt: '2026-02-02T00:00:00Z',
   reason: 'ExecutionFailed',
   result: 'Failed',
@@ -324,4 +325,21 @@ test('Requests panel shows the precise failed attempt or the controller reason; 
   assert.doesNotMatch(show(retry), /instance_id|resolvedSource|<input/);
   for (const v of ['v0.5.0', undefined] as const)
     assert.doesNotMatch(show(await retryView(fixture().c, s, run, v)), /button/);
+});
+test('the pinned retry profile refuses missing, active or uncertain closure even if a stale eligible flag remains', async () => {
+  for (const changes of [
+    { closure: undefined },
+    { closure: 'Active' },
+    { closure: 'Unknown' },
+    { closure: 'Future' },
+    { finishedAt: undefined },
+    { observationEndedAt: run.finishedAt },
+  ]) {
+    const x = { ...run, ...changes };
+    const candidate = stackSchema.parse({ ...raw, status: { execution: x } });
+    assert.throws(() => retrySpec(candidate, x, values));
+    const { c, creates } = fixture();
+    assert.notEqual((await retryView(c, candidate, x, 'retry-preview')).state, 'Eligible');
+    assert.equal(creates.length, 0);
+  }
 });

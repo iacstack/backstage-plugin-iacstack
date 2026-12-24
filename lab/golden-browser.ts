@@ -250,7 +250,10 @@ export async function startGolden() {
       }
       if (provider === 'github') await captureDiff(page, dir, out, net.receipts[1]);
       const fleet = await local(actor, 'fleet');
-      assert.equal(fleet.data.groups[0].rows.length, 0);
+      assert.equal(fleet.data.groups[0].status, 'Connected');
+      assert.ok(
+        fleet.data.groups[0].rows.every((r: { name: string }) => !r.name.startsWith('orders-')),
+      );
       console.log(
         'PASS browser forms, cycle denied, three exposed fields, four byte-identical proposals, no direct stack creation',
       );

@@ -366,7 +366,7 @@ export async function authorized(c: Client, verb: string, resource: string, name
     return false;
   }
 }
-export const retryRevision = '39539fc45fab413bbf6b64b2ef5909c80e5d18f1';
+export const retryRevision = 'af0d649836f501a9d2e931a20eec309da84dc689';
 export const retryResource = 'iacstackretryrequests';
 export const retryKind = 'IaCStackRetryRequest';
 export async function compatible(c: Client) {
