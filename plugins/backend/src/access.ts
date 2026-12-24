@@ -124,7 +124,9 @@ export const settings = z
     const scopes = new Set<string>(),
       bindings = new Map<string, string>();
     const authors = new Set<string>(),
-      requesters = new Set<string>();
+      requesters = new Set<string>(),
+      reviewers = new Set<string>(),
+      operators = new Set<string>();
     for (const s of items) {
       const key = s.cluster + '/' + s.namespace;
       const duplicate = () =>
@@ -157,11 +159,12 @@ export const settings = z
         const id = s.api + '/' + g.identity;
         if (bindings.has(id) && bindings.get(id) !== g.user) duplicate();
         bindings.set(id, g.user);
+        if (g.actions.includes('decide')) reviewers.add(g.user);
+        if (g.actions.some((v) => v === 'run' || v === 'retry' || v === 'reconcile'))
+          operators.add(g.user);
         if (
-          g.actions.includes('decide') &&
-          g.actions.some((a) =>
-            ['run', 'retry', 'template', 'reconcile', 'design', 'consume'].includes(a),
-          )
+          reviewers.has(g.user) &&
+          (operators.has(g.user) || authors.has(g.user) || requesters.has(g.user))
         )
           duplicate();
       }
@@ -195,9 +198,18 @@ export type Call = (
 ) => Promise<unknown>;
 
 // Fixed HTTPS origins only. No redirects, raw provider errors or unbounded reads.
-export function connection(base: string, token: string, ca?: Buffer): Call {
+export function connection(base: string, token: string, ca?: Buffer, signal?: AbortSignal): Call {
   return async (path, method = 'GET', body, plain = false) => {
-    requireThat(path.startsWith('/') && new URL(path, base).origin === base, 400, 'InvalidInput');
+    const url = new URL(path, base);
+    requireThat(
+      path.startsWith('/') &&
+        url.origin === base &&
+        url.pathname === path.split('?')[0] &&
+        !/%|\\/.test(url.pathname) &&
+        !url.hash,
+      400,
+      'InvalidInput',
+    );
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 5500);
     try {
@@ -208,7 +220,7 @@ export function connection(base: string, token: string, ca?: Buffer): Call {
           {
             method,
             ca,
-            signal: controller.signal,
+            signal: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal,
             headers: {
               'User-Agent': 'iacstack-backstage',
               Authorization: 'Bearer ' + token,
@@ -241,8 +253,10 @@ export function connection(base: string, token: string, ca?: Buffer): Call {
             res.on('data', (chunk: Buffer) => {
               bytes += chunk.length;
               if (bytes > (plain ? 256 * 1024 : 8 * 1024 * 1024)) {
+                reject(
+                  plain ? new Failure(413, 'EvidenceTooLarge') : new Failure(503, 'Unavailable'),
+                );
                 res.destroy();
-                fail();
               } else chunks.push(chunk);
             });
             res.on('error', fail);
@@ -292,10 +306,11 @@ export async function list(call: Call, path: string, selector?: string) {
   }
   return { items, partial: !!cursor };
 }
-export async function client(a: Access) {
+export async function client(a: Access, signal?: AbortSignal) {
   const { scope: s, grant: g } = a;
   const token = readFileSync(g.tokenFile, 'utf8').trim();
-  const call = connection(s.api, token, s.caFile ? readFileSync(s.caFile) : undefined);
+  permit(token.length > 0 && !/\s/.test(token));
+  const call = connection(s.api, token, s.caFile ? readFileSync(s.caFile) : undefined, signal);
   const who = z
     .object({
       status: z.object({
@@ -314,7 +329,7 @@ export async function client(a: Access) {
     call,
     base: prefix(s.namespace),
     argo: s.argo
-      ? connection(s.argo, token, s.argoCaFile ? readFileSync(s.argoCaFile) : undefined)
+      ? connection(s.argo, token, s.argoCaFile ? readFileSync(s.argoCaFile) : undefined, signal)
       : undefined,
   };
 }

@@ -1,99 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { review } from '../plugins/backend/src/evidence';
+import { review, evidence } from '../plugins/backend/src/evidence';
 import { currentGate } from '../plugins/backend/src/commands';
-import { apiVersion, stackSchema, hash } from '../plugins/backend/src/contract';
+import { stack, workflow, planID, pod } from './evidence-fixture';
 import { Client } from '../plugins/backend/src/access';
 
-const intent = {
-  namespace: 'ops',
-  uid: 's',
-  stack: 'agent',
-  generation: 1,
-  operation: 'apply',
-  inputs: { instance_id: 'local-a' },
-};
-const planID = 'a'.repeat(64),
-  intentHash = 'b'.repeat(64);
-const gate = {
-  intentHash,
-  workflow: 'wf',
-  artifact: 'review',
-  planID,
-  expiresAt: '2099-01-01T00:00:00Z',
-};
-const value = JSON.stringify(gate);
-const metadata = {
-  namespace: 'ops',
-  name: 'agent',
-  uid: 's',
-  generation: 1,
-  resourceVersion: '13',
-};
-const stack = stackSchema.parse({
-  apiVersion,
-  kind: 'IaCStack',
-  metadata,
-  spec: { workflowRef: { name: 'manual' }, sourceRef: { repository: 'demo', path: 'test' } },
-  status: {
-    execution: {
-      intent,
-      intentHash,
-      workflow: 'wf',
-      workflowUID: 'w',
-      phase: 'Waiting',
-      approvalState: 'Pending',
-      integration: {
-        namespace: 'ops',
-        approvalRequest: 'decision',
-        templateRef: 'trusted',
-        serviceAccountName: 'runner',
-      },
-      approval: {
-        ...gate,
-        workflowUID: 'w',
-        nodeID: 'wait',
-        artifactNodeID: 'plan',
-        pending: true,
-        recordName: 'approval-' + hash(['s', 'w', 'wait', planID]),
-      },
-    },
-  },
-});
-const workflow = {
-  metadata: {
-    ...metadata,
-    uid: 'w',
-    name: 'wf',
-    labels: {
-      'iacstack.io/stack-uid': 's',
-      'iacstack.io/workflow': 'iacstack',
-      'iacstack.io/stack-namespace': 'ops',
-      'iacstack.io/stack-name': 'agent',
-    },
-  },
-  spec: {
-    workflowTemplateRef: { name: 'trusted' },
-    serviceAccountName: 'runner',
-    arguments: {
-      parameters: [
-        { name: 'intent', value: JSON.stringify({ intent, intentHash, workflow: 'wf' }) },
-      ],
-    },
-  },
-  status: {
-    outputs: { parameters: [{ name: 'decision', value }] },
-    nodes: {
-      wait: {
-        id: 'wait',
-        type: 'Suspend',
-        phase: 'Running',
-        inputs: { parameters: [{ name: 'iacstack-approval-request', value }] },
-      },
-      plan: { id: 'plan', type: 'Pod', outputs: { artifacts: [{ name: 'review' }] } },
-    },
-  },
-};
 const client = {
   grant: {
     user: 'user:default/reviewer',
@@ -143,4 +54,68 @@ test('managed review binds published output, exact node, actor, bytes and Workfl
     /Stale/,
   );
   await assert.rejects(review({ ...client, call: async () => replacement }, stack, gate), /Stale/);
+});
+
+function published(text: string, after = pod, w = workflow): Client {
+  return {
+    ...client,
+    scope: { ...client.scope, publishedLogs: ['published'] },
+    call: async (path) => {
+      if (path.includes('/workflows/')) return w;
+      if (path.includes('/pods?')) return { items: [pod], metadata: {} };
+      if (path.endsWith('/plan-pod')) return after;
+      assert.match(path, /\/plan-pod\/log\?container=main&tailLines=161&limitBytes=49153$/);
+      return text;
+    },
+    argo: async () => text,
+  };
+}
+const read = (c: Client, name?: string) => evidence(c, stack, 'w', 'plan', name);
+test('log limits retain complete lines, explicitly flag truncation and refuse oversized artifacts', async () => {
+  const lines = 'line\n'.repeat(160);
+  assert.deepEqual(await read(published(lines)), { content: lines, truncated: false });
+  assert.deepEqual(await read(published('first\n' + lines)), { content: lines, truncated: true });
+  assert.deepEqual(await read(published('safe\n' + 'á'.repeat(24574))), {
+    content: 'safe\n',
+    truncated: true,
+  });
+  await assert.rejects(read(published('x'.repeat(256 * 1024 + 1)), 'review'), /EvidenceTooLarge/);
+});
+test('publication markers reject complete evidence without reflecting synthetic content', async () => {
+  for (const marker of [
+    'token=',
+    '"secret":',
+    '<img onerror=',
+    '\x1b',
+    '\u202e',
+    'glpat-',
+    'Bearer ',
+    'https://demo:pass@example.com/',
+    'X-Amz-Signature=',
+    '-----BEGIN ',
+  ]) {
+    for (const file of [undefined, 'review'])
+      await assert.rejects(
+        read(published(marker + 'SYNTHETIC_CANARY'), file),
+        (e) => e instanceof Error && e.message === 'Unsupported',
+      );
+  }
+});
+test('scope, node, workflow, artifact ambiguity, pod replacement and owner races fail closed', async () => {
+  const c = published('OK');
+  await assert.rejects(read({ ...c, scope: { ...c.scope, workflowNamespaces: ['elsewhere'] } }));
+  await assert.rejects(read({ ...c, scope: { ...c.scope, publishedLogs: [] } }));
+  await assert.rejects(read(c, 'private'));
+  await assert.rejects(evidence(c, stack, 'w', 'other', 'review'));
+  const replacement = structuredClone(pod);
+  replacement.metadata.uid = 'new';
+  await assert.rejects(read(published('OK', replacement)), /Stale/);
+  const changed = structuredClone(pod);
+  changed.metadata.ownerReferences[0].uid = 'other';
+  await assert.rejects(read(published('OK', changed)), /Stale/);
+  const w = structuredClone(workflow);
+  w.status.nodes.plan.outputs.artifacts.push({ name: 'review' });
+  await assert.rejects(read(published('OK', pod, w), 'review'), /Stale/);
+  w.metadata.namespace = 'other';
+  await assert.rejects(read(published('OK', pod, w)), /Stale/);
 });

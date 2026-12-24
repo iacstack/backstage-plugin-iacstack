@@ -1,9 +1,10 @@
+import { checkAudit } from './assert-audit';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { startLab } from '../demo/lab';
 async function verify() {
-  const { api, stop } = await startLab();
+  const { api, stop, audits } = await startLab();
   try {
     const read = async (path: string, user = 'operator') => {
       const res = await api(user, path);
@@ -42,6 +43,8 @@ async function verify() {
     const submitted = await api('alpha', base + 'commands', run);
     console.log('run', submitted.status, submitted.data.state ?? submitted.data.error);
     assert.equal(submitted.status, 200);
+    checkAudit(audits, submitted, 'alpha', 'run', 'local-day2');
+    assert.ok(audits.some((e) => e.actor === 'user:default/reviewer' && e.outcome === 'Forbidden'));
     for (let i = 0; i < 90; i++) {
       await sleep(2000);
       const r = (await read(base + 'requests')).requests.find(
@@ -77,6 +80,13 @@ async function verify() {
           api('operator', base + 'commands', command),
         ]);
         assert.deepEqual(results.map((v) => v.status).sort(), [200, 409]);
+        checkAudit(
+          audits,
+          results.find((r) => r.status === 200)!,
+          'operator',
+          'reconcile',
+          'local-day2',
+        );
         for (let j = 0; j < 90; j++) {
           await sleep(2000);
           const current = await read(base + 'status');

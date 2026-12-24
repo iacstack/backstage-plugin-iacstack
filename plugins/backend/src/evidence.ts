@@ -1,5 +1,16 @@
 import { z } from 'zod';
-import { code, digest, dns, hash, label, metadata, requireThat, Stack, summary } from './contract';
+import {
+  code,
+  digest,
+  dns,
+  hash,
+  label,
+  metadata,
+  requireThat,
+  Stack,
+  summary,
+  Failure,
+} from './contract';
 import { Client, list, permit, supported } from './access';
 
 const params = z.object({
@@ -182,9 +193,10 @@ export async function steps(c: Client, s: Stack, uid: string) {
 }
 function safeText(raw: unknown) {
   const content = z.string().min(1).parse(raw);
+  if (Buffer.byteLength(content) > 256 * 1024) throw new Failure(413, 'EvidenceTooLarge');
   // Publication is opt-in. Refuse the entire payload on sensitive or active markers.
   supported(
-    !/[\x00-\x08\x0b-\x1f\x7f\u202a-\u202e\u2066-\u2069\ufffd]|<\s*(?:!doctype|html|script|iframe|svg)|-----BEGIN|bearer\s|(?:password|secret|access.?key|authorization|token|private.?key|tfstate|X-Amz-Signature)["']?\s*[:=]|AKIA[A-Z0-9]{16}|eyJ[\w-]+\.[\w-]+\./i.test(
+    !/[\x00-\x08\x0b-\x1f\x7f\u202a-\u202e\u2066-\u2069\ufffd]|<\s*(?:!doctype|html|script|iframe|svg|img|object|embed)|-----BEGIN|bearer\s|(?:password|secret|access.?key|api.?key|authorization|token|private.?key|tfstate|X-Amz-Signature)["']?\s*[:=]|(?:AKIA|ASIA)[A-Z0-9]{16}|eyJ[\w-]+\.[\w-]+\.|(?:gh[pousr]_|github_pat_|glpat-)[\w-]{12,}|https?:\/\/[^\s/]+:[^\s/]+@/i.test(
       content,
     ),
   );
@@ -232,7 +244,8 @@ export async function evidence(c: Client, s: Stack, uid: string, id: string, nam
     m = w.metadata,
     n = w.status.nodes?.[id];
   requireThat(n?.id === id);
-  let content;
+  let content,
+    truncated = false;
   if (name) content = await artifact(c, w, id, name);
   else {
     permit(
@@ -253,17 +266,28 @@ export async function evidence(c: Client, s: Stack, uid: string, id: string, nam
     const path = base + '/' + pods[0].metadata.name;
     content = safeText(
       await c.call(
-        path + '/log?container=main&tailLines=160&limitBytes=49152',
+        path + '/log?container=main&tailLines=161&limitBytes=49153',
         'GET',
         undefined,
         true,
       ),
     );
+    // Ask for one extra byte and line. Do not expose partial UTF-8 or a cut line.
+    if (Buffer.byteLength(content) > 49152) {
+      const bytes = Buffer.from(content).subarray(0, 49152);
+      content = bytes.subarray(0, bytes.lastIndexOf(10) + 1).toString('utf8');
+      truncated = true;
+    }
+    const lines = content.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+    if (lines.length > 160) {
+      content = lines.slice(-160).join('');
+      truncated = true;
+    }
     const after = pod.parse(await c.call(path));
     requireThat(belongs(after) && after.metadata.uid === pods[0].metadata.uid);
   }
   requireThat((await workflow(c, s, uid)).metadata.resourceVersion === m.resourceVersion);
-  return { content };
+  return { content, truncated };
 }
 export type Gate = NonNullable<NonNullable<Stack['status']['execution']>['approval']>;
 export async function review(c: Client, s: Stack, g: Gate) {

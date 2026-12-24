@@ -102,6 +102,7 @@ export function labConfig() {
   );
 }
 export async function startLab(scopes = labConfig()) {
+  const audits: Record<string, unknown>[] = [];
   const app = express(),
     secret = randomUUID();
   app.use((req, res, next) => {
@@ -121,6 +122,22 @@ export async function startLab(scopes = labConfig()) {
   const backend = createSpecializedBackend({
     defaultServiceFactories: [
       http,
+      createServiceFactory({
+        service: coreServices.auditor,
+        deps: {},
+        factory: () => ({
+          async createEvent({ meta }) {
+            return {
+              async success(options) {
+                audits.push({ ...meta, ...options?.meta, outcome: 'submitted' });
+              },
+              async fail(options) {
+                audits.push({ ...meta, ...options.meta, outcome: options.error.message });
+              },
+            };
+          },
+        }),
+      }),
       mockServices.lifecycle.factory(),
       mockServices.rootLifecycle.factory(),
       mockServices.rootLogger.factory(),
@@ -141,7 +158,7 @@ export async function startLab(scopes = labConfig()) {
   const addr = server.address();
   if (!addr || typeof addr === 'string' || addr.address !== '127.0.0.1')
     throw Error('Loopback required');
-  async function api(user: string, path: string, body?: unknown) {
+  async function api(user: string, path: string, body?: unknown, signal?: AbortSignal) {
     const response = await fetch('http://127.0.0.1:' + addr.port + '/api/iacstack/v1/' + path, {
       headers: {
         'X-Lab': secret,
@@ -149,12 +166,18 @@ export async function startLab(scopes = labConfig()) {
         'Content-Type': 'application/json',
         'X-Iacstack-Action': 'confirm',
       },
+      signal,
       ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}),
     });
-    return { status: response.status, data: await response.json() };
+    return {
+      status: response.status,
+      data: await response.json(),
+      correlation: response.headers.get('x-request-id'),
+    };
   }
   return {
     api,
+    audits,
     stop: () => {
       server.close();
       return backend.stop();

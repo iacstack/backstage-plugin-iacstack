@@ -1,4 +1,6 @@
 import express, { Request } from 'express';
+import type { AuditorService } from '@backstage/backend-plugin-api';
+import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import {
   Access,
@@ -30,6 +32,7 @@ import {
   snapshot,
   currentGate,
   execute,
+  input,
   options,
   runSpec,
   target,
@@ -308,7 +311,11 @@ const params = z.object({
   ]),
 });
 type Principal = { user: string; access: Access[] };
-export function router(authenticate: (req: Request) => Promise<Principal>, repo: Repository) {
+export function router(
+  authenticate: (req: Request) => Promise<Principal>,
+  repo: Repository,
+  auditor?: AuditorService,
+) {
   const r = express.Router();
   const limits = new Map<string, { reset: number; count: number }>();
   r.use((_req, res, next) => {
@@ -343,7 +350,9 @@ export function router(authenticate: (req: Request) => Promise<Principal>, repo:
               : new Failure(503, 'Unavailable');
         res
           .status(
-            [400, 401, 403, 404, 409, 422, 429].includes(failure.status) ? failure.status : 503,
+            [400, 401, 403, 404, 409, 413, 422, 429].includes(failure.status)
+              ? failure.status
+              : 503,
           )
           .json({ error: failure.code });
       }
@@ -378,8 +387,61 @@ export function router(authenticate: (req: Request) => Promise<Principal>, repo:
     route(async (p, req) => {
       const { cluster, ns, stack, uid, operation } = params.parse(req.params);
       const a = p.access.find((v) => v.scope.cluster === cluster && v.scope.namespace === ns);
+      if (operation === 'commands') {
+        supported(auditor);
+        const correlationId = randomUUID();
+        req.res?.set('X-Request-Id', correlationId);
+        const parsed = input.safeParse(req.body);
+        const event = await auditor.createEvent({
+          eventId: 'stack-command',
+          severityLevel: 'high',
+          meta: {
+            actor: p.user,
+            correlationId,
+            cluster,
+            namespace: ns,
+            stack,
+            stackUID: uid,
+            action: parsed.data?.action ?? 'invalid',
+            ...(parsed.data?.action === 'decide' ? { decision: parsed.data.decision } : {}),
+          },
+        });
+        let identity: string | undefined;
+        let result: Awaited<ReturnType<typeof execute>>;
+        try {
+          permit(a?.allowed('detail') && a);
+          valid(
+            req.method === 'POST' &&
+              req.is('application/json') &&
+              req.get('x-iacstack-action') === 'confirm' &&
+              parsed.success,
+          );
+          const c = await client(a);
+          identity = c.grant.identity;
+          requireThat((await readStack(c, stack)).stack.metadata.uid === uid);
+          result = await execute(c, stack, parsed.data);
+        } catch (error) {
+          await event.fail({
+            error: new Error(error instanceof Failure ? error.code : 'Unavailable'),
+            meta: identity ? { identity } : {},
+          });
+          throw error;
+        }
+        try {
+          await event.success({
+            meta: {
+              identity,
+              resourceUID: result.uid,
+              ...('sequence' in result ? { sequence: result.sequence } : {}),
+            },
+          });
+        } catch {
+          throw new Failure(503, 'OutcomeUnknown');
+        }
+        return result;
+      }
       permit(a?.allowed('detail') && a);
-      valid(req.method === (operation === 'commands' ? 'POST' : 'GET'));
+      valid(req.method === 'GET');
       if (operation === 'review')
         permit(a.allowed('review') && a.allowed('artifact') && a.allowed('execution'));
       if (operation === 'logs' || operation === 'artifact')
@@ -387,7 +449,9 @@ export function router(authenticate: (req: Request) => Promise<Principal>, repo:
       if (operation === 'steps') permit(a.allowed('execution'));
       if (operation === 'history') permit(a.allowed('history') && a.allowed('execution'));
       if (operation === 'requests') permit(a.allowed('requests'));
-      const c = await client(a);
+      const abort = new AbortController();
+      req.res?.once('close', () => abort.abort());
+      const c = await client(a, abort.signal);
       const { stack: s, execution } = await readStack(c, stack);
       requireThat(s.metadata.uid === uid);
       switch (operation) {
@@ -415,9 +479,6 @@ export function router(authenticate: (req: Request) => Promise<Principal>, repo:
             dns.parse(req.query.node),
             operation === 'artifact' ? label.parse(req.query.name) : undefined,
           );
-        case 'commands':
-          valid(req.is('application/json') && req.get('x-iacstack-action') === 'confirm');
-          return execute(c, stack, req.body);
       }
     }),
   );

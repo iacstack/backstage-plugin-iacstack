@@ -294,6 +294,7 @@ export async function execute(c: Client, name: string, raw: unknown) {
   supported(['OnDemand', 'Continuous'].includes(summary(s).mode) && (await compatible(c)));
   if (body.action === 'reconcile') {
     runSpec(c, s, {});
+    permit(await authorized(c, 'patch', resources.slot, name));
     const path = c.base + resources.slot + '/' + name;
     const v = slotView(s, await c.call(path));
     requireThat(

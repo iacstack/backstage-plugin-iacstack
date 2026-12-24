@@ -31,26 +31,31 @@ export default createBackendPlugin({
     env.registerInit({
       deps: {
         http: coreServices.httpRouter,
+        auditor: coreServices.auditor,
         auth: coreServices.httpAuth,
         config: coreServices.rootConfig,
         policy: coreServices.permissions,
         registry: coreServices.permissionsRegistry,
       },
-      async init({ http, auth, config, policy, registry }) {
+      async init({ http, auth, config, policy, registry, auditor }) {
         registry.addPermissions(permissions);
         const scopes = settings.parse(config.get('iacstack.scopes'));
         http.use(
-          router(async (req) => {
-            const credentials = await auth.credentials(req, { allow: ['user'] }).catch(() => {
-              throw new Failure(401, 'Unauthenticated');
-            });
-            if (config.getOptionalBoolean('permission.enabled') !== true)
-              throw new Failure(403, 'Forbidden');
-            const user = credentials.principal.userEntityRef;
-            if (credentials.principal.actor || user === 'user:default/guest')
-              throw new Failure(403, 'Forbidden');
-            return { user, access: access(scopes, user, await allowed(policy, credentials)) };
-          }, repository(config)),
+          router(
+            async (req) => {
+              const credentials = await auth.credentials(req, { allow: ['user'] }).catch(() => {
+                throw new Failure(401, 'Unauthenticated');
+              });
+              if (config.getOptionalBoolean('permission.enabled') !== true)
+                throw new Failure(403, 'Forbidden');
+              const user = credentials.principal.userEntityRef;
+              if (credentials.principal.actor || user === 'user:default/guest')
+                throw new Failure(403, 'Forbidden');
+              return { user, access: access(scopes, user, await allowed(policy, credentials)) };
+            },
+            repository(config),
+            auditor,
+          ),
         );
       },
     });

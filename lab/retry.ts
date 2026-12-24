@@ -1,10 +1,11 @@
+import { checkAudit } from './assert-audit';
 import { startLab, labConfig } from '../demo/lab';
 import { access, client, authorized, retryResource } from '../plugins/backend/src/access';
 import { setTimeout as sleep } from 'node:timers/promises';
 import assert from 'node:assert/strict';
 async function check() {
   assert.equal(process.env.RETRY_LAB, '1');
-  const { api, stop } = await startLab();
+  const { api, stop, audits } = await startLab();
   try {
     const groups = (await api('operator', 'fleet')).data.groups;
     const west = groups.find((g: { cluster: string }) => g.cluster === 'west');
@@ -72,6 +73,7 @@ async function check() {
     const ok = results.filter((r) => r.status === 200);
     assert.equal(new Set(ok.map((r) => r.data.uid)).size, 1);
     const { name, uid, binding } = ok[0].data;
+    for (const result of ok) checkAudit(audits, result, 'operator', 'retry', 'retry-race');
     assert.equal(name, 'retry-' + original.workflow);
     const route = base + 'retry?' + new URLSearchParams({ name, uid, binding });
     assert.equal((await api('operator', route.replace(uid, 'replaced'))).status, 409);
