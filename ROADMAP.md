@@ -4,7 +4,7 @@ These observations distinguish the [v0.5.0 release](https://github.com/iacstack/
 
 ## First priority for the next implementation · Versioned stack offerings
 
-**Planned requirements for plugin v0.2.0.** Support search and selection across 300+ authorized offerings in the Golden Path builder and enforce immutable versioning at all three levels below.
+**Planned requirements for plugin v0.2.0.** Support search and selection across 300+ authorized offerings, immutable versioning at three levels, a restricted JSON Schema and shared Golden Path parameters.
 
 **Goal.** Let platform teams publish a reusable stack offering once and use it in both individual requests and composed Golden Paths. This is a design proposal for the plugin. It requires no change to the controller or the IaCStack CRD.
 
@@ -28,7 +28,27 @@ Replace the fixed stack-type buttons with a searchable offering picker that scal
 
 - **Scope before search.** Apply the caller's RBAC and destination allowlist on the backend before searching, sorting, counting or paging. Restrict suggestions, filter values, totals, summaries and schema lookups to the same authorized set. Isolate cached results by identity and scope. Clear stale results and revalidate selections when the destination or permissions change.
 - **Discovery.** Search by name, ID or description. Combine filters for category, technology, domain and version, with tags and owner when available. Offer stable sorting and bounded server-side pagination. Fetch schemas on demand and virtualize visible rows when useful. Never download the entire catalog to populate the picker.
-- **Composition.** Inspect the summary, parameter schema and pinned version before adding an offering. Keep multiple selections across searches and pages. Let authors add or remove nodes, inspect their pins and configure fixed or exposed parameters and `dependsOn` in the graph. Flag broken dependencies after removal and block invalid previews.
+- **Composition.** Inspect the summary, parameter schema and pinned version before adding an offering. Keep multiple selections across searches and pages. Let authors add or remove nodes, inspect their pins and configure fixed, exposed or shared parameters and `dependsOn` in the graph. Flag broken dependencies after removal and block invalid previews.
+
+### Parameter schemas and shared values
+
+Use a standard JSON Schema subset for both offerings and shared inputs. Require a flat root with `type: object`, named `properties`, an explicit `required` list and `additionalProperties: false`. Allow scalar `string`, `integer` and `boolean` fields with type-compatible `enum`, `default`, `pattern`, `minimum` and `maximum`. Use `title` and `description` as plain text. Reject unsupported keywords, duplicate keys, undeclared required fields, invalid defaults and unknown inputs. Bound schema and payload bytes, field and choice counts, string lengths and integer ranges. Restrict patterns to a safe, bounded subset with predictable matching cost. Disallow external references, scripts, dynamic code generation and `eval`.
+
+Evaluate the [Backstage Scaffolder form conventions and RJSF](https://backstage.io/docs/features/software-templates/writing-templates/) for accessible rendering. Compare the [existing action boundary](plugins/backend/src/scaffolder.ts) and [Scaffolder action validation](https://backstage.io/docs/features/software-templates/writing-custom-actions/) with a strict backend validator for this subset. Require identical validation outcomes across entry points. Keep the trusted template and action fixed. Treat every offering as data and enforce the contract on the backend even when callers skip the UI.
+
+Define common values once per Golden Path. Validate the requested service name once and resolve its authorized context on the server. Derive owner, environment, identity and destination from authenticated scope and policy. Prevent overrides through defaults, user inputs or bindings. Keep these reserved values separate from author-defined fields. For each eligible field, choose one source only.
+
+| Source | Author configuration | Squad experience |
+| --- | --- | --- |
+| Fixed | An allowed constant or validated default | Read-only |
+| Exposed | A field belonging to one stack | Enter the value in that stack's group |
+| Shared | An explicit reference to one declared common parameter | Enter a user-editable value once, or see the server-provided context |
+
+For example, when two offerings declare compatible integer fields, bind a single `retention_days` parameter to `agents.log_retention_days` and `web.access_log_days`. Require the shared type, allowed range and default to satisfy both schemas. Revalidate the resolved value against each target. Reject missing or duplicate declarations, unknown references, multiple sources for a field, incompatible constraints and missing required values. Allow direct named bindings only. Include the binding map and resolved values in the preview digest so rewiring a field invalidates the preview even if its rendered value stays the same.
+
+Keep `secretRef` as an opaque, platform-approved reference carried in a string field with a separate binding policy. Authorize the reference for every consuming target. The plugin never retrieves the secret. Reject plaintext secrets and keep them out of forms, Git, logs and action output.
+
+**Separate candidate beyond v0.2.0.** Defer dynamic cross-stack outputs and `valueFrom` resolution. Shared parameters are known before rendering. Keep `dependsOn` for execution order and avoid duplicating GitOps Bridge.
 
 ### Example · Linux Web Server
 
@@ -45,8 +65,8 @@ The builder names the nodes `compute`, `agents` and `web`. It sets `agents.depen
 ### One contract for both request paths
 
 - **Individual request.** Generate the form from the approved schema, show the permitted fields and defaults, then preview one IaCStack and propose its GitOps file through the trusted Scaffolder action.
-- **Golden Path.** Authors select versioned offerings, set dependencies and fix or expose each eligible field. Exposure may narrow the offering's choices. Require an allowed value or valid default for every hidden required field. Validate unique stack identities and a complete acyclic graph. Publish the portable blueprint by reviewed PR and pin its commit. Consumers see only the exposed fields grouped by node.
-- **Validation and rendering.** Use a closed schema vocabulary for enums, strings, integers, booleans and preapproved `secretRef` values. Support required fields, typed defaults, allowed formats, lengths, ranges and choices. Bound definition and payload sizes, fields, choices, strings and graph size. Reject unknown keys, reserved fields, invalid defaults, coercion, out-of-scope secret references and attempts to override fixed values. Never resolve secret contents into forms, Git, logs or task output. Validate strictly on the server at registration, preview and submission, including direct Scaffolder calls. Serialize validated values deterministically into `spec.inputs` as `map[string]string`, including `"40"` and `"false"`. Keep owner, service and environment under the existing scope rules.
+- **Golden Path.** Authors select versioned offerings and configure bindings and dependencies. Exposure may narrow the offering's choices. Validate unique stack identities and a complete acyclic graph. Publish the portable blueprint by reviewed PR and pin its commit. Show editable shared parameters once and group the remaining exposed fields by node.
+- **Validation and rendering.** Validate on the server at registration, preview and submission, including direct Scaffolder calls. Bound graph size. Apply validated defaults only to absent values and preserve explicit zero and false. Reject implicit input coercion. After validation, serialize into `spec.inputs` as `map[string]string`. Preserve strings, use decimal integer strings such as `"40"` and lowercase boolean strings `"true"` or `"false"`. Omit absent optional inputs with no default.
 - **Review and authorization.** Preserve per-user Backstage permissions, Kubernetes identity and RBAC, separate authors, requesters and independent reviewers. Recheck the target, repository, base branch, paths and all pins at submission. Bind the preview digest to the resolved versions, bindings, destination and exact file bytes. Require a new preview after any change. Retain deterministic branches, conflict detection and idempotency. Only trusted Scaffolder actions may open a PR or MR for independent review. No direct base writes, automatic merges, cluster writes or workflow execution from this flow.
 
 ### Compatibility and acceptance
@@ -61,6 +81,8 @@ Keep v0.1.0 blueprints and individual templates readable through an explicit com
 6. Test with 300+ authorized offerings plus restricted entries in another scope. Search, combine filters, sort and select several offerings across pages. Verify version pins, schema details, graph edits and removal. Confirm that restricted metadata never appears in results, counts, suggestions, direct lookups or cached responses.
 7. Complete the same selection flow by keyboard and with a screen reader. Verify focus retention and announcements for results and selections. Measure search latency and inspect network payloads and rendered row counts as the catalog grows. Opening and paging must keep transfers and rendered rows bounded by the page or viewport size.
 8. Publish a second offering version with a new source SHA. Verify the original Golden Path still renders identical files and only an explicitly upgraded, reviewed version uses the new pin. At preview and submission, verify the backend checks schema, source and workflow compatibility and recomputes each offering digest. Reject incompatible bindings, digest mismatches and stale previews before any SCM write.
+9. Exercise the schema subset in the UI, API and direct action. Verify defaults, zero, false and deterministic string output. Reject unsupported keywords, unsafe patterns, oversized values, type mismatches and unapproved secret references without retrieving secrets.
+10. Bind one shared value to two compatible fields and verify one prompt and two correct manifest inputs. Reject missing, conflicting or incompatible bindings, forged scope values and arbitrary expressions. Change a binding without changing its value and confirm that the old preview cannot be submitted.
 
 ## Next plugin version · Topology node labels
 

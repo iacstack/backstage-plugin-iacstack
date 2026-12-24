@@ -20,6 +20,10 @@ Bring existing IaC Stack environments into Backstage. Request a single service o
 
 ![Dependencies from a running Kind blueprint](docs/media/topology.png)
 
+## Planned for v0.2.0
+
+The planned catalog will support search across 300+ authorized, versioned offerings for individual requests and Golden Paths. Each offering will describe its fields with a [restricted JSON Schema](ROADMAP.md#parameter-schemas-and-shared-values). Blueprint authors will be able to fix a value, expose it to the squad or bind it to a shared parameter. Squads will enter common values once. The backend will enforce scope and validate inputs before rendering string values in IaCStack manifests. These capabilities are unavailable in v0.1.0.
+
 ## Compatibility
 
 Tested with the [published controller v0.5.0](https://github.com/iacstack/iac-stack-controller/releases/tag/v0.5.0) and matching CRDs and runner CLI. The design follows [RFC-004](https://github.com/iacstack/iac-stack-controller/blob/main/docs/design/rfc-004-backstage-integration.md). Manual retry is unavailable on v0.5.0. The [development-only retry integration](docs/retry.md) uses the controller at `af0d649` with an explicit image pin, user permissions and live discovery. It has no production release mapping. No Workflow mutation, stack spec/status writes, state, Kubernetes credentials in the browser, Grafana or Policy Gate dependency.
