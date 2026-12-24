@@ -114,6 +114,22 @@ Group chips by cluster and expose the namespace list with each scope's status an
 
 Test two healthy namespaces, mixed success and denial, partial responses, an unavailable cluster, multiple clusters and recovery after refresh. Verify that one healthy namespace cannot make the entire cluster appear healthy. Keep existing authorization boundaries, API data and namespace filters.
 
+## v0.2.0 · My Squad
+
+Open Fleet with **My Squad** selected when authenticated Backstage group memberships map to known teams. Include the union of matching teams within the user's authorized scopes, deduplicate instances and let users narrow the selection or explicitly switch to **All authorized stacks**. If membership is missing or unmapped, explain that My Squad is unavailable and offer the authorized fleet without guessing a team. Optional per-user preferences must be revalidated when membership or access changes.
+
+My Squad is a display filter. The backend enforces scope and RBAC before filtering, counting or paging. A client-supplied team, saved preference or group name cannot grant access. Keep missing or partial scopes visible and distinguish incomplete results from an empty squad.
+
+**Acceptance.** Test single, overlapping, unresolved and revoked memberships, explicit switching, partial failures and preference isolation across sign-ins. With 300+ provisioned instances, measure filtering and paging latency, check stable pages and totals, and reset pagination on filter changes. The [Catalog entity Infrastructure tab](plugins/frontend/src/index.tsx) shipped in v0.1.0. Verify its documentation and that switching filters preserves the entity boundary in the existing tab.
+
+## v0.2.0 · GitOps traceability in stack details and Requests
+
+Show authorized links to the originating PR or MR, exact Git commit, Scaffolder task, GitOps application when available and native executor workflow. Treat **proposal submitted**, **commit reviewed** and **sync observed** as separate facts. A proposal receipt alone proves neither review nor synchronization. Support installations without Argo CD and omit unavailable links independently.
+
+Reuse [Scaffolder outputs](plugins/backend/src/scaffolder.ts), [GitOps proposal metadata](plugins/backend/src/gitops.ts), trusted SCM and Catalog integrations and verified render provenance. Correlate each manifest with its repository, path, revision and destination. Match the live stack identity and execution UID where applicable. Check caller access to each linked resource on the backend. Construct links from trusted hosts and validated identifiers. Never follow or display arbitrary annotation URLs or expose credentials. No parallel database, controller change or direct stack patch is needed for these links.
+
+**Acceptance.** Verify real GitHub PR and GitLab MR flows in authorized sandboxes, including a multi-stack proposal. Check the exact task, reviewed commit, observed revision and workflow links independently. Test missing integrations, deleted records, HTTP 403, malicious hosts, cross-scope metadata and ambiguous matches. For manual edits, merges, rebases or squashes that break correlation, leave the origin unverified and omit the PR or MR link. Preserve other verified evidence without revealing restricted metadata.
+
 ## v0.2.0 · Execution steps and evidence
 
 [Operations.tsx](plugins/frontend/src/Operations.tsx) lists the nodes returned by [evidence.ts](plugins/backend/src/evidence.ts), including structural Argo `Steps` and `StepGroup` nodes. These rows make it harder to find actionable steps or associate logs with their source.
@@ -122,6 +138,8 @@ Show executable steps and approval checkpoints by default. Keep the complete nod
 
 Test nested groups, suspended approvals, repeated names across attempts, denied evidence, keyboard navigation and narrow layouts. Switching steps or attempts must clear stale evidence and ignore late responses. Preserve the controller's zero-based attempt numbers, including the initial attempt `0`.
 
+**Plan summary.** Show add (+), change (~), replace (+/−) and destroy (−) counts with text labels only from an authorized, sanitized, structured plan tied to the selected attempt. Keep the original sanitized text available. Never infer an official plan from arbitrary logs or turn unavailable counts into zero. Test replacements without double counting, a verified empty plan, text-only evidence, denied access and stale or mismatched attempts.
+
 ## v0.2.0 · Governance review card
 
 **Change ticket.** When the reviewed gate declares `chg`, display **Change ticket (CHG)** with a programmatically associated label. Give the ticket and **Confirm the reviewed plan ID** distinct space and stack the fields on narrow screens. Keep the payload key `chg` and the existing [decision rules](plugins/backend/src/commands.ts). Preserve exact plan ID confirmation, required fields for approval, rejection behavior, expiry, receipt checks and authorization.
@@ -129,6 +147,8 @@ Test nested groups, suspended approvals, repeated names across attempts, denied 
 **Human review and policy.** Give approval status, deadline and reason a separate section from policy evaluation. Attribute the request to a manual gate or a policy recommendation only when the contract identifies the source for the current execution. A pending approval alone does not identify its origin. Show a verified policy decision and its reason independently. Use `Not configured` or `Not evaluated` only when explicitly supported by the contract. Preserve `Unknown` for missing, unrecognized or mismatched evidence, as in the [v0.1.0 projection](plugins/backend/src/contract.ts). Never infer configuration, evaluation or permission to proceed from `Unknown`.
 
 For a confirmed pending gate with unknown policy, explain on the card that human approval is pending and no policy result can be verified for this execution. Keep the same action eligibility and denial rules.
+
+**Policy findings.** Display only the rules and severity explicitly reported by an authorized structured policy result bound to the same stack and execution attempt. Preserve a verified decision when finding details are unavailable. Never invent findings, derive severity from free text or infer approval origin from a rule. Test verified findings, missing severity, mismatched attempts, redaction and denied access.
 
 **Acceptance.** Add unit tests for the accessible label, unchanged approval and rejection payloads, plan confirmation and permission checks. Cover a manual gate without policy evidence, a verified policy recommendation, a denial, an unknown origin and a policy result from a different workflow UID. Test explicit configuration and evaluation states only where supported. Add visual tests at desktop and mobile widths in both themes for field spacing, keyboard focus, long plan IDs and the two independent status sections.
 
