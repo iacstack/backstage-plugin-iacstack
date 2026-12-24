@@ -1,0 +1,34 @@
+# Architecture
+
+IaC Stack for Backstage is an opt-in client of existing Kubernetes contracts and host services. See [RFC-004](https://github.com/iacstack/iac-stack-controller/blob/main/docs/design/rfc-004-backstage-integration.md), the [ADR index](adr/README.md) and [roadmap](../ROADMAP.md). This document maps responsibilities; [installation](install.md) and release evidence govern support.
+
+```mermaid
+flowchart LR
+  U[Users] --> F[Native Backstage page and Catalog]
+  F --> B[Backend permission broker]
+  F --> S[Trusted Scaffolder]
+  S --> G[Git proposal and independent review]
+  G --> CD[GitOps sync]
+  CD --> K[Kubernetes API and RBAC]
+  B --> K
+  K --> C[Controller lifecycle and authorization]
+  C --> E[Execution engine]
+  E --> T[Terraform / OpenTofu / Ansible]
+  E --> K
+  B --> A[Authorized retained evidence]
+```
+
+| Responsibility | Owner and implementation |
+| --- | --- |
+| Native page, entity Infrastructure and scoped fleet | [frontend](../plugins/frontend/src/index.tsx), [operations](../plugins/frontend/src/Operations.tsx); no credentials in browser |
+| Permission, authenticated Kubernetes subject, scope, runtime compatibility | [access](../plugins/backend/src/access.ts), [router](../plugins/backend/src/router.ts); no superprivileged portal account |
+| Controller projections, immutable requests and bound human review | [contract](../plugins/backend/src/contract.ts), [commands](../plugins/backend/src/commands.ts), [retry](../plugins/backend/src/retry.ts) |
+| Versioned offering definitions, schema, graph and render | [catalog](../plugins/backend/src/catalog.ts), [offering](../plugins/backend/src/offering.ts), [catalog guide](catalog.md); fixed/exposed/shared/context/default data, not executable definitions |
+| SCM publishing and revalidation | [scaffolder](../plugins/backend/src/scaffolder.ts), [SCM](../plugins/backend/src/scm.ts), [SCM guide](scm.md); frozen target and files, no base writes or automatic merge |
+| Retained history and verified provenance | [evidence](../plugins/backend/src/evidence.ts), [trace](../plugins/backend/src/trace.ts); fail closed, no parallel archive or inferred result |
+
+A caller selects authorized offerings and destinations. The backend reads reviewed immutable Git definitions and source pins, validates typed values with a restricted JSON Schema and renders deterministic string inputs. Golden Paths compose named nodes, shared parameters and declared dependencies, not runtime output values. Preview must match the Git proposal. Human Git review and CD sync are independent; neither equals a controller authorization or apply. Operational commands target only the controller's supported request/decision contract. Unknown observations, partial connectivity and expired evidence remain visible.
+
+The published v0.2.0 targets only controller v0.6.0, with the exact official mapping documented in [qualification](release-0.2.0.md). Lab results do not certify production compatibility. Argo Workflow evidence is the supported adapter; controller Tekton support does not imply portal Tekton evidence or decisions. Future adapter work requires explicit design and qualification. No Grafana/Policy Gate dependency, new CRD, state database, arbitrary executable form or automatic version upgrade.
+
+See [qualification runbook](qualification-runbook.md) for CI/release and [EKS smoke](eks-smoke.md) for opt-in cloud transport checks.

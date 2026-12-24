@@ -1,5 +1,14 @@
 name: validate
-on: [push, pull_request]
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      reviewed_sha:
+        description: Exact main SHA for exceptional restaging after missing/expired candidate
+        type: string
+        required: true
 permissions:
   contents: read
 jobs:
@@ -7,18 +16,79 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
           cache: npm
+      - name: Check reviewed source for exceptional restaging
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          REVIEWED_SHA: ${{ inputs.reviewed_sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == iacstack/backstage-plugin-iacstack && "$GITHUB_REF" == refs/heads/main && "$REVIEWED_SHA" == "$GITHUB_SHA" ]]
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          version=$(python3 -B scripts/release_guard.py version)
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v$version" --jq length)" = 0
+      - name: Validate workflow syntax
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -shellcheck= -pyflakes=
+      - run: bash lab/check.sh
+      - run: python3 -B scripts/test_release_guard.py
       - run: npm ci --ignore-scripts
       - run: npm run lint
       - run: npm test
       - run: npm run build
+      - name: Type-check the cloud probe without execution
+        run: npm exec -- tsc --noEmit --strict --target ES2022 --module CommonJS --moduleResolution node --skipLibCheck --esModuleInterop lab/eks-probe.ts
       - name: Check catalog paging, focus and selection using the runner browser
         run: CHROME="$(command -v google-chrome)" node lab/catalog-keyboard.mjs
-      - run: npm run packaging
       - run: npm audit --omit=dev --audit-level=high
+      - name: Check actual release archive contents once
+        run: |
+          set -euo pipefail
+          version=$(python3 -B scripts/release_guard.py version)
+          npm run release:pack -- "v$version" "$RUNNER_TEMP/release"
+          python3 -B scripts/release_guard.py archives "$RUNNER_TEMP/release" "$version"
+      - name: Determine whether exact main version is unreleased
+        id: unreleased
+        if: github.repository == 'iacstack/backstage-plugin-iacstack' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(python3 -B scripts/release_guard.py version)
+          count=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v$version" --jq length)
+          [[ "$count" =~ ^[0-9]+$ ]]
+          if [[ "$count" == 0 ]]; then
+            test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+            echo "stage=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Check official controller binding before staging
+        if: steps.unreleased.outputs.stage == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/check-controller-release.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        id: bundle
+        if: steps.unreleased.outputs.stage == 'true'
+        with:
+          name: backstage-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Record immutable candidate receipt for G2
+        if: steps.bundle.outcome == 'success'
+        env:
+          ARTIFACT_ID: ${{ steps.bundle.outputs.artifact-id }}
+          ARTIFACT_DIGEST: ${{ steps.bundle.outputs.artifact-digest }}
+        run: |
+          set -euo pipefail
+          [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ && "$ARTIFACT_DIGEST" =~ ^(sha256:)?[a-f0-9]{64}$ ]]
+          {
+            printf 'Reviewed SHA: %s\nCandidate run: %s\nRun attempt: %s\nArtifact ID: %s\nActions artifact SHA-256: %s\nSHA256SUMS SHA-256: %s\n\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$ARTIFACT_ID" "${ARTIFACT_DIGEST#sha256:}" "$(sha256sum "$RUNNER_TEMP/release/SHA256SUMS" | cut -d' ' -f1)"
+            cat "$RUNNER_TEMP/release/SHA256SUMS"
+          } >> "$GITHUB_STEP_SUMMARY"

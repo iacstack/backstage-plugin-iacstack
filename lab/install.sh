@@ -24,6 +24,8 @@ grep -Fx 'Digest: sha256:1f3c112ad847ec0453cc8984b59eae73bd7eb022fc855cf3add84d8
 for c in east west; do
  export KUBECONFIG="$lab/$c.yaml"
  if ! test -f "$KUBECONFIG"; then
+   # Dedicated hosted CI: record intent only after verifying absence.
+   if [[ ${GITHUB_ACTIONS:-} == true ]]; then printf '%s\n' "${GITHUB_RUN_ID:?}:${GITHUB_RUN_ATTEMPT:?}" > "$lab/$c.kind-intent"; fi
    kind create cluster --name iacstack-backstage-v1-$c --image kindest/node:v1.35.0 --kubeconfig "$KUBECONFIG"
  fi
  [[ $(kubectl config current-context) == kind-iacstack-backstage-v1-$c ]]

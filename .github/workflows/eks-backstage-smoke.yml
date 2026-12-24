@@ -1,0 +1,96 @@
+name: Backstage EKS transport smoke
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Reuse an approved cluster or provision a dedicated cluster
+        type: choice
+        options: [existing, owned]
+        required: true
+      operation:
+        type: choice
+        options: [up, test, down]
+        required: true
+      session:
+        type: string
+        required: true
+      stack_receipt:
+        description: Required for owned test/down; UUID from CloudFormation up
+        type: string
+      confirm_cluster:
+        description: Required for owned up/down; exact backstage-eks-SESSION name
+        type: string
+      namespace_uid:
+        description: Required for test/down; exact namespace UID from up
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: backstage-eks-smoke
+  cancel-in-progress: false
+jobs:
+  sandbox:
+    if: github.repository == 'iacstack/backstage-plugin-iacstack' && github.ref == 'refs/heads/test/backstage-eks-smoke'
+    runs-on: ubuntu-24.04
+    environment: backstage-eks-sandbox
+    timeout-minutes: 100
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      AWS_ROLE_ARN: ${{ vars.AWS_ROLE_ARN }}
+      EKS_CLUSTER_ROLE_ARN: ${{ vars.EKS_CLUSTER_ROLE_ARN }}
+      EKS_NODE_ROLE_ARN: ${{ vars.EKS_NODE_ROLE_ARN }}
+      EKS_KUBERNETES_VERSION: ${{ vars.EKS_KUBERNETES_VERSION }}
+      MODE: ${{ inputs.mode }}
+      STACK_RECEIPT: ${{ inputs.stack_receipt }}
+      CONFIRM_CLUSTER: ${{ inputs.confirm_cluster }}
+      EKS_CLUSTER_NAME: ${{ vars.EKS_CLUSTER_NAME }}
+      EKS_CONTROLLER_NAMESPACE: ${{ vars.EKS_CONTROLLER_NAMESPACE }}
+      EKS_CONTROLLER_DEPLOYMENT: ${{ vars.EKS_CONTROLLER_DEPLOYMENT }}
+      OPERATION: ${{ inputs.operation }}
+      SESSION_ID: ${{ inputs.session }}
+      NAMESPACE_UID: ${{ inputs.namespace_uid }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - name: Require exact published controller before cloud up/test
+        if: inputs.operation != 'down'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts && npm run build
+          bash scripts/check-controller-release.sh
+          image=$(node -p "require('./plugins/backend/dist/access.js').candidateImage")
+          echo "EKS_CONTROLLER_IMAGE=$image" >> "$GITHUB_ENV"
+      - name: Validate and mask sandbox inputs before OIDC
+        run: |
+          set -euo pipefail
+          [[ "$AWS_ACCOUNT_ID" =~ ^[0-9]{12}$ ]]
+          [[ "$AWS_REGION" =~ ^[a-z]{2}-[a-z0-9-]+-[0-9]+$ ]]
+          [[ "$AWS_ROLE_ARN" == "arn:aws:iam::$AWS_ACCOUNT_ID:role/"* ]]
+          for value in "$AWS_ACCOUNT_ID" "$AWS_ROLE_ARN" "$EKS_CLUSTER_ROLE_ARN" "$EKS_NODE_ROLE_ARN" "$EKS_CLUSTER_NAME"; do
+            if [[ -n "$value" ]]; then echo "::add-mask::$value"; fi
+          done
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: backstage-eks-${{ github.run_id }}
+          role-duration-seconds: 7200
+          allowed-account-ids: ${{ vars.AWS_ACCOUNT_ID }}
+      - name: Run authorized sandbox namespace operation
+        run: |
+          set -euo pipefail
+          case "$MODE" in
+            existing) bash lab/eks-smoke.sh "$OPERATION" "$SESSION_ID" "$NAMESPACE_UID" ;;
+            owned) bash lab/eks-owned.sh "$OPERATION" "$SESSION_ID" "$STACK_RECEIPT" "$CONFIRM_CLUSTER" ;;
+            *) exit 2 ;;
+          esac
