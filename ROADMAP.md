@@ -2,6 +2,14 @@
 
 These observations distinguish the [v0.5.0 release](https://github.com/iacstack/iac-stack-controller/tree/441065d5efef9e6b9236f6c97954dec6258b4d0a) from [development at af0d649](https://github.com/iacstack/iac-stack-controller/tree/af0d649836f501a9d2e931a20eec309da84dc689). No changes to that release are proposed. Keep experimental capabilities out of production.
 
+## Next plugin version · Topology node labels
+
+**Observation.** In [v0.1.0 Topology](https://github.com/iacstack/backstage-plugin-iacstack/blob/v0.1.0/plugins/frontend/src/Portal.tsx), a node can display `DriftDetected · Drift Detected`. Repeating the same observation makes a crowded dependency map harder to scan.
+
+**Proposed display change.** Show `Drift Detected` once when the reason and drift status convey the same fact. Keep a distinct reason alongside the drift status when it adds information. Until then, the full reason remains visible on the node. Keep this change local to the Topology presentation and preserve raw values, unknown states, API contracts and other views.
+
+**Acceptance checks for implementation.** Add a unit test for the equivalent pair, a distinct reason and unknown drift. Verify a rendered map with those cases at desktop and narrow widths. Check that the equivalent text occurs once and that no distinct diagnostic is hidden. This item is planned for a future version and leaves v0.1.0 unchanged.
+
 ## 1. Delegated manual retry
 
 **Status and evidence.** The original v0.5.0 gap is addressed in [controller development](https://github.com/iacstack/iac-stack-controller/blob/af0d649836f501a9d2e931a20eec309da84dc689/docs/design/rfc-005-007-development.md). The portal now implements its immutable request and readback in a [pinned test profile](docs/retry.md). The published baseline still lacks this API.
