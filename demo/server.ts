@@ -33,11 +33,14 @@ async function main() {
     logLimit: 6,
   });
   const ux = process.env.UX_LAB === '1';
-  const lab = ux
-    ? startUx()
-    : process.env.GOLDEN_LAB === '1'
-      ? await startGolden()
-      : await startLab();
+  const lab =
+    process.env.EVIDENCE_LAB === '1'
+      ? await (await import('../lab/evidence-browser')).startEvidence()
+      : ux
+        ? startUx()
+        : process.env.GOLDEN_LAB === '1'
+          ? await startGolden()
+          : await startLab();
   const server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const addr = server.address();
@@ -68,9 +71,13 @@ async function main() {
       ),
   );
   app.get('/api/iacstack/v1/*', async (req, res) => {
+    const controller = new AbortController();
+    res.once('close', () => controller.abort());
     const { status, data } = await lab.api(
       'drive' in lab ? 'designer' : 'operator',
       req.originalUrl.slice('/api/iacstack/v1/'.length),
+      undefined,
+      controller.signal,
     );
     if (data?.snapshot) {
       delete data.choices;

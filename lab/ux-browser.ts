@@ -128,6 +128,26 @@ export function startUx() {
         'Unknown',
       ]);
       await page.screenshot({ path: join(dir, 'fleet.png') });
+      const root = page.locator('.ia-root');
+      const logo = await page
+        .locator('.ia-logo')
+        .evaluate((el) => getComputedStyle(el).backgroundImage);
+      assert.ok(logo.includes('image/svg+xml'));
+      const toggle = async (mode: string) =>
+        root.evaluate((el, mode) => {
+          el.parentElement!.setAttribute('data-theme-mode', mode);
+          return getComputedStyle(el).backgroundColor;
+        }, mode);
+      const light = await toggle('light');
+      assert.notEqual(await toggle('dark'), light);
+      await root.screenshot({ path: join(dir, 'fleet-dark.png') });
+      await toggle('light');
+      const mobile = async () => {
+        await page.setViewportSize({ width: 390, height: 915 });
+        assert.equal(await root.evaluate((el) => el.scrollWidth > el.clientWidth + 1), false);
+        await page.setViewportSize({ width: 1536, height: 985 });
+      };
+      await mobile();
       const drift = page.getByLabel('drift', { exact: true });
       for (const [label, count] of [
         ['N/A', 2],
@@ -149,6 +169,8 @@ export function startUx() {
         ['rds.backup', 'true'],
       ])
         await page.getByLabel(field).selectOption({ label });
+      await page.screenshot({ path: join(dir, 'catalog.png'), fullPage: true });
+      await mobile();
       await click('Preview files');
       await review.getByText('Review infrastructure request · 4 files', { exact: true }).waitFor();
       assert.equal(await button('Preview files').count(), 0);
@@ -188,6 +210,21 @@ export function startUx() {
       await click('Golden Paths');
       await page.getByLabel('Blueprint name').fill('commerce');
       await click('Network');
+      await click('EC2');
+      await page.getByRole('checkbox', { name: 'network', exact: true }).check();
+      await page.getByLabel('Expose size').check();
+      await page.getByLabel('Expose replicas').check();
+      await click('RDS');
+      await page.getByRole('checkbox', { name: 'network', exact: true }).check();
+      await page.getByLabel('Expose backup').check();
+      await click('Ansible');
+      for (const n of ['ec2', 'rds'])
+        await page.getByRole('checkbox', { name: n, exact: true }).check();
+      await page.setViewportSize({ width: 1536, height: 1320 });
+
+      await page.screenshot({ path: join(dir, 'builder.png'), fullPage: true });
+      await mobile();
+      console.log('PASS bundled mark, theme switch, 390px fleet, catalog and four-node DAG');
       await click('Preview files');
       await review.getByText('Review blueprint · 1 file', { exact: true }).waitFor();
       assert.equal(await button('Preview files').count(), 0);

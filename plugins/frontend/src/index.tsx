@@ -18,7 +18,7 @@ export function Infrastructure({ entity }: { entity?: string }) {
   const discovery = useApi(discoveryApiRef),
     api = useApi(fetchApiRef);
   const call = useCallback(
-    async (path: string, body?: unknown) => {
+    async (path: string, body?: unknown, signal?: AbortSignal) => {
       const task = path === 'golden/task';
       const url = await discovery.getBaseUrl(task ? 'scaffolder' : 'iacstack');
       const res = await api.fetch(
@@ -32,7 +32,7 @@ export function Infrastructure({ entity }: { entity?: string }) {
               },
               body: JSON.stringify(body),
             }
-          : {},
+          : { signal },
       );
       if (!res.ok) {
         const errors: Record<number, string> = {
@@ -41,6 +41,7 @@ export function Infrastructure({ entity }: { entity?: string }) {
           403: 'Permission denied.',
           404: 'Record or evidence unavailable.',
           409: 'The snapshot changed. Refresh and review again.',
+          413: 'Evidence exceeds the 256 KiB limit. No partial artifact is shown.',
           422: 'Capability unavailable for this definition.',
           429: 'Rate limit reached. Wait before refreshing.',
         };

@@ -32,7 +32,7 @@ export interface Row extends Group {
   generation: number;
 }
 export type Fleet = { groups: (Group & { status: string; rows?: Row[] })[]; observedAt: string };
-export type Call = (path: string, body?: unknown) => Promise<unknown>;
+export type Call = (path: string, body?: unknown, signal?: AbortSignal) => Promise<unknown>;
 export type Attempt = {
   name?: string;
   uid?: string;

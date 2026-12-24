@@ -30,8 +30,11 @@ export function useRead<T>(call: Call, path: string, tick: number) {
   const [value, set] = useState<{ path: string; data?: T; error?: string }>({ path: '' });
   useEffect(() => {
     let live = true;
+    const controller = new AbortController();
+    // Discard closed evidence before another read can reuse the same URL.
+    if (!path) set({ path: '' });
     if (path)
-      call(path).then(
+      call(path, undefined, controller.signal).then(
         (data) => {
           if (live) set({ path, data: data as T });
         },
@@ -41,6 +44,7 @@ export function useRead<T>(call: Call, path: string, tick: number) {
       );
     return () => {
       live = false;
+      controller.abort();
     };
   }, [call, path, tick]);
   return value.path === path ? value : { path };
@@ -51,7 +55,7 @@ export function Badge({ value }: { value?: string }) {
     ? 'good'
     : /^(failed|blocked|detected|deny|error|rejected|unavailable)$/i.test(v)
       ? 'bad'
-      : /^(approval|pending|waiting|stale|partial|requireapproval)$/i.test(v)
+      : /^(approval|pending|waiting|stale|partial|requireapproval|drift|driftdetected)$/i.test(v)
         ? 'warn'
         : /^(running|applying|accepted)$/i.test(v)
           ? 'live'
@@ -255,9 +259,7 @@ export function Portal({ call, entity }: { call: Call; entity?: string }) {
   return (
     <div className="ia-root" ref={root}>
       <header className="ia-line">
-        <div className="ia-logo">
-          <Layers3 />
-        </div>
+        <div className="ia-logo" aria-hidden="true" />
         <div>
           <div className="ia-brand">
             IaC Stack <span>/</span> {entity ?? 'Infrastructure'}

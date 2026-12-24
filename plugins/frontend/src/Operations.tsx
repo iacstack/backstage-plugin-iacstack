@@ -21,7 +21,7 @@ function Steps({ call, base, uid, tick }: { call: Call; base: string; uid: strin
   const query = '?workflow=' + encodeURIComponent(uid);
   const result = useRead<Step[]>(call, base + 'steps' + query, tick);
   const [link, set] = useState('');
-  const text = useRead<{ content: string }>(call, link, 0);
+  const text = useRead<{ content: string; truncated?: boolean }>(call, link, 0);
   return (
     <section>
       <h3>Workflow steps</h3>
@@ -49,6 +49,9 @@ function Steps({ call, base, uid, tick }: { call: Call; base: string; uid: strin
       {link && (
         <>
           <button onClick={() => set('')}>Close evidence</button>
+          {text.data?.truncated && (
+            <p role="status">Log truncated. Showing up to 160 complete lines and 48 KiB.</p>
+          )}
           <pre>{text.data?.content ?? text.error ?? 'Loading…'}</pre>
         </>
       )}
