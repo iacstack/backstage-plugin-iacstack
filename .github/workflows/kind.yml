@@ -1,23 +1,81 @@
 name: Kind qualification
-on: workflow_dispatch
+run-name: Backstage Kind ${{ inputs.suite }} ${{ inputs.candidate_artifact_id || 'development' }} ${{ github.sha }}
+on:
+  workflow_dispatch:
+    inputs:
+      suite:
+        type: choice
+        options: [baseline, extended]
+        default: extended
+      candidate_run:
+        description: Successful main validate run (both identifiers required for release qualification)
+        type: string
+      candidate_artifact_id:
+        description: Immutable staged Actions artifact ID (omit both for development only)
+        type: string
 permissions:
   contents: read
 jobs:
   offline:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
     env:
       IACSTACK_LAB_CONTROLLER: ghcr.io/iacstack/iacstack-controller@sha256:d0845b7e6b74953954b714611e6e289a2362ce2a56c3a8525283ac49687cc802
       IACSTACK_LAB_RUNNER: ghcr.io/iacstack/iacstack-runner-opentofu@sha256:e230d5958bc8e18cb689cb883f163a87f40e5053bfda6dd40e522a98efecf478
       IACSTACK_LAB: ${{ github.workspace }}/.lab
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
-      - run: npm ci --ignore-scripts && npm run build
+      - name: Verify candidate receipt before downloading
+        id: candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_RUN: ${{ inputs.candidate_run }}
+          CANDIDATE_ARTIFACT: ${{ inputs.candidate_artifact_id }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$CANDIDATE_RUN" && -z "$CANDIDATE_ARTIFACT" ]]; then exit 0; fi
+          [[ "$GITHUB_REPOSITORY" == iacstack/backstage-plugin-iacstack && "$GITHUB_REF" == refs/heads/main ]]
+          [[ "$CANDIDATE_RUN" =~ ^[1-9][0-9]*$ && "$CANDIDATE_ARTIFACT" =~ ^[1-9][0-9]*$ ]]
+          api="repos/$GITHUB_REPOSITORY"
+          test "$(gh api "$api/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          gh api "$api/actions/runs/$CANDIDATE_RUN" > "$RUNNER_TEMP/candidate-run.json"
+          gh api "$api/actions/artifacts/$CANDIDATE_ARTIFACT" > "$RUNNER_TEMP/candidate-artifact.json"
+          python3 -B scripts/release_guard.py candidate "$GITHUB_SHA" "$CANDIDATE_RUN" "$CANDIDATE_ARTIFACT" "$RUNNER_TEMP/candidate-run.json" "$RUNNER_TEMP/candidate-artifact.json"
+          echo "artifact_id=$CANDIDATE_ARTIFACT" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.candidate.outputs.artifact_id != ''
+        with:
+          artifact-ids: ${{ steps.candidate.outputs.artifact_id }}
+          run-id: ${{ inputs.candidate_run }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/candidate
+          merge-multiple: true
+      - run: npm ci --ignore-scripts
+      - name: Restore verified candidate distributions
+        if: steps.candidate.outputs.artifact_id != ''
+        run: |
+          set -euo pipefail
+          version=$(python3 -B scripts/release_guard.py version)
+          python3 -B scripts/release_guard.py restore "$RUNNER_TEMP/candidate" "$version"
+          {
+            printf 'Candidate SHA: %s\nSHA256SUMS SHA-256: %s\n' "$GITHUB_SHA" "$(sha256sum "$RUNNER_TEMP/candidate/SHA256SUMS" | cut -d' ' -f1)"
+            cat "$RUNNER_TEMP/candidate/SHA256SUMS"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Development-only build (not release candidate evidence)
+        if: steps.candidate.outputs.artifact_id == ''
+        run: npm run build
+      - name: Check official controller binding
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/check-controller-release.sh
       - run: |
           [[ "$IACSTACK_LAB_CONTROLLER" =~ ^ghcr\.io/iacstack/iacstack-controller@sha256:[a-f0-9]{64}$ ]]
           [[ "$IACSTACK_LAB_RUNNER" =~ ^ghcr\.io/iacstack/iacstack-runner-opentofu@sha256:[a-f0-9]{64}$ ]]
@@ -27,14 +85,15 @@ jobs:
           curl -fsSL https://kind.sigs.k8s.io/dl/v0.31.0/kind-linux-amd64.sha256sum | awk '{print $1 "  .lab/kind"}' | sha256sum -c -
           chmod +x "$IACSTACK_LAB/kind"
           echo "$IACSTACK_LAB" >> "$GITHUB_PATH"
-      - run: |
-          bash lab/install.sh "$IACSTACK_LAB"
-          bash lab/access.sh "$IACSTACK_LAB"
-          node --import tsx lab/verify.ts
-          node --import tsx lab/render.ts
-          bash lab/fleet.sh "$IACSTACK_LAB"
-          kubectl --kubeconfig "$IACSTACK_LAB/east.yaml" -n day2-operations wait iacstack/atlas-ansible --for=condition=Ready --timeout=180s
-          bash lab/parity.sh "$IACSTACK_LAB"
-          node --import tsx lab/measure.ts
+      - name: Run selected isolated suite
+        env:
+          SUITE: ${{ inputs.suite }}
+        run: |
+          export CHROME="$(command -v google-chrome)"
+          bash lab/qualify.sh "$IACSTACK_LAB" "$SUITE"
       - if: always()
-        run: bash lab/cleanup.sh "$IACSTACK_LAB"
+        run: |
+          if [[ -d "$IACSTACK_LAB" && -x "$IACSTACK_LAB/kind" ]]; then
+            export PATH="$IACSTACK_LAB:$PATH"
+            bash lab/cleanup.sh "$IACSTACK_LAB"
+          fi

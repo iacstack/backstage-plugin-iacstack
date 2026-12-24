@@ -1,107 +1,149 @@
 name: GitHub release
 on:
-  push:
-    tags: ['v0.2.0']
-    branches: ['test/backstage-v0.2.0']
+  workflow_dispatch:
+    inputs:
+      reviewed_sha:
+        description: Exact reviewed main SHA
+        type: string
+        required: true
+      candidate_run:
+        description: Successful main validate run containing the G2-approved candidate
+        type: string
+        required: true
+      candidate_artifact_id:
+        description: Immutable Actions artifact ID approved at G2
+        type: string
+        required: true
+      approved_artifact_sha256:
+        description: Actions artifact digest (64 hex characters, without sha256 prefix)
+        type: string
+        required: true
+      approved_manifest_sha256:
+        description: SHA-256 of SHA256SUMS explicitly approved at G2
+        type: string
+        required: true
+      qualification_run:
+        description: Successful extended Kind release qualification on that exact artifact
+        type: string
+        required: true
+      confirm_tag:
+        description: Explicit G2 approval of this exact release tag (e.g. vX.Y.Z)
+        type: string
+        required: true
 permissions:
   contents: read
-concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: false
 jobs:
-  package:
+  publish:
+    if: github.repository == 'iacstack/backstage-plugin-iacstack' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    outputs:
-      manifest: ${{ steps.check.outputs.manifest }}
-      artifact: ${{ steps.bundle.outputs.artifact-id }}
+    timeout-minutes: 10
+    concurrency:
+      group: backstage-public-release
+      cancel-in-progress: false
+    permissions:
+      actions: read
+      contents: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 24
-      - run: npm ci --ignore-scripts
-      - run: npm audit --omit=dev --audit-level=high
-      - run: npm run lint && npm test && npm run build
-      - name: Verify controller release and binding
+      - name: Verify reviewed main, prepare run and immutable G2 receipt
+        id: candidate
         env:
           GH_TOKEN: ${{ github.token }}
+          REVIEWED_SHA: ${{ inputs.reviewed_sha }}
+          CANDIDATE_RUN: ${{ inputs.candidate_run }}
+          CANDIDATE_ARTIFACT: ${{ inputs.candidate_artifact_id }}
+          APPROVED_ARTIFACT: ${{ inputs.approved_artifact_sha256 }}
+          APPROVED_MANIFEST: ${{ inputs.approved_manifest_sha256 }}
+          QUALIFICATION_RUN: ${{ inputs.qualification_run }}
+          CONFIRM_TAG: ${{ inputs.confirm_tag }}
         run: |
           set -euo pipefail
-          test "$(gh api repos/iacstack/iac-stack-controller/releases/tags/v0.6.0 --jq '(.draft == false and .prerelease == false)')" = true
-          test "$(gh api repos/iacstack/iac-stack-controller/commits/v0.6.0 --jq .sha)" = "$(node -p "require('./plugins/backend/dist/access.js').candidateRevision")"
-          image=$(node -p "require('./plugins/backend/dist/access.js').candidateImage")
-          [[ "$image" =~ ^ghcr\.io/iacstack/iacstack-controller@sha256:[a-f0-9]{64}$ ]]
-          digest=$(docker buildx imagetools inspect ghcr.io/iacstack/iacstack-controller:v0.6.0 | awk '$1 == "Digest:" {print $2}')
-          test "$image" = "ghcr.io/iacstack/iacstack-controller@$digest"
-      - id: check
-        run: |
-          set -euo pipefail
-          npm run release:pack -- v0.2.0 release
-          cd release
-          sha256sum --strict -c SHA256SUMS
-          echo "manifest=$(sha256sum SHA256SUMS | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-      - id: bundle
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+          [[ "$REVIEWED_SHA" == "$GITHUB_SHA" && "$APPROVED_ARTIFACT" =~ ^[a-f0-9]{64}$ && "$APPROVED_MANIFEST" =~ ^[a-f0-9]{64}$ ]]
+          [[ "$CANDIDATE_RUN" =~ ^[1-9][0-9]*$ && "$CANDIDATE_ARTIFACT" =~ ^[1-9][0-9]*$ && "$QUALIFICATION_RUN" =~ ^[1-9][0-9]*$ ]]
+          version=$(python3 -B scripts/release_guard.py version)
+          test "$CONFIRM_TAG" = "v$version"
+          test -s "docs/release-$version.md"
+          api="repos/$GITHUB_REPOSITORY"
+          test "$(gh api "$api/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          test "$(gh api "$api/git/matching-refs/tags/v$version" --jq length)" = 0
+          gh api "$api/actions/runs/$CANDIDATE_RUN" > "$RUNNER_TEMP/candidate-run.json"
+          gh api "$api/actions/artifacts/$CANDIDATE_ARTIFACT" > "$RUNNER_TEMP/candidate-artifact.json"
+          python3 -B scripts/release_guard.py candidate "$GITHUB_SHA" "$CANDIDATE_RUN" "$CANDIDATE_ARTIFACT" "$RUNNER_TEMP/candidate-run.json" "$RUNNER_TEMP/candidate-artifact.json" "$APPROVED_ARTIFACT"
+          gh api "$api/actions/runs/$QUALIFICATION_RUN" | python3 -B scripts/release_guard.py qualification "$GITHUB_SHA" "$QUALIFICATION_RUN" "$CANDIDATE_ARTIFACT"
+          echo "artifact_id=$CANDIDATE_ARTIFACT" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: backstage-${{ github.sha }}
-          path: release/
-          if-no-files-found: error
-          retention-days: 7
-  publish:
-    if: github.repository == 'iacstack/backstage-plugin-iacstack' && github.ref == 'refs/tags/v0.2.0'
-    needs: package
-    permissions:
-      contents: write
-      actions: read
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          artifact-ids: ${{ needs.package.outputs.artifact }}
+          artifact-ids: ${{ steps.candidate.outputs.artifact_id }}
+          run-id: ${{ inputs.candidate_run }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/release
           merge-multiple: true
-          path: release
-      - name: Check main, upload to draft and verify the stored assets before publication
+      - name: Verify draft receipt and publish the previously qualified bytes only
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          MANIFEST: ${{ needs.package.outputs.manifest }}
+          APPROVED_MANIFEST: ${{ inputs.approved_manifest_sha256 }}
+          CONFIRM_TAG: ${{ inputs.confirm_tag }}
         run: |
           set -euo pipefail
-          cd release
-          verify() {
-            test "$(find . -maxdepth 1 -type f | wc -l)" = 3
-            echo "$MANIFEST  SHA256SUMS" | sha256sum --strict -c -
-            sha256sum --strict -c SHA256SUMS
-          }
+          version=$(python3 -B scripts/release_guard.py version)
+          tag="v$version"
+          test "$CONFIRM_TAG" = "$tag"
+          api="repos/$GH_REPO"
+          bundle="$RUNNER_TEMP/release"
+          notes="docs/release-$version.md"
+          python3 -B scripts/release_guard.py archives "$bundle" "$version" "$APPROVED_MANIFEST"
+          assets=(SHA256SUMS "iacstack-backstage-plugin-iacstack-$version.tgz" "iacstack-backstage-plugin-iacstack-backend-$version.tgz")
           check_refs() {
-            for ref in main "$GITHUB_REF_NAME"; do
-              test "$(gh api "repos/$GH_REPO/commits/$ref" --jq .sha)" = "$GITHUB_SHA"
-            done
+            test "$(gh api "$api/commits/main" --jq .sha)" = "$GITHUB_SHA"
+            test "$(gh api "$api/git/matching-refs/tags/$tag" --jq length)" = 0
           }
-          verify
+          drafts() {
+            gh api --paginate "$api/releases?per_page=100" | jq -sc --arg tag "$tag" '[.[][] | select(.tag_name==$tag)]'
+          }
           check_refs
-          gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
-            --title 'IaC Stack for Backstage v0.2.0' \
-            --notes "Versioned stack offerings, scoped operations and managed review for existing Backstage hosts. Requires controller v0.6.0. Verify SHA256SUMS before installation. See [qualification and limits](https://github.com/$GH_REPO/blob/$GITHUB_SHA/docs/release-0.2.0.md). GitHub archives only." \
-            SHA256SUMS ./*.tgz
-          id=$(gh release view "$GITHUB_REF_NAME" --json databaseId,isDraft --jq 'select(.isDraft) | .databaseId')
-          test -n "$id"
-          mkdir ../stored
-          cd ../stored
-          gh api "repos/$GH_REPO/releases/$id/assets" --jq '.[] | [.id,.name] | @tsv' > ../assets.tsv
-          test "$(wc -l < ../assets.tsv)" = 3
-          while read -r asset file; do
-            case "$file" in
-              SHA256SUMS|iacstack-backstage-plugin-iacstack-0.2.0.tgz|iacstack-backstage-plugin-iacstack-backend-0.2.0.tgz) ;;
-              *) exit 1 ;;
-            esac
-            gh api -H 'Accept: application/octet-stream' "repos/$GH_REPO/releases/assets/$asset" > "$file"
-          done < ../assets.tsv
-          verify
+          existing=$(drafts)
+          if [[ $(jq length <<<"$existing") == 0 ]]; then
+            gh release create "$tag" --draft --target "$GITHUB_SHA" \
+              --title "IaC Stack for Backstage $tag" --notes-file "$notes"
+            existing=$(drafts)
+          fi
+          names=$(python3 -B scripts/release_guard.py draft "$GITHUB_SHA" "$version" "$notes" <<<"$existing")
+          id=$(jq -er '.[0].id' <<<"$existing")
+          # Before adding any assets, existing draft bytes must match. Do not clobber.
+          for file in "${assets[@]}"; do
+            if grep -Fxq "$file" <<<"$names"; then
+              asset=$(jq -er --arg file "$file" '.[0].assets[] | select(.name==$file) | .id' <<<"$existing")
+              gh api -H 'Accept: application/octet-stream' "$api/releases/assets/$asset" > "$RUNNER_TEMP/stored"
+              cmp "$bundle/$file" "$RUNNER_TEMP/stored"
+            fi
+          done
+          for file in "${assets[@]}"; do
+            if ! grep -Fxq "$file" <<<"$names"; then
+              gh release upload "$tag" "$bundle/$file"
+            fi
+          done
+          existing=$(drafts)
+          test "$(jq -er '.[0].id' <<<"$existing")" = "$id"
+          python3 -B scripts/release_guard.py draft "$GITHUB_SHA" "$version" "$notes" <<<"$existing" > "$RUNNER_TEMP/stored-names"
+          test "$(wc -l < "$RUNNER_TEMP/stored-names")" = 3
+          for file in "${assets[@]}"; do
+            asset=$(jq -er --arg file "$file" '.[0].assets[] | select(.name==$file) | .id' <<<"$existing")
+            gh api -H 'Accept: application/octet-stream' "$api/releases/assets/$asset" > "$RUNNER_TEMP/stored"
+            cmp "$bundle/$file" "$RUNNER_TEMP/stored"
+          done
           check_refs
-          gh release edit "$GITHUB_REF_NAME" --draft=false --latest
-          test "$(gh api "repos/$GH_REPO/releases/latest" --jq .id)" = "$id"
+          gh release edit "$tag" --draft=false --latest
+          test "$(gh api "$api/commits/$tag" --jq .sha)" = "$GITHUB_SHA"
+          test "$(gh api "$api/releases/latest" --jq .id)" = "$id"
+          # Anonymous public download check after irreversible publication; no credential in curl.
+          mkdir "$RUNNER_TEMP/public-downloads"
+          for file in "${assets[@]}"; do
+            curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+              --retry 3 --max-time 90 "https://github.com/$GH_REPO/releases/download/$tag/$file" -o "$RUNNER_TEMP/public-downloads/$file"
+            cmp "$bundle/$file" "$RUNNER_TEMP/public-downloads/$file"
+          done
+          python3 -B scripts/release_guard.py archives "$RUNNER_TEMP/public-downloads" "$version" "$APPROVED_MANIFEST"
+          printf 'Published GitHub release ID %s, source %s, SHA256SUMS SHA-256 %s\n' "$id" "$GITHUB_SHA" "$APPROVED_MANIFEST" >> "$GITHUB_STEP_SUMMARY"
