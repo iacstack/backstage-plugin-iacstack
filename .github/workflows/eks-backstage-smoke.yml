@@ -74,6 +74,15 @@ jobs:
           digest=$(docker buildx imagetools inspect ghcr.io/iacstack/iacstack-controller:v0.6.0 | awk '$1 == "Digest:" {print $2}')
           test "$image" = "ghcr.io/iacstack/iacstack-controller@$digest"
           echo "EKS_CONTROLLER_IMAGE=$image" >> "$GITHUB_ENV"
+      - name: Validate and mask sandbox inputs before OIDC
+        run: |
+          set -euo pipefail
+          [[ "$AWS_ACCOUNT_ID" =~ ^[0-9]{12}$ ]]
+          [[ "$AWS_REGION" =~ ^[a-z]{2}-[a-z0-9-]+-[0-9]+$ ]]
+          [[ "$AWS_ROLE_ARN" == "arn:aws:iam::$AWS_ACCOUNT_ID:role/"* ]]
+          for value in "$AWS_ACCOUNT_ID" "$AWS_ROLE_ARN" "$EKS_CLUSTER_ROLE_ARN" "$EKS_NODE_ROLE_ARN" "$EKS_CLUSTER_NAME"; do
+            if [[ -n "$value" ]]; then echo "::add-mask::$value"; fi
+          done
       - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}

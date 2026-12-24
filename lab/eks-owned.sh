@@ -17,9 +17,9 @@ endpoint_owned=false
 stack_id=
 endpoint() {
  local update status
- update=$(aws eks update-cluster-config --region "$AWS_REGION" --name "$name" --resources-vpc-config "$1" --query update.id --output text)
+ update=$(aws eks update-cluster-config --region "$AWS_REGION" --name "$name" --resources-vpc-config "$1" --query update.id --output text) || return 1
  for i in $(seq 1 90); do
-   status=$(aws eks describe-update --region "$AWS_REGION" --name "$name" --update-id "$update" --query update.status --output text)
+   status=$(aws eks describe-update --region "$AWS_REGION" --name "$name" --update-id "$update" --query update.status --output text) || return 1
    case "$status" in Successful) return 0;; Failed|Cancelled) return 1;; esac
    sleep 10
  done
@@ -124,11 +124,19 @@ case "$op" in
    ns="backstage-smoke-$smoke_id"
    [[ -z $(kubectl get namespace "$ns" --ignore-not-found -o name) ]]
    cleanup_probe() {
-     local rc=$?
+     local rc=$? raw uid
      trap - EXIT
-     uid=$(kubectl get namespace "$ns" -o json 2>/dev/null | jq -r --arg id "$smoke_id" 'select(.metadata.labels["iacstack.io/lab-owner"]=="backstage-smoke" and .metadata.labels["iacstack.io/lab-session"]==$id) | .metadata.uid' || true)
-     if [[ "$uid" =~ ^[0-9a-f-]{36}$ ]]; then
-       bash lab/eks-smoke.sh down "$smoke_id" "$uid" || rc=1
+     if ! raw=$(kubectl --request-timeout=20s get namespace "$ns" --ignore-not-found -o json); then
+       echo "Probe cleanup could not read namespace; inspect the owned session before teardown." >&2
+       rc=1
+     elif [[ -z "$raw" ]]; then
+       echo "Probe namespace absent."
+     elif ! uid=$(jq -er --arg id "$smoke_id" 'select(.metadata.labels["iacstack.io/lab-owner"]=="backstage-smoke" and .metadata.labels["iacstack.io/lab-session"]==$id) | .metadata.uid' <<<"$raw") || [[ ! "$uid" =~ ^[0-9a-f-]{36}$ ]]; then
+       echo "Probe namespace exists but ownership/UID is unverified; refusing delete." >&2
+       rc=1
+     elif ! bash lab/eks-smoke.sh down "$smoke_id" "$uid"; then
+       echo "Probe cleanup failed; inspect the owned namespace." >&2
+       rc=1
      fi
      exit "$rc"
    }
