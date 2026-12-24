@@ -1,0 +1,346 @@
+import { z } from 'zod';
+import { createPermission } from '@backstage/plugin-permission-common';
+import { dns, label, Failure, requireThat } from './contract';
+import { request } from 'node:https';
+import { readFileSync } from 'node:fs';
+
+const verbs = [
+  'fleet',
+  'detail',
+  'execution',
+  'history',
+  'topology',
+  'logs',
+  'artifact',
+  'requests',
+  'reconcile',
+  'run',
+  'review',
+  'decide',
+  'template',
+] as const;
+export type Verb = (typeof verbs)[number];
+export const permissions = verbs.map((v) =>
+  createPermission({
+    name: 'iacstack.' + v,
+    attributes: {
+      action: ['run', 'decide', 'template'].includes(v)
+        ? 'create'
+        : v === 'reconcile'
+          ? 'update'
+          : 'read',
+    },
+  }),
+);
+export const origin = z.string().refine((s) => {
+  try {
+    const u = new URL(s);
+    return u.protocol === 'https:' && s === u.origin;
+  } catch {
+    return false;
+  }
+});
+const grant = z
+  .object({
+    user: z.string().regex(/^user:[a-z0-9._-]+\/[a-z0-9._-]+$/),
+    identity: z
+      .string()
+      .regex(/^(?:system:serviceaccount:[a-z0-9-]+:[a-z0-9-]+|portal:[a-z0-9._-]+)$/),
+    tokenFile: z.string().min(1),
+    actions: z.array(z.enum(verbs)),
+    targets: z
+      .array(
+        z
+          .object({
+            name: dns,
+            workflow: label,
+            values: z.record(z.string(), z.array(z.string()).max(100)).default({}),
+          })
+          .strict(),
+      )
+      .default([]),
+  })
+  .strict();
+const scope = z
+  .object({
+    cluster: label,
+    namespace: label,
+    environment: label,
+    team: label,
+    entities: z.array(z.string()),
+    api: origin,
+    caFile: z.string().optional(),
+    deployment: z.object({ namespace: label, name: dns, version: z.string() }),
+    grants: z.array(grant),
+    workflowNamespaces: z.array(label).default([]),
+    publishedLogs: z.array(label).default([]),
+    artifacts: z.array(label).default([]),
+    argo: origin.optional(),
+    argoCaFile: z.string().optional(),
+    sourceHosts: z.array(z.string()).default([]),
+  })
+  .strict();
+export const settings = z
+  .array(scope)
+  .min(1)
+  .max(40)
+  .superRefine((items, ctx) => {
+    const scopes = new Set<string>(),
+      bindings = new Map<string, string>();
+    for (const s of items) {
+      const key = s.cluster + '/' + s.namespace;
+      const duplicate = () =>
+        ctx.addIssue({ code: 'custom', message: 'Ambiguous scope or identity' });
+      if (scopes.has(key)) duplicate();
+      scopes.add(key);
+      if (bindings.has(s.cluster) && bindings.get(s.cluster) !== s.api) duplicate();
+      bindings.set(s.cluster, s.api);
+      const seen = new Set<string>();
+      for (const g of s.grants) {
+        if (seen.has(g.user) || new Set(g.targets.map((t) => t.name)).size !== g.targets.length)
+          duplicate();
+        seen.add(g.user);
+        const id = s.api + '/' + g.identity;
+        if (bindings.has(id) && bindings.get(id) !== g.user) duplicate();
+        bindings.set(id, g.user);
+        if (
+          g.actions.includes('decide') &&
+          g.actions.some((a) => ['run', 'template', 'reconcile'].includes(a))
+        )
+          duplicate();
+      }
+    }
+  });
+export type Scope = z.infer<typeof scope>;
+export type Grant = z.infer<typeof grant>;
+export type Access = { scope: Scope; grant: Grant; allowed: (v: Verb) => boolean };
+export function access(scopes: Scope[], user: string, decisions: Set<Verb>): Access[] {
+  return scopes.flatMap((scope) => {
+    const grant = scope.grants.find((g) => g.user === user);
+    return grant
+      ? [{ scope, grant, allowed: (v: Verb) => grant.actions.includes(v) && decisions.has(v) }]
+      : [];
+  });
+}
+export function permit(ok: unknown): asserts ok {
+  requireThat(ok, 403, 'Forbidden');
+}
+export function supported(ok: unknown): asserts ok {
+  requireThat(ok, 422, 'Unsupported');
+}
+export function valid(ok: unknown): asserts ok {
+  requireThat(ok, 400, 'InvalidInput');
+}
+export type Call = (
+  path: string,
+  method?: string,
+  body?: unknown,
+  text?: boolean,
+) => Promise<unknown>;
+
+// Fixed HTTPS origins only. No redirects, raw provider errors or unbounded reads.
+export function connection(base: string, token: string, ca?: Buffer): Call {
+  return async (path, method = 'GET', body, plain = false) => {
+    requireThat(path.startsWith('/') && new URL(path, base).origin === base, 400, 'InvalidInput');
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5500);
+    try {
+      return await new Promise<unknown>((resolve, reject) => {
+        const fail = () => reject(new Failure(503, 'Unavailable'));
+        const req = request(
+          base + path,
+          {
+            method,
+            ca,
+            signal: controller.signal,
+            headers: {
+              'User-Agent': 'iacstack-backstage',
+              Authorization: 'Bearer ' + token,
+              'Content-Type':
+                method === 'PATCH' ? 'application/json-patch+json' : 'application/json',
+            },
+          },
+          (res) => {
+            const status = res.statusCode ?? 500;
+            if (status < 200 || status >= 300) {
+              res.destroy();
+              reject(
+                new Failure(
+                  status === 401 ? 403 : status,
+                  status === 404
+                    ? 'NotFound'
+                    : status === 403 || status === 401
+                      ? 'Forbidden'
+                      : status === 409
+                        ? 'Conflict'
+                        : status === 422
+                          ? 'InvalidInput'
+                          : 'Unavailable',
+                ),
+              );
+              return;
+            }
+            const chunks: Buffer[] = [];
+            let bytes = 0;
+            res.on('data', (chunk: Buffer) => {
+              bytes += chunk.length;
+              if (bytes > (plain ? 256 * 1024 : 8 * 1024 * 1024)) {
+                res.destroy();
+                fail();
+              } else chunks.push(chunk);
+            });
+            res.on('error', fail);
+            res.on('end', () => {
+              try {
+                const value = Buffer.concat(chunks).toString('utf8');
+                resolve(plain ? value : JSON.parse(value));
+              } catch {
+                fail();
+              }
+            });
+          },
+        );
+        req.on('error', fail);
+        req.end(body === undefined ? undefined : JSON.stringify(body));
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+}
+export const resources = {
+  stack: 'iacstacks',
+  run: 'iacstackrunrequests',
+  approval: 'iacstackapprovals',
+  slot: 'iacstackreconcilerequests',
+};
+export const prefix = (ns: string) =>
+  '/apis/iacstack.io/v1alpha1/namespaces/' + label.parse(ns) + '/';
+const listSchema = z.object({
+  items: z.array(z.unknown()),
+  metadata: z.object({ continue: z.string().optional() }),
+});
+export async function list(call: Call, path: string, selector?: string) {
+  const items: unknown[] = [];
+  let cursor = '';
+  for (let i = 0; i < 10; i++) {
+    const query = new URLSearchParams({
+      limit: '100',
+      ...(selector ? { labelSelector: selector } : {}),
+      ...(cursor ? { continue: cursor } : {}),
+    });
+    const page = listSchema.parse(await call(path + '?' + query));
+    items.push(...page.items);
+    cursor = page.metadata.continue ?? '';
+    if (!cursor) break;
+  }
+  return { items, partial: !!cursor };
+}
+export async function client(a: Access) {
+  const { scope: s, grant: g } = a;
+  const token = readFileSync(g.tokenFile, 'utf8').trim();
+  const call = connection(s.api, token, s.caFile ? readFileSync(s.caFile) : undefined);
+  const who = z
+    .object({
+      status: z.object({
+        userInfo: z.object({ username: z.string(), groups: z.array(z.string()).optional() }),
+      }),
+    })
+    .parse(
+      await call('/apis/authentication.k8s.io/v1/selfsubjectreviews', 'POST', {
+        apiVersion: 'authentication.k8s.io/v1',
+        kind: 'SelfSubjectReview',
+      }),
+    ).status.userInfo;
+  permit(who.username === g.identity && !who.groups?.includes('system:masters'));
+  return {
+    ...a,
+    call,
+    base: prefix(s.namespace),
+    argo: s.argo
+      ? connection(s.argo, token, s.argoCaFile ? readFileSync(s.argoCaFile) : undefined)
+      : undefined,
+  };
+}
+export type Client = Awaited<ReturnType<typeof client>>;
+export async function can(c: Client, verb: string, resource: string, name?: string) {
+  const r = await c.call('/apis/authorization.k8s.io/v1/selfsubjectaccessreviews', 'POST', {
+    apiVersion: 'authorization.k8s.io/v1',
+    kind: 'SelfSubjectAccessReview',
+    spec: {
+      resourceAttributes: {
+        namespace: c.scope.namespace,
+        group: 'iacstack.io',
+        resource,
+        verb,
+        name,
+      },
+    },
+  });
+  return z
+    .object({
+      status: z.object({
+        allowed: z.boolean(),
+        denied: z.boolean().optional(),
+        evaluationError: z.string().optional(),
+      }),
+    })
+    .parse(r).status;
+}
+export async function authorized(c: Client, verb: string, resource: string, name?: string) {
+  try {
+    const r = await can(c, verb, resource, name);
+    return r.allowed && !r.denied && !r.evaluationError;
+  } catch {
+    return false;
+  }
+}
+export async function compatible(c: Client) {
+  const d = c.scope.deployment;
+  if (d.version !== 'v0.5.0') return false;
+  try {
+    const [raw, discovery] = await Promise.all([
+      c.call('/apis/apps/v1/namespaces/' + d.namespace + '/deployments/' + d.name),
+      c.call('/apis/iacstack.io/v1alpha1'),
+    ]);
+    const dep = z
+      .object({
+        metadata: z.object({ generation: z.number(), deletionTimestamp: z.never().optional() }),
+        status: z.object({
+          observedGeneration: z.number(),
+          updatedReplicas: z.number(),
+          readyReplicas: z.number(),
+          replicas: z.number(),
+        }),
+        spec: z.object({
+          replicas: z.number().positive(),
+          template: z.object({
+            spec: z.object({
+              containers: z.array(z.object({ name: z.string(), image: z.string() })),
+            }),
+          }),
+        }),
+      })
+      .parse(raw);
+    const v = dep.status,
+      n = dep.spec.replicas;
+    const names = z
+      .object({ resources: z.array(z.object({ name: z.string() })) })
+      .parse(discovery)
+      .resources.map((r) => r.name);
+    const image = dep.spec.template.spec.containers.find((k) => k.name === 'controller')?.image;
+    return (
+      Object.values(resources).every((r) => names.includes(r)) &&
+      dep.metadata.generation === v.observedGeneration &&
+      v.readyReplicas === n &&
+      v.updatedReplicas === n &&
+      v.replicas === n &&
+      !!image &&
+      /^ghcr\.io\/iacstack\/iacstack-controller:(?:v0\.5\.0)(?:@sha256:aa233d5644b4127e0ab9e7256a67f01981cb21dcbf05fcb8734086350be1f84e)?$/.test(
+        image,
+      )
+    );
+  } catch {
+    return false;
+  }
+}

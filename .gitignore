@@ -1,0 +1,8 @@
+node_modules/
+dist/
+*.tgz
+*.local.*
+.env*
+coverage/
+.lab/
+*.log

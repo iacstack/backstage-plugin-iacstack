@@ -1,0 +1,317 @@
+import express, { Request } from 'express';
+import { z } from 'zod';
+import {
+  Access,
+  Client,
+  authorized,
+  client,
+  compatible,
+  list,
+  permit,
+  resources,
+  supported,
+  valid,
+} from './access';
+import {
+  Failure,
+  Stack,
+  code,
+  dns,
+  label,
+  requestView,
+  slotView,
+  stackSchema,
+  summary,
+  requireThat,
+} from './contract';
+import { readStack, snapshot, currentGate, execute, options, runSpec, target } from './commands';
+import { current, evidence, history, review, steps } from './evidence';
+
+export async function inventory(a: Access) {
+  const { cluster, namespace, team, entities, environment } = a.scope;
+  const scope = { cluster, namespace, team, environment, entities };
+  try {
+    const c = await client(a);
+    const page = await list(c.call, c.base + resources.stack);
+    const rows = page.items.flatMap((item) => {
+      const parsed = stackSchema.safeParse(item);
+      if (!parsed.success || parsed.data.metadata.namespace !== namespace) {
+        page.partial = true;
+        return [];
+      }
+      const s = parsed.data;
+      return [
+        {
+          ...summary(s),
+          ...scope,
+          service: code(s.metadata.labels?.['iacstack.io/service']),
+          detail: c.allowed('detail'),
+          ...(c.allowed('topology') ? { deps: s.spec.dependsOn.map((d) => d.name) } : {}),
+        },
+      ];
+    });
+    const known = new Set(rows.map((r) => r.name));
+    return {
+      ...scope,
+      status: page.partial ? 'Partial' : 'Connected',
+      rows: rows.map(({ deps, ...r }) => ({
+        ...r,
+        dependencies: deps?.filter((d) => known.has(d)),
+        unresolved: deps?.some((d) => !known.has(d)),
+      })),
+    };
+  } catch (e) {
+    return {
+      ...scope,
+      status: e instanceof Failure && e.status === 403 ? 'Forbidden' : 'Unavailable',
+    };
+  }
+}
+async function fleet(scopes: Access[]) {
+  const visible = scopes.filter((a) => a.allowed('fleet'));
+  permit(visible.length);
+  const groups = [];
+  for (let i = 0; i < visible.length; i += 4)
+    groups.push(...(await Promise.all(visible.slice(i, i + 4).map(inventory))));
+  return { observedAt: new Date().toISOString(), groups };
+}
+async function detail(c: Client, s: Stack) {
+  const name = s.metadata.name;
+  const runtime = await compatible(c);
+  const enabled =
+    runtime &&
+    !s.metadata.deletionTimestamp &&
+    !s.spec.lifecycle?.destroy &&
+    !s.spec.suspend &&
+    !!target(c, s) &&
+    ['Continuous', 'OnDemand'].includes(summary(s).mode);
+  let choices,
+    canReconcile = false,
+    slot,
+    managed = false;
+  if (c.allowed('requests') || c.allowed('reconcile')) {
+    try {
+      slot = slotView(s, await c.call(c.base + resources.slot + '/' + name));
+    } catch (e) {
+      slot = { state: e instanceof Failure ? e.code : 'Unknown' };
+    }
+  }
+  if (enabled) {
+    if (
+      c.allowed('requests') &&
+      c.allowed('run') &&
+      (await authorized(c, 'create', resources.run)) &&
+      (await authorized(c, 'get', resources.run))
+    ) {
+      try {
+        choices = options(c, s);
+      } catch {
+        /* incomplete target inventory */
+      }
+    }
+    if (c.allowed('reconcile') && slot && 'version' in slot) {
+      try {
+        runSpec(c, s, {});
+        canReconcile = await authorized(c, 'patch', resources.slot, name);
+      } catch {
+        /* base target is outside the grant */
+      }
+    }
+    if (c.argo && c.allowed('execution') && c.allowed('artifact') && c.allowed('review')) {
+      try {
+        managed = c.scope.artifacts.includes(currentGate(s).artifact);
+      } catch {
+        /* no eligible gate */
+      }
+    }
+  }
+  const src = s.spec.sourceRef;
+  let source;
+  try {
+    const u = new URL(src.repository);
+    if (
+      u.protocol === 'https:' &&
+      c.scope.sourceHosts.includes(u.host) &&
+      !u.username &&
+      !u.password &&
+      !u.search &&
+      !u.hash &&
+      /^[a-z0-9._/-]+$/i.test(src.path)
+    )
+      source = { repository: u.href, path: src.path, version: code(src.version) };
+  } catch {
+    /* unpublished source */
+  }
+  return {
+    row: summary(s),
+    snapshot: snapshot(s),
+    runtime,
+    source,
+    lifecycle: s.spec.lifecycle?.deletionPolicy,
+    suspended: s.spec.suspend,
+    slot,
+    attempt: c.allowed('execution') ? current(s) : undefined,
+    requests: c.allowed('requests'),
+    history: c.allowed('history') && c.allowed('execution'),
+    choices,
+    canReconcile,
+    retry: false,
+    managed,
+    canDecide:
+      managed &&
+      c.allowed('decide') &&
+      (await authorized(c, 'create', resources.approval)) &&
+      (await authorized(c, 'get', resources.approval)),
+  };
+}
+async function records(c: Client, s: Stack) {
+  permit(c.allowed('requests'));
+  const result = await list(c.call, c.base + resources.run);
+  const requests = result.items.flatMap((item) => {
+    try {
+      const view = requestView(s, item);
+      return view ? [view] : [];
+    } catch {
+      result.partial = true;
+      return [];
+    }
+  });
+  let decisions;
+  if (c.allowed('review')) {
+    try {
+      const page = await list(c.call, c.base + resources.approval);
+      result.partial ||= page.partial;
+      decisions = page.items.flatMap((item) => {
+        const record = z
+          .object({
+            metadata: z.object({ name: dns, creationTimestamp: z.string() }),
+            spec: z.object({
+              stackUID: z.string(),
+              stack: dns,
+              workflowUID: z.string(),
+              decision: z.enum(['Approve', 'Reject']),
+            }),
+          })
+          .parse(item);
+        return record.spec.stackUID === s.metadata.uid && record.spec.stack === s.metadata.name
+          ? [
+              {
+                name: record.metadata.name,
+                submitted: record.metadata.creationTimestamp,
+                decision: record.spec.decision,
+                workflow: record.spec.workflowUID,
+              },
+            ]
+          : [];
+      });
+    } catch {
+      result.partial = true;
+    }
+  }
+  return { requests, decisions, partial: result.partial };
+}
+const params = z.object({
+  cluster: label,
+  ns: label,
+  stack: dns,
+  uid: z.string().regex(/^[a-zA-Z0-9_.-]{1,128}$/),
+  operation: z.enum([
+    'status',
+    'requests',
+    'history',
+    'steps',
+    'review',
+    'logs',
+    'artifact',
+    'commands',
+  ]),
+});
+type Principal = { user: string; access: Access[] };
+export function router(authenticate: (req: Request) => Promise<Principal>) {
+  const r = express.Router();
+  const limits = new Map<string, { reset: number; count: number }>();
+  r.use((_req, res, next) => {
+    res.set({
+      'Cache-Control': 'private, no-store',
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "default-src 'none'",
+    });
+    next();
+  });
+  r.use(express.json({ limit: '16kb', strict: true }));
+  function route(fn: (p: Principal, req: Request) => Promise<unknown>): express.RequestHandler {
+    return async (req, res) => {
+      try {
+        const p = await authenticate(req);
+        const key = p.user + req.method,
+          now = Date.now();
+        if (limits.size > 1000) for (const [k, v] of limits) if (v.reset < now) limits.delete(k);
+        let bucket = limits.get(key);
+        if (!bucket || bucket.reset < now) {
+          bucket = { reset: now + 60000, count: 0 };
+          limits.set(key, bucket);
+        }
+        requireThat(++bucket.count <= (req.method === 'POST' ? 12 : 120), 429, 'RateLimited');
+        res.json(await fn(p, req));
+      } catch (e) {
+        const failure =
+          e instanceof Failure
+            ? e
+            : e instanceof z.ZodError
+              ? new Failure(400, 'InvalidInput')
+              : new Failure(503, 'Unavailable');
+        res
+          .status(
+            [400, 401, 403, 404, 409, 422, 429].includes(failure.status) ? failure.status : 503,
+          )
+          .json({ error: failure.code });
+      }
+    };
+  }
+  r.get(
+    '/v1/fleet',
+    route((p) => fleet(p.access)),
+  );
+  r.all(
+    '/v1/:cluster/:ns/:stack/:uid/:operation',
+    route(async (p, req) => {
+      const { cluster, ns, stack, uid, operation } = params.parse(req.params);
+      const a = p.access.find((v) => v.scope.cluster === cluster && v.scope.namespace === ns);
+      permit(a?.allowed('detail') && a);
+      valid(req.method === (operation === 'commands' ? 'POST' : 'GET'));
+      const c = await client(a);
+      const s = await readStack(c, stack);
+      requireThat(s.metadata.uid === uid);
+      switch (operation) {
+        case 'status':
+          return detail(c, s);
+        case 'requests':
+          return records(c, s);
+        case 'history':
+          return history(c, s);
+        case 'review':
+          supported((await compatible(c)) && target(c, s));
+          return review(c, s, currentGate(s));
+        case 'steps':
+          return steps(c, s, dns.parse(req.query.workflow));
+        case 'logs':
+        case 'artifact':
+          return evidence(
+            c,
+            s,
+            dns.parse(req.query.workflow),
+            dns.parse(req.query.node),
+            operation === 'artifact' ? label.parse(req.query.name) : undefined,
+          );
+        case 'commands':
+          valid(req.is('application/json') && req.get('x-iacstack-action') === 'confirm');
+          return execute(c, stack, req.body);
+      }
+    }),
+  );
+  const invalid: express.ErrorRequestHandler = (_err, _req, res, _next) => {
+    res.status(400).json({ error: 'InvalidInput' });
+  };
+  r.use(invalid);
+  return r;
+}

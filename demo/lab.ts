@@ -1,0 +1,117 @@
+import { AuthorizeResult } from '@backstage/plugin-permission-common';
+import express from 'express';
+import { once } from 'node:events';
+import { randomUUID } from 'node:crypto';
+import { coreServices, createServiceFactory } from '@backstage/backend-plugin-api';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { createSpecializedBackend } from '@backstage/backend-app-api';
+import { mockCredentials, mockServices } from '@backstage/backend-test-utils';
+import plugin from '../plugins/backend/src';
+import { settings } from '../plugins/backend/src/access';
+export function labConfig() {
+  const lab = process.env.IACSTACK_LAB;
+  if (!lab) throw Error('Set IACSTACK_LAB to the dedicated lab directory');
+  const namespace = 'day2-operations';
+  return settings.parse(
+    ['east', 'west'].map((cluster) => {
+      const file = (ext: string) => resolve(lab, cluster + ext);
+      const api = readFileSync(file('.url'), 'utf8').trim();
+      if (!/^https:\/\/127\.0\.0\.1:\d+$/.test(api)) throw Error('Local Kind only');
+      const team = cluster === 'east' ? 'alpha' : 'beta';
+      return {
+        cluster,
+        namespace,
+        team,
+        environment: cluster === 'east' ? 'sandbox' : 'dev',
+        entities: ['system:default/' + team],
+        api,
+        caFile: file('.ca'),
+        workflowNamespaces: [namespace],
+        publishedLogs: ['verify'],
+        deployment: { namespace: 'platform', name: 'portal', version: 'v0.5.0' },
+        grants: [team, 'operator', ...(cluster === 'east' ? ['reviewer'] : [])].map((id) => ({
+          user: 'user:default/' + id,
+          identity: 'system:serviceaccount:' + namespace + ':portal-' + id,
+          tokenFile: file('-' + id + '.token'),
+          actions: [
+            'fleet',
+            'detail',
+            'requests',
+            'topology',
+            ...(id === team ? ['template'] : ['execution', 'history', 'logs']),
+            ...(id === 'reviewer' ? ['review', 'artifact', 'decide'] : ['run', 'reconcile']),
+          ],
+          targets: [
+            {
+              name: 'local-day2',
+              workflow: 'local-day2',
+              values: { instance_id: ['local-a'], operation: ['install', 'verify'] },
+            },
+          ],
+        })),
+      };
+    }),
+  );
+}
+export async function startLab() {
+  const scopes = labConfig();
+  const app = express(),
+    secret = randomUUID();
+  app.use((req, res, next) => {
+    if (req.get('X-Lab') !== secret) res.sendStatus(403);
+    else next();
+  });
+  const http = createServiceFactory({
+    service: coreServices.httpRouter,
+    deps: {},
+    factory: () => ({
+      use(handler) {
+        app.use('/api/iacstack', handler);
+      },
+      addAuthPolicy() {},
+    }),
+  });
+  const backend = createSpecializedBackend({
+    defaultServiceFactories: [
+      http,
+      mockServices.lifecycle.factory(),
+      mockServices.rootLifecycle.factory(),
+      mockServices.rootLogger.factory(),
+      mockServices.logger.factory(),
+      mockServices.auth.factory(),
+      mockServices.httpAuth.factory(),
+      mockServices.permissions.factory({ result: AuthorizeResult.ALLOW }),
+      mockServices.permissionsRegistry.factory(),
+      mockServices.rootConfig.factory({
+        data: { permission: { enabled: true }, iacstack: { scopes } },
+      }),
+    ],
+  });
+  backend.add(plugin);
+  await backend.start();
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const addr = server.address();
+  if (!addr || typeof addr === 'string' || addr.address !== '127.0.0.1')
+    throw Error('Loopback required');
+  async function api(user: string, path: string, body?: unknown) {
+    const response = await fetch('http://127.0.0.1:' + addr.port + '/api/iacstack/v1/' + path, {
+      headers: {
+        'X-Lab': secret,
+        authorization: mockCredentials.user.header('user:default/' + user),
+        'Content-Type': 'application/json',
+        'X-Iacstack-Action': 'confirm',
+      },
+      ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}),
+    });
+    return { status: response.status, data: await response.json() };
+  }
+  return {
+    api,
+    stop: () => {
+      server.close();
+      return backend.stop();
+    },
+  };
+}
