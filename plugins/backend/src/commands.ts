@@ -82,7 +82,7 @@ export async function readStack(c: Client, name: string) {
   const execution = z
     .object({ status: z.object({ execution: z.unknown().optional() }).optional() })
     .parse(raw).status?.execution;
-  return { stack: s, execution };
+  return { stack: s, execution, rawSpec: z.object({ spec: z.unknown() }).parse(raw).spec };
 }
 function matches(rule: Stack['spec']['allowedOverrides'][string], value: string) {
   if (

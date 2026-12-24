@@ -53,6 +53,7 @@ const grant = z
       .regex(/^(?:system:serviceaccount:[a-z0-9-]+:[a-z0-9-]+|portal:[a-z0-9._-]+)$/),
     tokenFile: z.string().min(1),
     actions: z.array(z.enum(verbs)),
+    provenance: z.boolean().optional(),
     catalogVersions: z.array(entitlement).max(5000).optional(),
     targets: z
       .array(
@@ -125,6 +126,37 @@ const scope = z
       )
       .default([]),
     argo: origin.optional(),
+    links: z
+      .object({
+        workflow: origin.optional(),
+        gitops: origin.optional(),
+        // Explicit, reviewed evidence imported by the host. Never trust a URL on a Stack.
+        receipts: z
+          .array(
+            z
+              .object({
+                uid: z.string().uuid(),
+                name: dns,
+                generation: z.number().int().positive(),
+                revision: z.string().regex(/^[0-9a-f]{40}$/),
+                review: z
+                  .object({
+                    number: z.number().int().positive().safe(),
+                    head: z.string().regex(/^[0-9a-f]{40}$/),
+                    task: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
+                  })
+                  .strict()
+                  .optional(),
+                sync: z.object({ namespace: label, application: label }).strict().optional(),
+              })
+              .strict(),
+          )
+          .max(5000)
+          .default([]),
+      })
+      .strict()
+      .optional(),
+    reports: z.object({ plan: label.optional(), policy: label.optional() }).strict().optional(),
     argoCaFile: z.string().optional(),
     sourceHosts: z.array(z.string()).default([]),
   })

@@ -84,6 +84,8 @@ export type Retry = {
   record?: RetryRecord;
 };
 export type Detail = {
+  trace?: boolean;
+  policyReport?: boolean;
   retry?: Retry;
   snapshot: string;
   row: Row;
@@ -311,7 +313,8 @@ export function downstream(rows: Row[], selected: Row, partial = false) {
       if (seen.has(r.name)) continue;
       seen.add(r.name);
       const known = r.current === true && r.state !== 'unknown';
-      const blocked = known && r.state === 'blocked' && r.reason === 'DependencyBlocked';
+      const blocked =
+        known && ['pending', 'blocked'].includes(r.state) && r.reason === 'DependencyBlocked';
       // The reason is not an attribution to a specific parent.
       result.push({ row: r, direct: name === selected.name, blocked, known });
     }

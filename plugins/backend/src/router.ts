@@ -1,3 +1,5 @@
+import { trace } from './trace';
+import { policyReport } from './evidence';
 import express, { Request } from 'express';
 import type { AuditorService } from '@backstage/backend-plugin-api';
 import { randomUUID } from 'node:crypto';
@@ -253,6 +255,8 @@ async function detail(c: Client, s: Stack, execution: unknown) {
     suspended: s.spec.suspend,
     slot,
     attempt: c.allowed('execution') ? current(s) : undefined,
+    trace: !!(c.scope.links && c.grant.provenance && c.allowed('requests')),
+    policyReport: !!(c.scope.reports?.policy && c.allowed('execution') && c.allowed('artifact')),
     requests: c.allowed('requests'),
     history: c.allowed('history') && c.allowed('execution'),
     choices,
@@ -319,6 +323,8 @@ const params = z.object({
   uid: z.string().regex(/^[a-zA-Z0-9_.-]{1,128}$/),
   operation: z.enum([
     'status',
+    'trace',
+    'policy',
     'retry',
     'requests',
     'history',
@@ -505,9 +511,14 @@ export function router(
       const abort = new AbortController();
       req.res?.once('close', () => abort.abort());
       const c = await client(a, abort.signal);
-      const { stack: s, execution } = await readStack(c, stack);
+      const { stack: s, execution, rawSpec } = await readStack(c, stack);
       requireThat(s.metadata.uid === uid);
       switch (operation) {
+        case 'trace':
+          return trace(c, s, rawSpec, repo);
+        case 'policy':
+          permit(c.allowed('execution') && c.allowed('artifact'));
+          return { rules: await policyReport(c, s) };
         case 'status':
           return detail(c, s, execution);
         case 'retry':

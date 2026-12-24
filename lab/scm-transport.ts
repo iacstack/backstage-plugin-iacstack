@@ -27,6 +27,7 @@ export function transport(
     },
   });
   const receipts: Receipt[] = [];
+  const proposals: { title: string; description: string }[] = [];
   const refs = new Set<string>(),
     blobs = new Map<string, string>();
   const requests: string[] = [];
@@ -113,6 +114,34 @@ export function transport(
       ? [...pending, { path: '.ci/extra.yml', content: 'unexpected' }]
       : pending;
     if (faults.denied) return Response.json({ message: 'provider unavailable' }, { status: 403 });
+    if (get && suffix === (gh ? '/pulls' : '/merge_requests'))
+      return Response.json(
+        receipts.map(({ head, url }, i) =>
+          gh
+            ? {
+                state: 'open',
+                title: proposals[i].title,
+                body: proposals[i].description,
+                base: { sha: revision, ref: base, repo: { full_name: project } },
+                head: { sha: revisionOf(head), ref: head, repo: { full_name: project } },
+                html_url: url,
+                auto_merge: null,
+              }
+            : {
+                ...proposals[i],
+                state: 'opened',
+                source_project_id: 1,
+                target_project_id: 1,
+                source_branch: head,
+                target_branch: base,
+                sha: revisionOf(head),
+                web_url: url,
+                merge_when_pipeline_succeeds: false,
+              },
+        ),
+      );
+    if (!get && (suffix === '/pulls' || suffix === '/merge_requests'))
+      proposals.push({ title: data.title, description: data.body ?? data.description });
     if (gh) {
       if (get && suffix === '')
         return Response.json(

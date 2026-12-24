@@ -44,7 +44,7 @@ test('deduplicate drift reasons preserving useful unknowns and distinct diagnost
 });
 test('downstream diamond, stale, cycle, partial inventory and unrelated blocking dependency', () => {
   const r = row('network'),
-    dep = { state: 'blocked', reason: 'DependencyBlocked' };
+    dep = { state: 'pending', reason: 'DependencyBlocked' };
   const rows = [
     r,
     row('db', ['network'], dep),

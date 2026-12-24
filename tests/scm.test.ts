@@ -371,3 +371,25 @@ test('separate design, consume, decision and operator grants intersect with the 
   }
   assert.equal(access(scopes, 'user:default/other', new Set(roles)).length, 0);
 });
+for (const provider of ['github', 'gitlab'] as const) {
+  test(
+    provider + ' exact versioned proposal receipt is read-only and rechecks diff, body and base',
+    async (t) => {
+      const { net, repo } = await setup(t, provider);
+      const proposal = {
+        ...change,
+        base: pin,
+        description: 'From Backstage. Task scope1. Review target.',
+      };
+      const url = await (await repo()).publish(proposal);
+      const before = net.writes.length;
+      assert.equal(await (await repo()).publish(proposal), url);
+      await assert.rejects((await repo()).publish({ ...proposal, description: 'other task' }));
+      await assert.rejects((await repo()).publish({ ...proposal, base: 'd'.repeat(40) }));
+      net.faults.tampered = true;
+      await assert.rejects((await repo()).publish(proposal));
+      assert.equal(net.writes.length, before);
+      assert.equal(net.receipts.length, 1);
+    },
+  );
+}

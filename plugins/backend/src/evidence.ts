@@ -155,7 +155,7 @@ export async function history(c: Client, s: Stack) {
   if (x && !attempts.some((a) => a.uid === x.uid)) attempts.push({ ...x, unavailable: true });
   return { attempts, partial };
 }
-async function workflow(c: Client, s: Stack, uid: string) {
+export async function workflow(c: Client, s: Stack, uid: string) {
   permit(c.allowed('execution'));
   const x = s.status.execution;
   const ref =
@@ -291,7 +291,8 @@ export async function evidence(c: Client, s: Stack, uid: string, id: string, nam
     requireThat(belongs(after) && after.metadata.uid === pods[0].metadata.uid);
   }
   requireThat((await workflow(c, s, uid)).metadata.resourceVersion === m.resourceVersion);
-  return { content, truncated };
+  const report = name ? reportView(c, s, uid, name, content) : undefined;
+  return { content, truncated, ...(report ? { report } : {}) };
 }
 export type Gate = NonNullable<NonNullable<Stack['status']['execution']>['approval']>;
 export async function review(c: Client, s: Stack, g: Gate) {
@@ -364,4 +365,79 @@ export async function review(c: Client, s: Stack, g: Gate) {
       content,
     ]),
   };
+}
+const counter = z.number().int().nonnegative().max(10000000);
+const binding = { version: z.literal('v1'), stackUID: z.string(), workflowUID: z.string() };
+const reportSchema = z.discriminatedUnion('kind', [
+  z
+    .object({
+      ...binding,
+      kind: z.literal('plan'),
+      add: counter,
+      change: counter,
+      replace: counter,
+      destroy: counter,
+    })
+    .strict(),
+  z
+    .object({
+      ...binding,
+      kind: z.literal('policy'),
+      decision: z.enum(['Deny', 'RequireApproval', 'AutoApply']),
+      rules: z
+        .array(
+          z
+            .object({
+              id: z.string().regex(/^[A-Za-z0-9._-]{1,80}$/),
+              severity: z.enum(['info', 'low', 'medium', 'high', 'critical']),
+            })
+            .strict(),
+        )
+        .max(48),
+    })
+    .strict(),
+]);
+export function reportView(c: Client, s: Stack, uid: string, name: string, content: string) {
+  const published = c.scope.reports;
+  if (
+    !published ||
+    !c.allowed('execution') ||
+    !c.allowed('artifact') ||
+    !c.scope.artifacts.includes(name) ||
+    !Object.values(published).includes(name)
+  )
+    return;
+  try {
+    const data = reportSchema.parse(JSON.parse(content));
+    if (
+      published[data.kind] !== name ||
+      data.stackUID !== s.metadata.uid ||
+      data.workflowUID !== uid
+    )
+      return;
+    if (
+      data.kind === 'policy' &&
+      (summary(s).policy !== data.decision || s.status.execution?.workflowUID !== uid)
+    )
+      return;
+    return data;
+  } catch {
+    return;
+  }
+}
+export async function policyReport(c: Client, s: Stack) {
+  const name = c.scope.reports?.policy,
+    uid = s.status.execution?.workflowUID;
+  if (
+    !uid ||
+    !name ||
+    summary(s).policy === 'Unknown' ||
+    !c.allowed('artifact') ||
+    !c.allowed('execution')
+  )
+    return;
+  const nodes = (await steps(c, s, uid)).filter((t) => t.artifacts?.includes(name));
+  if (nodes.length !== 1) return;
+  const { report } = await evidence(c, s, uid, nodes[0].id, name);
+  if (report?.kind === 'policy') return report.rules;
 }

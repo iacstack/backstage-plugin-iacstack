@@ -1,3 +1,4 @@
+import { VersionBadges } from './OfferingCatalog.js';
 import { useState } from 'react';
 import {
   Call,
@@ -22,7 +23,11 @@ function Steps({ call, base, uid, tick }: { call: Call; base: string; uid: strin
   const query = '?workflow=' + encodeURIComponent(uid);
   const result = useRead<Step[]>(call, base + 'steps' + query, tick);
   const [link, set] = useState('');
-  const text = useRead<{ content: string; truncated?: boolean }>(call, link, 0);
+  const text = useRead<{
+    content: string;
+    truncated?: boolean;
+    report?: { kind: string; add: number; change: number; replace: number; destroy: number };
+  }>(call, link, 0);
   const row = (s: Step) => {
     const target = '&node=' + s.id;
     return (
@@ -44,6 +49,14 @@ function Steps({ call, base, uid, tick }: { call: Call; base: string; uid: strin
             <button onClick={() => set('')}>Close evidence</button>
             {text.data?.truncated && (
               <p role="status">Log truncated. Showing up to 160 complete lines and 48 KiB.</p>
+            )}
+            {text.data?.report?.kind === 'plan' && (
+              <div className="ia-line" aria-label="Reported plan">
+                <strong>+ {text.data.report.add} add</strong>
+                <strong>~ {text.data.report.change} change</strong>
+                <strong>± {text.data.report.replace} replace</strong>
+                <strong>− {text.data.report.destroy} destroy</strong>
+              </div>
             )}
             <pre>{text.data?.content ?? text.error ?? 'Loading…'}</pre>
           </div>
@@ -551,12 +564,14 @@ export function Operations(props: Props) {
       {tab === 'Governance' && (
         <>
           <Governance row={r} managed={d.managed} />
+          {d.policyReport && <Rules {...{ base, call, tick }} />}
           <p>
             Current grant {a?.grant ? 'observed' : 'unconfirmed'} · Claim{' '}
             {a?.claim ? 'observed' : 'unconfirmed'}
           </p>
         </>
       )}
+      {d.trace && ['Overview', 'Requests'].includes(tab) && <Links {...{ base, call, tick }} />}
       {['Requests', 'Governance'].includes(tab) && <Actions {...props} detail={d} />}
       {tab === 'Requests' && d.requests && <Requests {...{ base, call, tick }} />}
     </section>
@@ -592,5 +607,72 @@ export function Governance({ row: r, managed }: { row: Row; managed: boolean }) 
         </p>
       </div>
     </div>
+  );
+}
+type EvidenceProps = { call: Call; base: string; tick: number };
+function Rules({ call, base, tick }: EvidenceProps) {
+  const { data } = useRead<{ rules?: { id: string; severity: string }[] }>(
+    call,
+    base + 'policy',
+    tick,
+  );
+  if (!data?.rules?.length) return <p>No verified rule details.</p>;
+  return (
+    <ul>
+      {data.rules.map((rule, i) => (
+        <li key={i}>
+          {rule.id} · {rule.severity}
+        </li>
+      ))}
+    </ul>
+  );
+}
+function Links({ call, base, tick }: EvidenceProps) {
+  const { data, error } = useRead<{
+    commit?: string;
+    revision?: string;
+    task?: string;
+    proposal?: string;
+    application?: string;
+    workflow?: string;
+    lifecycle?: { id: string; version: string; newer: boolean; deprecated: boolean | null };
+  }>(call, base + 'trace', tick);
+  return (
+    <section>
+      <h3>GitOps provenance</h3>
+      {error ? (
+        <p>Origin unverified</p>
+      ) : !data ? (
+        <p>Checking evidence…</p>
+      ) : (
+        <>
+          <div className="ia-line">
+            {data.lifecycle ? (
+              <>
+                <strong>{data.lifecycle.id}</strong>
+                <VersionBadges status={data.lifecycle} />
+              </>
+            ) : (
+              <small>Catalog version unverified</small>
+            )}
+          </div>
+          <p className="ia-line">
+            {data.proposal ? (
+              <a href={data.proposal}>Originating PR / MR</a>
+            ) : (
+              <small>Proposal unverified</small>
+            )}
+            {data.task && <a href={data.task}>Scaffolder task</a>}
+            {data.commit && <a href={data.commit}>Git commit {data.revision?.slice(0, 12)}</a>}
+            {data.application ? (
+              <a href={data.application}>Observed sync</a>
+            ) : (
+              <small>Sync unverified</small>
+            )}
+            {data.workflow && <a href={data.workflow}>Executor workflow</a>}
+          </p>
+        </>
+      )}
+    </section>
   );
 }
