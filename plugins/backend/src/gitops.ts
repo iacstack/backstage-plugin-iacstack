@@ -123,21 +123,19 @@ export async function propose(
     }),
   );
   await github(base + '/git/refs', 'POST', { ref: 'refs/heads/' + head, sha: change.sha });
-  const pr = z
-    .object({ number: z.number().positive().int() })
-    .parse(
-      await github(base + '/pulls', 'POST', {
-        head,
-        base: g.branch,
-        title,
-        body:
-          'Requested through Backstage by team ' +
-          s.team +
-          '. Task ' +
-          task +
-          '. Review target and ownership before merging. Synchronization and execution are tracked separately.',
-      }),
-    );
+  const pr = z.object({ number: z.number().positive().int() }).parse(
+    await github(base + '/pulls', 'POST', {
+      head,
+      base: g.branch,
+      title,
+      body:
+        'Requested through Backstage by team ' +
+        s.team +
+        '. Task ' +
+        task +
+        '. Review target and ownership before merging. Synchronization and execution are tracked separately.',
+    }),
+  );
   return {
     url: 'https://github.com/' + g.owner + '/' + g.repository + '/pull/' + pr.number,
     expected: files.map((f) => s.cluster + '/' + s.namespace + '/' + f.name).join(', '),
