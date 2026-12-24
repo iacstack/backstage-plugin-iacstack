@@ -36,6 +36,7 @@ type Preview = {
   stamp: string;
 };
 export type Offer = {
+  unavailable?: string;
   mode: 'design' | 'consume';
   repository: string;
   branch: string;
@@ -149,7 +150,7 @@ function Review({ call, payload, enabled }: { call: Call; payload: unknown; enab
       submit &&
       (!preview ||
         !window.confirm(
-          'Open a pull request for human review in ' +
+          'Open a PR or MR for human review in ' +
             preview.destination +
             '?\n' +
             preview.files.map((f) => f.path).join('\n'),
@@ -195,12 +196,14 @@ function Review({ call, payload, enabled }: { call: Call; payload: unknown; enab
             Review {preview.files.length} {preview.files.length === 1 ? 'file' : 'files'}
           </h3>
           <p>{preview.destination} · Git review required · No direct apply</p>
-          {preview.files.map((f) => (
-            <details key={f.path} open>
-              <summary>{f.path}</summary>
-              <pre>{f.content}</pre>
-            </details>
-          ))}
+          <div className="gp-files">
+            {preview.files.map((f) => (
+              <details key={f.path} open>
+                <summary>{f.path}</summary>
+                <pre>{f.content}</pre>
+              </details>
+            ))}
+          </div>
           <button disabled={busy || !!task} className="primary" onClick={() => run(true)}>
             <GitPullRequest />
             Submit for review
@@ -211,7 +214,7 @@ function Review({ call, payload, enabled }: { call: Call; payload: unknown; enab
         <p>
           Submitted to Scaffolder.{' '}
           <a href={'/create/tasks/' + task}>
-            Track task and review PR <ArrowRight />
+            Track task and review PR or MR <ArrowRight />
           </a>
         </p>
       )}
@@ -539,6 +542,8 @@ export function GoldenPaths({
       </div>
       {!g ? (
         <p role="alert">No connected destination selected.</p>
+      ) : g.golden.unavailable ? (
+        <p role="alert">{g.golden.unavailable}</p>
       ) : g.golden.mode === 'design' ? (
         <Builder key={key(g)} g={g} call={call} />
       ) : (

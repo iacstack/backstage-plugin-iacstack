@@ -20,6 +20,7 @@
     "@backstage/backend-test-utils": "1.13.0",
     "@backstage/frontend-defaults": "0.5.9",
     "@backstage/plugin-catalog": "^2.2.0",
+    "@backstage/plugin-catalog-node": "4.0.0",
     "@types/express": "^4.17.25",
     "@types/node": "^24",
     "@types/react": "^18.3",

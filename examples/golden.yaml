@@ -28,7 +28,7 @@ spec:
         stamp: ${{ parameters.stamp }}
   output:
     links:
-      - title: Review pull request / Revisar PR
+      - title: Review proposal / Revisar proposta
         url: ${{ steps.propose.output.url }}
     text:
       - title: Awaiting review / Aguardando revisão

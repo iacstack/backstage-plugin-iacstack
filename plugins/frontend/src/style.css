@@ -107,9 +107,27 @@
   margin: 18px 0;
 }
 .gp .gp-review summary {
+  overflow-wrap: anywhere;
   font-weight: 600;
   cursor: pointer;
   color: var(--blue);
+}
+.gp .gp-files {
+  display: grid;
+  gap: 0 16px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 490px), 1fr));
+}
+.gp .gp-files details {
+  min-width: 0;
+}
+.ia-root .gp-files pre {
+  overflow-wrap: anywhere;
+  max-height: none;
+}
+.ia-root .gp-review {
+  padding: 16px;
+  background: #f5f9ff;
+  border-radius: 10px;
 }
 @media (max-width: 700px) {
   .gp .gp-layer {

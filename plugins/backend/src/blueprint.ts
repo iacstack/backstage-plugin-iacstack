@@ -231,12 +231,15 @@ export function proposal(s: Scope, input: GoldenInput, published?: Blueprint) {
     input.mode === 'design'
       ? [{ name: b.name, path: pathOf(b), content: stringify(b, { lineWidth: 0 }) }]
       : renderGolden(s, b, input);
-  const destination = g.owner + '/' + g.repository + '@' + g.branch;
+  const destination =
+    (g.host ?? 'github.com') + '/' + g.owner + '/' + g.repository + '@' + g.branch;
   return {
     files,
     destination,
     stacks: view.stacks,
     stamp: hash([
+      g.provider ?? 'github',
+      g.module,
       destination,
       s.cluster,
       s.namespace,

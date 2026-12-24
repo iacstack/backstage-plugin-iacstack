@@ -8,7 +8,7 @@ import { AuthorizeResult } from '@backstage/plugin-permission-common';
 import { access, permissions, settings, Verb } from './access';
 import { Failure } from './contract';
 import { router } from './router';
-import { repository } from './gitops';
+import { repository } from './scm';
 export { permissions };
 
 export async function allowed(service: PermissionsService, credentials: BackstageCredentials) {

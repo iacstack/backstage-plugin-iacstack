@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { parse, stringify } from 'yaml';
-import { access, settings, Call } from '../plugins/backend/src/access';
+import { access, settings } from '../plugins/backend/src/access';
 import {
   goldenInput,
   parseBlueprint,
@@ -123,18 +123,13 @@ test('author and consumer separation, explicit published commit and identity bin
   mixed.grants[0].actions.push('consume');
   assert.throws(() => settings.parse([mixed]));
   let reads = 0;
-  const read: Call = async (path) => {
-    reads++;
-    assert.equal(
-      path,
-      '/repos/example/platform-gitops/contents/blueprints/commerce/v1.yaml?ref=' + sha,
-    );
-    return {
-      path: 'blueprints/commerce/v1.yaml',
-      encoding: 'base64',
-      type: 'file',
-      content: Buffer.from(yaml).toString('base64'),
-    };
+  const read = {
+    async read(path: string, commit: string) {
+      reads++;
+      assert.equal(path, 'blueprints/commerce/v1.yaml');
+      assert.equal(commit, sha);
+      return yaml;
+    },
   };
   await assert.rejects(published(a[0], ref, read));
   await assert.rejects(published(r[0], { ...ref, version: 'v2' }, read));

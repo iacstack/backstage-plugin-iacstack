@@ -74,10 +74,14 @@ const scope = z
     team: label,
     catalog: z
       .object({
+        provider: z
+          .enum(['github', 'gitlab', 'bitbucketCloud', 'bitbucketServer', 'azure'])
+          .optional(),
+        host: dns.optional(),
         owner: label,
         repository: label,
         branch: label,
-        module: z.string().regex(/^https:\/\/github\.com\/[a-zA-Z0-9_-]+\/[a-zA-Z0-9_-]+$/),
+        module: z.string().regex(/^https:\/\/[a-z0-9.-]+\/[a-zA-Z0-9_-]+\/[a-zA-Z0-9_-]+$/),
         revision: z.string().regex(/^[a-f0-9]{40}$/),
         aliases: z.object({ network: label, ec2: label, database: label, ansible: label }),
         templates: z.array(z.enum(['instance', 'environment'])),
@@ -126,6 +130,19 @@ export const settings = z
       const duplicate = () =>
         ctx.addIssue({ code: 'custom', message: 'Ambiguous scope or identity' });
       if (scopes.has(key)) duplicate();
+      if (s.catalog) {
+        const { host, provider, module } = s.catalog;
+        const source = module.split('/')[2];
+        if (
+          (host === undefined) !== (provider === undefined) ||
+          (host &&
+            (!URL.canParse('https://' + host) ||
+              new URL('https://' + host).hostname !== host ||
+              !host.includes('.'))) ||
+          (source !== 'github.com' && (source !== host || !s.sourceHosts.includes(source)))
+        )
+          ctx.addIssue({ code: 'custom', message: 'SCM host or module outside scope' });
+      }
       scopes.add(key);
       if (bindings.has(s.cluster) && bindings.get(s.cluster) !== s.api) duplicate();
       bindings.set(s.cluster, s.api);

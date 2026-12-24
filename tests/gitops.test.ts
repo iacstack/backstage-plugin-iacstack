@@ -83,24 +83,21 @@ const call: Call = async (path) => {
   return absent();
 };
 const c = { scope, allowed: () => true, call, base: '/ops/' } as unknown as Client;
-test('SCM transport contract creates one branch and one PR, never updates base', async () => {
-  const writes: string[] = [];
-  const github: Call = async (path, method, body) => {
-    if (method === 'POST') {
-      writes.push(path);
-      if (path.endsWith('/refs')) assert.match(JSON.stringify(body), /refs\/heads\/iacstack\//);
-      return { sha, number: 19 };
-    }
-    if (path.endsWith('/main')) return { object: { sha } };
-    if (path.includes('/commits/')) return { tree: { sha } };
-    return absent();
+test('authorization and compatibility precede review publication', async () => {
+  let writes = 0;
+  const github: import('../plugins/backend/src/scm').Review = {
+    async read() {
+      throw Error('unexpected');
+    },
+    async publish(change) {
+      writes++;
+      assert.match(change.head, /^iacstack\/[a-f0-9]{32}$/);
+      assert.equal(change.reserved.length, 12);
+      return 'https://github.com/example/infra/pull/19';
+    },
   };
   const result = await propose(c, 'environment', params, 'task', github);
   assert.equal(result.url, 'https://github.com/example/infra/pull/19');
-  assert.deepEqual(
-    writes,
-    ['git/trees', 'git/commits', 'git/refs', 'pulls'].map((s) => '/repos/example/infra/' + s),
-  );
   await assert.rejects(
     propose({ ...c, allowed: () => false }, 'instance', params, 'task', github),
     /Forbidden/,
@@ -116,10 +113,13 @@ test('SCM transport contract creates one branch and one PR, never updates base',
     /AlreadyExists/,
   );
   await assert.rejects(
-    propose(c, 'instance', params, 'task', async () => {
-      throw new Failure(503, 'Unavailable');
+    propose(c, 'instance', params, 'task', {
+      ...github,
+      publish: async () => {
+        throw new Failure(503, 'Unavailable');
+      },
     }),
     /Unavailable/,
   );
-  assert.equal(writes.length, 4);
+  assert.equal(writes, 1);
 });

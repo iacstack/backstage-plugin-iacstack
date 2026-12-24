@@ -38,7 +38,8 @@ import {
 import { readRetry, receipt } from './retry';
 import { goldenInput } from './blueprint';
 import { offer, preview, form, destination } from './golden';
-import type { Repository } from './gitops';
+import type { Repository } from './scm';
+import { unavailable } from './scm';
 import { current, evidence, history, review, steps } from './evidence';
 
 export async function inventory(a: Access) {
@@ -49,7 +50,10 @@ export async function inventory(a: Access) {
     team,
     environment,
     entities,
-    templates: a.allowed('template') ? a.scope.catalog?.templates : undefined,
+    templates:
+      a.allowed('template') && a.scope.catalog && !unavailable(a.scope.catalog)
+        ? a.scope.catalog.templates
+        : undefined,
     golden: offer(a),
   };
   try {

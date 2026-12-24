@@ -4,7 +4,8 @@ import {
   scaffolderActionsExtensionPoint,
 } from '@backstage/plugin-scaffolder-node';
 import { client, settings, access, permit, Access } from './access';
-import { order, propose, repository, Repository } from './gitops';
+import { order, propose } from './gitops';
+import { repository, Repository } from './scm';
 import { proposeGolden } from './golden';
 import type { BackstageCredentials } from '@backstage/backend-plugin-api';
 import { allowed } from './index';
@@ -31,7 +32,7 @@ export function goldenAction(
           scopes,
           { payload: JSON.parse(ctx.input.payload), stamp: ctx.input.stamp },
           ctx.task.id,
-          repo,
+          (s) => repo(s, ctx),
         );
         ctx.output('url', result.url);
         ctx.output('expected', result.expected);
@@ -104,7 +105,13 @@ export default createBackendModule({
                 );
                 permit(destinations.length === 1);
                 const c = await client(destinations[0]);
-                const result = await propose(c, product, params, ctx.task.id, await repo(c.scope));
+                const result = await propose(
+                  c,
+                  product,
+                  params,
+                  ctx.task.id,
+                  await repo(c.scope, ctx),
+                );
                 ctx.output('url', result.url);
                 ctx.output('expected', result.expected);
               } catch {
