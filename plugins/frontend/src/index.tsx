@@ -1,0 +1,81 @@
+import {
+  createFrontendPlugin,
+  PageBlueprint,
+  createRouteRef,
+  discoveryApiRef,
+  fetchApiRef,
+  useApi,
+} from '@backstage/frontend-plugin-api';
+import { EntityContentBlueprint } from '@backstage/plugin-catalog-react/alpha';
+import { useEntity } from '@backstage/plugin-catalog-react';
+import { stringifyEntityRef } from '@backstage/catalog-model';
+import { Layers3 } from 'lucide-react';
+import { useCallback } from 'react';
+import { Portal } from './Portal.js';
+import './style.css';
+
+export function Infrastructure({ entity }: { entity?: string }) {
+  const discovery = useApi(discoveryApiRef),
+    api = useApi(fetchApiRef);
+  const call = useCallback(
+    async (path: string, body?: unknown) => {
+      const url = await discovery.getBaseUrl('iacstack');
+      const res = await api.fetch(
+        url + '/v1/' + path,
+        body
+          ? {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', 'X-Iacstack-Action': 'confirm' },
+              body: JSON.stringify(body),
+            }
+          : {},
+      );
+      if (!res.ok) {
+        const errors: Record<number, string> = {
+          400: 'Check the submitted fields.',
+          401: 'Sign in again.',
+          403: 'Permission denied.',
+          404: 'Record or evidence unavailable.',
+          409: 'The snapshot changed. Refresh and review again.',
+          422: 'Capability unavailable for this definition.',
+          429: 'Rate limit reached. Wait before refreshing.',
+        };
+        throw new Error(
+          errors[res.status] ??
+            'Service unavailable. Check existing records before submitting again.',
+        );
+      }
+      return res.json();
+    },
+    [discovery, api],
+  );
+  return <Portal call={call} entity={entity} />;
+}
+export function EntityInfrastructure() {
+  const { entity } = useEntity();
+  return <Infrastructure entity={stringifyEntityRef(entity)} />;
+}
+const root = createRouteRef();
+const page = PageBlueprint.make({
+  params: {
+    path: '/iacstack',
+    title: 'IaC Stack',
+    icon: <Layers3 />,
+    routeRef: root,
+    noHeader: true,
+    loader: async () => <Infrastructure />,
+  },
+});
+const content = EntityContentBlueprint.make({
+  params: {
+    path: '/infrastructure',
+    title: 'Infrastructure',
+    filter: (e) => ['system', 'component', 'domain', 'group'].includes(e.kind.toLowerCase()),
+    loader: async () => <EntityInfrastructure />,
+  },
+});
+export default createFrontendPlugin({
+  pluginId: 'iacstack',
+  routes: { root },
+  extensions: [page, content],
+});

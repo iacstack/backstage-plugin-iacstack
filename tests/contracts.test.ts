@@ -59,7 +59,16 @@ const execution = {
 };
 const c = {
   scope: { namespace: 'ops', deployment: { version: 'v0.4.0' } },
-  grant: { targets: [{ name: 'agent', workflow: 'day2', values: { instance_id: ['local-a'] } }] },
+  grant: {
+    targets: [
+      {
+        name: 'agent',
+        workflow: 'day2',
+        authorizedRunner: 'v0.5.0',
+        values: { instance_id: ['local-a'] },
+      },
+    ],
+  },
 } as unknown as Client;
 test('CLI list prefers current generation and never infers clean drift', () => {
   const conditions = [

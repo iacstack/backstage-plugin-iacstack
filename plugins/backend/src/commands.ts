@@ -77,7 +77,10 @@ const protectedKey =
   /credential|password|secret|token|approval|authorization|access_key|private_key|api_key|backend|state_key|statekey|workflow|serviceaccount|service_account|namespace|policy|revision|source|destroy|command|script|shell|tf_args|constructor|prototype/i;
 export function target(c: Client, s: Stack) {
   return c.grant.targets.find(
-    (t) => t.name === s.metadata.name && t.workflow === s.spec.workflowRef?.name,
+    (t) =>
+      t.name === s.metadata.name &&
+      t.workflow === s.spec.workflowRef?.name &&
+      t.authorizedRunner === 'v0.5.0',
   );
 }
 export function options(c: Client, s: Stack) {
@@ -111,7 +114,15 @@ export function currentGate(s: Stack) {
     g = x?.approval,
     i = x?.intent,
     m = s.metadata;
-  supported(x && g && i && x.integration?.namespace && x.workflowUID && x.intentHash);
+  supported(
+    x &&
+      g &&
+      i &&
+      x.integration?.namespace &&
+      x.integration.authorizationRequired !== false &&
+      x.workflowUID &&
+      x.intentHash,
+  );
   const name = 'approval-' + hash([m.uid, x.workflowUID, g.nodeID, g.planID]);
   requireThat(
     g.pending &&

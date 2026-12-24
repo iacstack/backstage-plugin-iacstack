@@ -1,0 +1,444 @@
+import { useState } from 'react';
+import { Call, Detail, Row, Attempt, Records, Review, Step, key, time, span } from './model.js';
+import { Badge, Pager, useRead } from './Portal.js';
+type Props = { call: Call; row: Row; tick: number; tab: string; refresh: () => void };
+
+function Steps({ call, base, uid, tick }: { call: Call; base: string; uid: string; tick: number }) {
+  const query = '?workflow=' + encodeURIComponent(uid);
+  const result = useRead<Step[]>(call, base + 'steps' + query, tick);
+  const [link, set] = useState('');
+  const text = useRead<{ content: string }>(call, link, 0);
+  return (
+    <section>
+      <h3>Workflow steps</h3>
+      {result.error ??
+        result.data?.map((s) => (
+          <div className="ia-line ia-step" key={s.id}>
+            <Badge value={s.phase} />
+            <b>{s.name}</b> {s.type} · {span(s.started, s.finished)}
+            {s.logs && (
+              <button onClick={() => set(base + 'logs' + query + '&node=' + s.id)}>
+                Last 160 lines
+              </button>
+            )}
+            {s.artifacts?.map((a) => (
+              <button
+                key={a}
+                onClick={() => set(base + 'artifact' + query + '&node=' + s.id + '&name=' + a)}
+              >
+                {a}
+              </button>
+            ))}
+          </div>
+        )) ??
+        'Loading steps…'}
+      {link && (
+        <>
+          <button onClick={() => set('')}>Close evidence</button>
+          <pre>{text.data?.content ?? text.error ?? 'Loading…'}</pre>
+        </>
+      )}
+    </section>
+  );
+}
+function History({ call, base, tick }: { call: Call; base: string; tick: number }) {
+  const { data, error } = useRead<{ partial: boolean; attempts: Attempt[] }>(
+    call,
+    base + 'history',
+    tick,
+  );
+  const records = useRead<Records>(call, base + 'requests', tick);
+  const [filter, setFilter] = useState(''),
+    [date, since] = useState(''),
+    [page, change] = useState(0),
+    [uid, open] = useState('');
+  const attempts =
+    data?.attempts
+      .map((a) => {
+        const r = records.data?.requests.find(
+          (x) =>
+            a.uid &&
+            x.workflow?.uid === a.uid &&
+            x.workflow?.namespace === a.namespace &&
+            x.workflow?.name === a.name,
+        );
+        return {
+          ...a,
+          sequence: a.sequence ?? r?.sequence,
+          attempt: a.attempt ?? r?.attempt,
+          request: a.request ?? r?.name,
+          approval:
+            a.approval ?? records.data?.decisions?.find((d) => d.workflow === a.uid)?.decision,
+        };
+      })
+      .filter(
+        (a) =>
+          (!date || (!!a.started && Date.parse(a.started) >= Date.parse(date))) &&
+          [a.trigger, a.result, a.executor, a.request, a.name]
+            .join(' ')
+            .toLowerCase()
+            .includes(filter.toLowerCase()),
+      )
+      .sort((a, b) => (b.started ?? '').localeCompare(a.started ?? '')) ?? [];
+  return (
+    <>
+      <h3>Retained executions</h3>
+      <p>
+        Argo phases describe executor state. Infrastructure outcomes require a bound result.{' '}
+        {data?.partial ? 'Partial history.' : ''}
+      </p>
+      <div className="ia-line">
+        <input
+          placeholder="Result, trigger or request"
+          onChange={(e) => {
+            setFilter(e.target.value);
+            change(0);
+          }}
+        />
+        <label>
+          From{' '}
+          <input
+            type="date"
+            onChange={(e) => {
+              since(e.target.value);
+              change(0);
+            }}
+          />
+        </label>
+      </div>
+      {error ??
+        attempts.slice(page * 10, page * 10 + 10).map((a, i) => (
+          <section className="ia-step" key={a.uid ?? i}>
+            <button
+              disabled={!a.uid || a.unavailable}
+              onClick={() => open(uid === a.uid ? '' : (a.uid ?? ''))}
+            >
+              {a.name ?? 'Unknown attempt'}
+            </button>{' '}
+            <Badge value={a.executor ?? a.phase} /> {a.trigger ?? 'Unknown trigger'} ·{' '}
+            {a.sequence ?? '—'} / {a.attempt ?? '—'} · {a.result ?? 'No retained result'} {a.reason}
+            <p>
+              {time(a.started)} → {time(a.finished)} · {span(a.started, a.finished)} · Revision{' '}
+              {a.revision ?? '—'} · Policy {a.policy ?? '—'} · Approval {a.approval ?? '—'} ·
+              Request {a.request ?? '—'}
+            </p>
+            {uid && uid === a.uid && <Steps key={uid} {...{ call, base, tick, uid }} />}
+          </section>
+        ))}
+      {!attempts.length && !error && <p>No retained attempts in this view.</p>}
+      <Pager page={page} total={attempts.length} change={change} />
+    </>
+  );
+}
+function Requests({ call, base, tick }: { call: Call; base: string; tick: number }) {
+  const { data, error } = useRead<Records>(call, base + 'requests', tick);
+  return (
+    <>
+      <h3>Individual requests</h3>
+      {error ??
+        (data?.requests.length
+          ? data.requests
+              .slice()
+              .reverse()
+              .map((r) => (
+                <section key={r.uid} className="ia-step">
+                  <Badge value={r.phase} /> <b>{r.name}</b> · {r.reason ?? 'Awaiting observation'}
+                  <p>
+                    Created {time(r.created)} · Accepted {time(r.accepted)} · Started{' '}
+                    {time(r.started)} · Finished {time(r.finished)}
+                  </p>
+                  <small>{r.workflow?.name}</small>
+                </section>
+              ))
+          : 'No requests observed.')}
+      {data?.decisions?.map((d) => (
+        <p key={d.name}>
+          Submitted {d.decision} · {time(d.submitted)} · Workflow {d.workflow}
+        </p>
+      ))}
+      {data?.partial && <p role="alert">Partial records</p>}
+    </>
+  );
+}
+function Actions({
+  call,
+  row,
+  refresh,
+  tab,
+  detail: d,
+}: {
+  call: Call;
+  row: Row;
+  refresh: () => void;
+  tab: string;
+  detail: Detail;
+}) {
+  const base = key(row) + '/';
+  const [values, edit] = useState<Record<string, string>>({}),
+    [busy, setBusy] = useState(false),
+    [message, report] = useState(''),
+    [review, show] = useState<Review & { snapshot: string }>(),
+    [confirm, setConfirm] = useState(''),
+    [keyId, newKey] = useState(() => crypto.randomUUID());
+  async function submit(body: Record<string, unknown>) {
+    if (
+      busy ||
+      !window.confirm(
+        [
+          String(body.decision ?? body.action),
+          row.cluster,
+          row.namespace,
+          row.name,
+          row.environment,
+          JSON.stringify(body.overrides ?? body.slot ?? body.planID),
+          'Submit one request for controller evaluation? This can cause an infrastructure change.',
+        ].join('\n'),
+      )
+    )
+      return;
+    setBusy(true);
+    try {
+      const r = (await call(base + 'commands', { ...body, snapshot: d.snapshot })) as {
+        name?: string;
+        sequence?: number;
+      };
+      report(
+        'Submitted ' +
+          (r.name ?? 'sequence ' + r.sequence) +
+          '. Watch Requests and Execution for acceptance and outcome.',
+      );
+      newKey(crypto.randomUUID());
+      show(undefined);
+      edit({});
+      setConfirm('');
+    } catch (e) {
+      report((e as Error).message + ' Inspect existing records. No automatic resubmission.');
+    } finally {
+      refresh();
+      setBusy(false);
+    }
+  }
+  const slot = d.slot;
+  return (
+    <>
+      <div role="status">{message}</div>
+      {tab === 'Requests' && (
+        <>
+          <h3>Reconcile slot</h3>
+          <p>
+            {slot?.state ?? 'Unavailable'} · Sequence {slot?.sequence ?? '—'} · Last accepted{' '}
+            {slot?.last?.sequence ?? '—'} · {time(slot?.last?.acceptedAt)} · {slot?.last?.workflow}
+          </p>
+          {d.canReconcile && slot && (
+            <button
+              disabled={busy}
+              onClick={() =>
+                submit({
+                  action: 'reconcile',
+                  slot: { uid: slot.uid, sequence: slot.sequence, version: slot.version },
+                })
+              }
+            >
+              Request reconciliation
+            </button>
+          )}
+          <h3>New individual run</h3>
+          {d.choices ? (
+            <div className="ia-line">
+              {Object.entries(d.choices).map(([k, list]) => (
+                <label key={k}>
+                  {k}{' '}
+                  <select
+                    value={values[k] ?? ''}
+                    onChange={(e) => edit({ ...values, [k]: e.target.value })}
+                  >
+                    <option value="">Choose…</option>
+                    {list.map((v) => (
+                      <option key={v}>{v}</option>
+                    ))}
+                  </select>
+                </label>
+              ))}
+              <button
+                className="primary"
+                disabled={busy || Object.keys(d.choices).some((k) => !values[k])}
+                onClick={() => submit({ action: 'run', key: keyId, overrides: values })}
+              >
+                Submit run
+              </button>
+            </div>
+          ) : (
+            <p>Unavailable for this target or identity.</p>
+          )}
+          <p>Manual retry unavailable · v0.5.0 has no delegated retry contract.</p>
+        </>
+      )}
+      {tab === 'Governance' && (
+        <>
+          {!d.managed ? (
+            <p>No eligible managed review. Native suspension cannot be resumed here.</p>
+          ) : (
+            <button
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true);
+                setConfirm('');
+                edit({});
+                show(undefined);
+                try {
+                  show({ ...((await call(base + 'review')) as Review), snapshot: d.snapshot });
+                } catch (e) {
+                  report((e as Error).message);
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              Open authorized plan
+            </button>
+          )}
+          {review &&
+            (!d.managed || review.snapshot !== d.snapshot ? (
+              <p role="alert">Snapshot changed. Review the current plan again.</p>
+            ) : (
+              <>
+                <p>
+                  Workflow {review.workflow} · Gate {review.gate} · Expires {time(review.expires)}
+                </p>
+                <pre>{review.content}</pre>
+                <p>
+                  Plan ID <code>{review.planID}</code>
+                </p>
+                {d.canDecide && (
+                  <>
+                    <label>
+                      Confirm the reviewed plan ID{' '}
+                      <input value={confirm} onChange={(e) => setConfirm(e.target.value)} />
+                    </label>
+                    {review.required.map((k) => (
+                      <label key={k}>
+                        {k}{' '}
+                        <input
+                          maxLength={160}
+                          onChange={(e) => edit({ ...values, [k]: e.target.value })}
+                        />
+                      </label>
+                    ))}
+                    {['Reject', 'Approve'].map((decision) => (
+                      <button
+                        key={decision}
+                        disabled={
+                          busy ||
+                          confirm !== review.planID ||
+                          Date.now() >= Date.parse(review.expires) ||
+                          (decision === 'Approve' &&
+                            review.required.some((k) => !values[k]?.trim()))
+                        }
+                        onClick={() =>
+                          submit({
+                            action: 'decide',
+                            decision,
+                            fields: decision === 'Reject' ? {} : values,
+                            planID: review.planID,
+                            receipt: review.receipt,
+                            confirmed: true,
+                          })
+                        }
+                      >
+                        {decision}
+                      </button>
+                    ))}
+                  </>
+                )}
+              </>
+            ))}
+        </>
+      )}
+    </>
+  );
+}
+export function Operations(props: Props) {
+  const { row, call, tab, tick } = props,
+    base = key(row) + '/';
+  const { data: d, error } = useRead<Detail>(call, base + 'status', tick);
+  if (!d) return <p>{error ?? 'Loading stack…'}</p>;
+  const r = d.row,
+    a = d.attempt;
+  return (
+    <section className="ia-card">
+      {!d.runtime && <p role="alert">Compatible runtime unconfirmed. Actions unavailable.</p>}
+      {tab === 'Overview' && (
+        <>
+          <h3>Stack details</h3>
+          <div className="ia-grid">
+            {Object.entries({
+              'Workflow alias': r.workflow,
+              Generation: r.generation,
+              Reconciliation: r.mode,
+              Lifecycle: d.lifecycle,
+              Drift: r.drift,
+              Condition: r.condition,
+              Reason: r.reason,
+              'Condition since': time(r.since),
+              'Last check': time(r.lastCheck),
+              'Last success': time(r.lastSuccess),
+              Policy: r.policy,
+              Approval: r.approval,
+              Workflow: r.workflowName,
+              'Stack UID': r.uid,
+            }).map(([k, v]) => (
+              <div key={k}>
+                <small>{k}</small>
+                {v ?? '—'}
+              </div>
+            ))}
+          </div>
+          {d.source ? (
+            <p>
+              <a href={d.source.repository}>{d.source.repository}</a> / {d.source.path} ·{' '}
+              {d.source.version}
+            </p>
+          ) : (
+            <p>Source details unpublished.</p>
+          )}
+        </>
+      )}
+      {tab === 'Execution' && (
+        <>
+          <h3>Current attempt</h3>
+          {a ? (
+            <>
+              <p>
+                {a.name} · {a.trigger} · Sequence {a.sequence} / attempt {a.attempt} ·{' '}
+                <Badge value={a.phase} />
+              </p>
+              <p>
+                Scheduled {time(a.scheduled)} · Finished {time(a.finished)} · {a.result} {a.reason}
+              </p>
+              {a.uid && <Steps key={a.uid} {...{ base, call, tick }} uid={a.uid} />}
+            </>
+          ) : (
+            <p>No authorized execution record.</p>
+          )}
+        </>
+      )}
+      {tab === 'History' &&
+        (d.history ? <History {...{ base, call, tick }} /> : 'History unavailable.')}
+      {tab === 'Governance' && (
+        <>
+          <h3>Policy and human review</h3>
+          <p>
+            <Badge value={r.policy} /> {r.policyReason} · Approval {r.approval ?? 'Unknown'} ·
+            Deadline {time(r.deadline)}
+          </p>
+          <p>
+            Current grant {a?.grant ? 'observed' : 'unconfirmed'} · Claim{' '}
+            {a?.claim ? 'observed' : 'unconfirmed'}
+          </p>
+        </>
+      )}
+      {['Requests', 'Governance'].includes(tab) && <Actions {...props} detail={d} />}
+      {tab === 'Requests' && d.requests && <Requests {...{ base, call, tick }} />}
+    </section>
+  );
+}

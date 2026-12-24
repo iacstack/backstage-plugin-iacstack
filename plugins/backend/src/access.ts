@@ -54,6 +54,7 @@ const grant = z
           .object({
             name: dns,
             workflow: label,
+            authorizedRunner: z.string().optional(),
             values: z.record(z.string(), z.array(z.string()).max(100)).default({}),
           })
           .strict(),
@@ -86,7 +87,13 @@ const scope = z
     grants: z.array(grant),
     workflowNamespaces: z.array(label).default([]),
     publishedLogs: z.array(label).default([]),
-    artifacts: z.array(label).default([]),
+    artifacts: z
+      .array(
+        label.refine(
+          (v) => !/(?:tfstate|saved-plan|secret|credential|kubeconfig|tfplan|private-key)/i.test(v),
+        ),
+      )
+      .default([]),
     argo: origin.optional(),
     argoCaFile: z.string().optional(),
     sourceHosts: z.array(z.string()).default([]),

@@ -268,15 +268,34 @@ export async function evidence(c: Client, s: Stack, uid: string, id: string, nam
 export type Gate = NonNullable<NonNullable<Stack['status']['execution']>['approval']>;
 export async function review(c: Client, s: Stack, g: Gate) {
   permit(c.allowed('review'));
+  const x = s.status.execution,
+    integration = x?.integration;
+  const target = c.grant.targets.find(
+    (t) => t.name === s.metadata.name && t.workflow === s.spec.workflowRef?.name,
+  );
+  permit(
+    target &&
+      Object.entries(target.values).every(([key, allowed]) =>
+        allowed.includes(x?.intent?.inputs?.[key] ?? ''),
+      ),
+  );
+  supported(
+    integration?.approvalRequest && integration.templateRef && integration.serviceAccountName,
+  );
   const w = await workflow(c, s, g.workflowUID),
     gate = w.status.nodes?.[g.nodeID];
   const values = gate?.inputs?.parameters.filter((p) => p.name === 'iacstack-approval-request');
   requireThat(
-    gate?.type === 'Suspend' &&
+    w.spec.serviceAccountName === integration.serviceAccountName &&
+      w.spec.workflowTemplateRef.name === integration.templateRef &&
+      gate?.id === g.nodeID &&
+      gate.type === 'Suspend' &&
       gate.phase === 'Running' &&
       values?.length === 1 &&
       values[0].value &&
-      w.status.outputs?.parameters.some((p) => p.value === values[0].value),
+      w.status.outputs?.parameters.filter(
+        (p) => p.name === integration.approvalRequest && p.value === values[0].value,
+      ).length === 1,
   );
   const a = JSON.parse(values[0].value);
   requireThat(

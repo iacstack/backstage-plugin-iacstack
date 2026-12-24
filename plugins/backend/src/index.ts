@@ -46,6 +46,8 @@ export default createBackendPlugin({
             if (config.getOptionalBoolean('permission.enabled') !== true)
               throw new Failure(403, 'Forbidden');
             const user = credentials.principal.userEntityRef;
+            if (credentials.principal.actor || user === 'user:default/guest')
+              throw new Failure(403, 'Forbidden');
             return { user, access: access(scopes, user, await allowed(policy, credentials)) };
           }),
         );

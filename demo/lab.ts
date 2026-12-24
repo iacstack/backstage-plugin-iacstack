@@ -60,6 +60,7 @@ export function labConfig() {
             {
               name: 'local-day2',
               workflow: 'local-day2',
+              authorizedRunner: 'v0.5.0',
               values: { instance_id: ['local-a'], operation: ['install', 'verify'] },
             },
           ],

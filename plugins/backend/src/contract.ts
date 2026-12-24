@@ -63,7 +63,16 @@ const execution = z.object({
   workflow: dns.optional(),
   workflowUID: id.optional(),
   intentHash: digest.optional(),
-  integration: z.object({ namespace: label.optional(), name: label.optional() }).optional(),
+  integration: z
+    .object({
+      namespace: label.optional(),
+      name: label.optional(),
+      templateRef: label.optional(),
+      serviceAccountName: label.optional(),
+      authorizationRequired: z.boolean().optional(),
+      approvalRequest: z.string().optional(),
+    })
+    .optional(),
   sequence: z.number().optional(),
   attempt: z.number().optional(),
   phase: z.string().optional(),
@@ -83,6 +92,7 @@ const execution = z.object({
       generation: z.number(),
       revisionAnnotation: z.string().default(''),
       operation: z.string(),
+      inputs: z.record(z.string(), z.string()).optional(),
       runRequest: binding.optional(),
     })
     .optional(),

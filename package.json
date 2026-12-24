@@ -9,29 +9,31 @@
     "plugins/*"
   ],
   "scripts": {
-    "build": "tsc -p plugins/backend && node scripts/assets.mjs",
+    "build": "tsc -p plugins/backend && tsc -p plugins/frontend && node scripts/assets.mjs",
     "test": "tsx --test tests/*.test.ts",
-    "lint": "eslint plugins/backend/src tests && prettier --check plugins/backend/src tests",
-    "packaging": "npm pack --workspace plugins/backend --dry-run",
+    "lint": "eslint plugins/backend/src plugins/frontend/src tests && prettier --check plugins/backend/src plugins/frontend/src tests",
+    "packaging": "npm pack --workspaces --dry-run",
     "demo": "tsx demo/server.ts"
   },
   "devDependencies": {
     "@backstage/backend-app-api": "1.9.1",
-    "@backstage/frontend-defaults": "0.5.9",
     "@backstage/backend-test-utils": "1.13.0",
+    "@backstage/frontend-defaults": "0.5.9",
     "@types/express": "^4.17.25",
     "@types/node": "^24",
     "@types/react": "^18.3",
     "@types/react-dom": "^18.3",
     "esbuild": "^0.27.4",
     "eslint": "^9.39.2",
-    "typescript-eslint": "^8.56.1",
+    "playwright-core": "^1.58.2",
     "prettier": "^3.8",
-    "typescript": "~5.9.3",
-    "tsx": "^4.21.0",
     "react": "18.3.1",
     "react-dom": "18.3.1",
-    "playwright-core": "^1.58.2",
+    "react-router": "^6.30.6",
+    "react-router-dom": "^6.30.6",
+    "tsx": "^4.21.0",
+    "typescript": "~5.9.3",
+    "typescript-eslint": "^8.56.1",
     "yaml": "^2.8.3"
   }
 }
