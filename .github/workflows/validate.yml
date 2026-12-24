@@ -15,9 +15,12 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci --ignore-scripts
+      - run: bash lab/check.sh
       - run: npm run lint
       - run: npm test
       - run: npm run build
+      - name: Type-check the new cloud probe without execution
+        run: npm exec -- tsc --noEmit --strict --target ES2022 --module CommonJS --moduleResolution node --skipLibCheck --esModuleInterop lab/eks-probe.ts
       - name: Check catalog paging, focus and selection using the runner browser
         run: CHROME="$(command -v google-chrome)" node lab/catalog-keyboard.mjs
       - run: npm run packaging

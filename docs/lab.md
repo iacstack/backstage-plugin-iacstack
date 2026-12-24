@@ -25,6 +25,8 @@ Open the printed loopback URL. The demo uses the Backstage guest screen and the 
 
 The lab extends the pinned OpenTofu runner locally with kubectl for Day 2. It never pushes that image. The real Day-2 workflow changes a disposable enrolled ConfigMap. The fleet fixture uses five offline OpenTofu previews with no cloud providers plus idle and suspended definitions. The preview aliases do not fetch the example source URLs or provision the resources named in the blueprint. Verify filter counts before adding any other examples. The CD workflow below reads separate, pinned Git snapshots.
 
+For the reusable extended CI entry point, select `extended` in the Kind workflow or use `CHROME=/path/to/chromium bash lab/qualify.sh "$IACSTACK_LAB" extended` **instead of** the installation sequence above, on a fresh private directory. It adds the existing identity/revocation and transport checks, Continuous retry API and OnDemand retry browser/readback. Cleanup is separate and required even on failure. The human, SCM and host gates remain separate; see [qualification runbook](qualification-runbook.md).
+
 ## Optional CD verification
 
 ```bash

@@ -1,11 +1,17 @@
 name: Kind qualification
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      suite:
+        type: choice
+        options: [baseline, extended]
+        default: extended
 permissions:
   contents: read
 jobs:
   offline:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       IACSTACK_LAB_CONTROLLER: ${{ vars.IACSTACK_LAB_CONTROLLER_060 }}
       IACSTACK_LAB_RUNNER: ${{ vars.IACSTACK_LAB_RUNNER_060 }}
@@ -27,14 +33,11 @@ jobs:
           curl -fsSL https://kind.sigs.k8s.io/dl/v0.31.0/kind-linux-amd64.sha256sum | awk '{print $1 "  .lab/kind"}' | sha256sum -c -
           chmod +x "$IACSTACK_LAB/kind"
           echo "$IACSTACK_LAB" >> "$GITHUB_PATH"
-      - run: |
-          bash lab/install.sh "$IACSTACK_LAB"
-          bash lab/access.sh "$IACSTACK_LAB"
-          node --import tsx lab/verify.ts
-          node --import tsx lab/render.ts
-          bash lab/fleet.sh "$IACSTACK_LAB"
-          kubectl --kubeconfig "$IACSTACK_LAB/east.yaml" -n day2-operations wait iacstack/atlas-ansible --for=condition=Ready --timeout=180s
-          bash lab/parity.sh "$IACSTACK_LAB"
-          node --import tsx lab/measure.ts
+      - name: Run selected isolated suite
+        env:
+          SUITE: ${{ inputs.suite }}
+        run: |
+          export CHROME="$(command -v google-chrome)"
+          bash lab/qualify.sh "$IACSTACK_LAB" "$SUITE"
       - if: always()
         run: bash lab/cleanup.sh "$IACSTACK_LAB"

@@ -1,6 +1,6 @@
 # IaC Stack for Backstage
 
-[Installation](docs/install.md) · [Português](docs/pt-BR.md) · [Offering catalog](docs/catalog.md) · [Qualification](docs/release-0.2.0.md) · [Roadmap](ROADMAP.md)
+[Installation](docs/install.md) · [Português](docs/pt-BR.md) · [Offering catalog](docs/catalog.md) · [Qualification](docs/release-0.2.0.md) · [Roadmap](ROADMAP.md) · [Architecture](docs/architecture.md) · [Qualification runbook](docs/qualification-runbook.md)
 
 **v0.2.0 in development · Requires IaC Stack Controller v0.6.0.** The development build accepts only the lab image described in [qualification](docs/release-0.2.0.md). Release and production mapping are pending. The published [v0.1.0 release](docs/release-0.1.0.md) remains separate.
 

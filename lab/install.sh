@@ -22,6 +22,8 @@ mv "$lab/iac-stack-controller-$revision" "$src"
 for c in east west; do
  export KUBECONFIG="$lab/$c.yaml"
  if ! test -f "$KUBECONFIG"; then
+   # The hosted CI runner is dedicated; record intent after proving the name was absent.
+   if [[ ${GITHUB_ACTIONS:-} == true ]]; then printf '%s\n' "${GITHUB_RUN_ID:?}:${GITHUB_RUN_ATTEMPT:?}" > "$lab/$c.kind-intent"; fi
    kind create cluster --name iacstack-backstage-v1-$c --image kindest/node:v1.35.0 --kubeconfig "$KUBECONFIG"
  fi
  [[ $(kubectl config current-context) == kind-iacstack-backstage-v1-$c ]]
