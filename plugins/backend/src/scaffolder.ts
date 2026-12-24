@@ -1,12 +1,48 @@
 import { coreServices, createBackendModule } from '@backstage/backend-plugin-api';
-import { DefaultGithubCredentialsProvider, ScmIntegrations } from '@backstage/integration';
 import {
   createTemplateAction,
   scaffolderActionsExtensionPoint,
 } from '@backstage/plugin-scaffolder-node';
-import { client, settings, access, permit } from './access';
-import { order, propose, scm } from './gitops';
+import { client, settings, access, permit, Access } from './access';
+import { order, propose, repository, Repository } from './gitops';
+import { proposeGolden } from './golden';
+import type { BackstageCredentials } from '@backstage/backend-plugin-api';
 import { allowed } from './index';
+
+export function goldenAction(
+  resolve: (credentials: BackstageCredentials) => Promise<Access[]>,
+  repo: Repository,
+) {
+  return createTemplateAction({
+    id: 'iacstack:golden',
+    description: 'Propose a reviewed Golden Path or its GitOps manifests',
+    schema: {
+      input: (z) =>
+        z
+          .object({ payload: z.string().max(16384), stamp: z.string().regex(/^[a-f0-9]{64}$/) })
+          .strict(),
+      output: { url: (z) => z.string(), expected: (z) => z.string() },
+    },
+    async handler(ctx) {
+      try {
+        permit(!ctx.isDryRun && ctx.templateInfo?.entityRef === 'template:default/iacstack-golden');
+        const scopes = await resolve(await ctx.getInitiatorCredentials());
+        const result = await proposeGolden(
+          scopes,
+          { payload: JSON.parse(ctx.input.payload), stamp: ctx.input.stamp },
+          ctx.task.id,
+          repo,
+        );
+        ctx.output('url', result.url);
+        ctx.output('expected', result.expected);
+      } catch {
+        throw Error(
+          'Proposal unavailable. Review permissions, published revision, preview and existing branch or PR before resubmitting.',
+        );
+      }
+    },
+  });
+}
 
 export default createBackendModule({
   pluginId: 'scaffolder',
@@ -21,10 +57,22 @@ export default createBackendModule({
       },
       async init({ config, auth, policy, actions }) {
         const scopes = settings.parse(config.get('iacstack.scopes'));
-        const provider = DefaultGithubCredentialsProvider.fromIntegrations(
-          ScmIntegrations.fromConfig(config),
-        );
+        const repo = repository(config);
+        async function resolve(credentials: BackstageCredentials) {
+          permit(
+            auth.isPrincipal(credentials, 'user') &&
+              !credentials.principal.actor &&
+              credentials.principal.userEntityRef !== 'user:default/guest' &&
+              config.getOptionalBoolean('permission.enabled') === true,
+          );
+          return access(
+            scopes,
+            credentials.principal.userEntityRef,
+            await allowed(policy, credentials),
+          );
+        }
         actions.addActions(
+          goldenAction(resolve, repo),
           createTemplateAction({
             id: 'iacstack:propose',
             description: 'Open a governed IaC Stack pull request',
@@ -42,21 +90,13 @@ export default createBackendModule({
             async handler(ctx) {
               try {
                 const credentials = await ctx.getInitiatorCredentials();
-                permit(
-                  auth.isPrincipal(credentials, 'user') &&
-                    config.getOptionalBoolean('permission.enabled') === true &&
-                    !ctx.isDryRun,
-                );
+                permit(!ctx.isDryRun);
                 const product = (['instance', 'environment'] as const).find(
                   (k) => ctx.templateInfo?.entityRef === 'template:default/iacstack-' + k,
                 );
                 permit(product);
                 const params = order.parse(ctx.input);
-                const destinations = access(
-                  scopes,
-                  credentials.principal.userEntityRef,
-                  await allowed(policy, credentials),
-                ).filter(
+                const destinations = (await resolve(credentials)).filter(
                   (a) =>
                     a.allowed('template') &&
                     a.scope.environment === params.environment &&
@@ -64,13 +104,7 @@ export default createBackendModule({
                 );
                 permit(destinations.length === 1);
                 const c = await client(destinations[0]);
-                const repo = c.scope.catalog;
-                permit(repo);
-                const { token } = await provider.getCredentials({
-                  url: 'https://github.com/' + repo.owner + '/' + repo.repository,
-                });
-                permit(token);
-                const result = await propose(c, product, params, ctx.task.id, scm(token));
+                const result = await propose(c, product, params, ctx.task.id, await repo(c.scope));
                 ctx.output('url', result.url);
                 ctx.output('expected', result.expected);
               } catch {

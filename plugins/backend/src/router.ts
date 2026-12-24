@@ -36,6 +36,9 @@ import {
   prepareRetry,
 } from './commands';
 import { readRetry, receipt } from './retry';
+import { goldenInput } from './blueprint';
+import { offer, preview, form, destination } from './golden';
+import type { Repository } from './gitops';
 import { current, evidence, history, review, steps } from './evidence';
 
 export async function inventory(a: Access) {
@@ -47,6 +50,7 @@ export async function inventory(a: Access) {
     environment,
     entities,
     templates: a.allowed('template') ? a.scope.catalog?.templates : undefined,
+    golden: offer(a),
   };
   try {
     const c = await client(a);
@@ -300,7 +304,7 @@ const params = z.object({
   ]),
 });
 type Principal = { user: string; access: Access[] };
-export function router(authenticate: (req: Request) => Promise<Principal>) {
+export function router(authenticate: (req: Request) => Promise<Principal>, repo: Repository) {
   const r = express.Router();
   const limits = new Map<string, { reset: number; count: number }>();
   r.use((_req, res, next) => {
@@ -344,6 +348,26 @@ export function router(authenticate: (req: Request) => Promise<Principal>) {
   r.get(
     '/v1/fleet',
     route((p) => fleet(p.access)),
+  );
+  r.get(
+    '/v1/golden/:cluster/:ns',
+    route(async (p, req) => {
+      const a = p.access.find(
+        (v) => v.scope.cluster === req.params.cluster && v.scope.namespace === req.params.ns,
+      );
+      permit(a?.allowed('fleet') && a);
+      return form(a, req.query, repo);
+    }),
+  );
+  r.post(
+    '/v1/golden/preview',
+    route(async (p, req) => {
+      valid(req.is('application/json') && req.get('x-iacstack-action') === 'confirm');
+      const payload = goldenInput.parse(req.body);
+      const a = destination(p.access, payload);
+      permit(a.allowed('fleet'));
+      return preview(await client(a), payload, await repo(a.scope));
+    }),
   );
   r.all(
     '/v1/:cluster/:ns/:stack/:uid/:operation',

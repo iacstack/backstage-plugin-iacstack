@@ -3,6 +3,7 @@ import { createPermission } from '@backstage/plugin-permission-common';
 import { dns, label, Failure, requireThat } from './contract';
 import { request } from 'node:https';
 import { readFileSync } from 'node:fs';
+import { goldenCatalog } from './blueprint';
 
 const verbs = [
   'fleet',
@@ -19,13 +20,15 @@ const verbs = [
   'review',
   'decide',
   'template',
+  'design',
+  'consume',
 ] as const;
 export type Verb = (typeof verbs)[number];
 export const permissions = verbs.map((v) =>
   createPermission({
     name: 'iacstack.' + v,
     attributes: {
-      action: ['run', 'retry', 'decide', 'template'].includes(v)
+      action: ['run', 'retry', 'decide', 'template', 'design', 'consume'].includes(v)
         ? 'create'
         : v === 'reconcile'
           ? 'update'
@@ -78,6 +81,7 @@ const scope = z
         revision: z.string().regex(/^[a-f0-9]{40}$/),
         aliases: z.object({ network: label, ec2: label, database: label, ansible: label }),
         templates: z.array(z.enum(['instance', 'environment'])),
+        golden: goldenCatalog.optional(),
       })
       .strict()
       .optional(),
@@ -115,6 +119,8 @@ export const settings = z
   .superRefine((items, ctx) => {
     const scopes = new Set<string>(),
       bindings = new Map<string, string>();
+    const authors = new Set<string>(),
+      requesters = new Set<string>();
     for (const s of items) {
       const key = s.cluster + '/' + s.namespace;
       const duplicate = () =>
@@ -128,12 +134,17 @@ export const settings = z
         if (seen.has(g.user) || new Set(g.targets.map((t) => t.name)).size !== g.targets.length)
           duplicate();
         seen.add(g.user);
+        if (g.actions.includes('design')) authors.add(g.user);
+        if (g.actions.includes('consume') || g.actions.includes('template')) requesters.add(g.user);
+        if (authors.has(g.user) && requesters.has(g.user)) duplicate();
         const id = s.api + '/' + g.identity;
         if (bindings.has(id) && bindings.get(id) !== g.user) duplicate();
         bindings.set(id, g.user);
         if (
           g.actions.includes('decide') &&
-          g.actions.some((a) => ['run', 'retry', 'template', 'reconcile'].includes(a))
+          g.actions.some((a) =>
+            ['run', 'retry', 'template', 'reconcile', 'design', 'consume'].includes(a),
+          )
         )
           duplicate();
       }

@@ -19,13 +19,17 @@ export function Infrastructure({ entity }: { entity?: string }) {
     api = useApi(fetchApiRef);
   const call = useCallback(
     async (path: string, body?: unknown) => {
-      const url = await discovery.getBaseUrl('iacstack');
+      const task = path === 'golden/task';
+      const url = await discovery.getBaseUrl(task ? 'scaffolder' : 'iacstack');
       const res = await api.fetch(
-        url + '/v1/' + path,
+        task ? url + '/v2/tasks' : url + '/v1/' + path,
         body
           ? {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json', 'X-Iacstack-Action': 'confirm' },
+              headers: {
+                'Content-Type': 'application/json',
+                ...(!task ? { 'X-Iacstack-Action': 'confirm' } : {}),
+              },
               body: JSON.stringify(body),
             }
           : {},

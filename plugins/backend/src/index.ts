@@ -8,6 +8,7 @@ import { AuthorizeResult } from '@backstage/plugin-permission-common';
 import { access, permissions, settings, Verb } from './access';
 import { Failure } from './contract';
 import { router } from './router';
+import { repository } from './gitops';
 export { permissions };
 
 export async function allowed(service: PermissionsService, credentials: BackstageCredentials) {
@@ -49,7 +50,7 @@ export default createBackendPlugin({
             if (credentials.principal.actor || user === 'user:default/guest')
               throw new Failure(403, 'Forbidden');
             return { user, access: access(scopes, user, await allowed(policy, credentials)) };
-          }),
+          }, repository(config)),
         );
       },
     });

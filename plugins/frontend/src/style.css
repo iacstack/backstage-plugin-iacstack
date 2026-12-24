@@ -1,3 +1,131 @@
+.gp .gp-target,
+.gp .gp-field,
+.gp .gp-fields,
+.gp .gp-graph {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.gp .gp-target {
+  justify-content: space-between;
+  background: #eef5ff;
+  color: #1048ac;
+  padding: 12px 18px;
+  border-radius: 10px;
+  margin: 16px 0 21px;
+}
+.gp .gp-fields label,
+.gp .gp-field > label:first-child {
+  align-items: stretch;
+  flex-direction: column;
+}
+.gp .gp-fields label {
+  flex: 1;
+  min-width: 150px;
+  max-width: 340px;
+}
+.ia-root .gp select {
+  max-width: 100%;
+  min-width: min(150px, 100%);
+}
+.gp .gp-target label {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.gp .gp-graph {
+  background: #f3f7fd;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 18px;
+  margin: 18px 0;
+  gap: 36px;
+  align-items: flex-start;
+}
+.gp .gp-layer {
+  flex: 1 1 154px;
+  min-width: 0;
+  position: relative;
+  display: grid;
+  gap: 8px;
+}
+.gp .gp-layer > small {
+  text-transform: uppercase;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+}
+.gp .gp-layer button,
+.gp-node {
+  align-items: flex-start;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 12px 14px;
+  border-radius: 9px;
+  min-width: 0;
+  width: 100%;
+  text-align: left;
+}
+.gp .gp-layer button.selected {
+  box-shadow: 0 0 0 1px var(--blue);
+}
+.gp .gp-layer span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--blue);
+  font-size: 12px;
+}
+.gp-node {
+  border: 1px solid var(--line);
+  background: #fff;
+}
+.gp-next {
+  position: absolute;
+  top: 66px;
+  right: -27px;
+  color: var(--blue);
+}
+.gp .gp-edit {
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.gp .gp-edit > .ia-line:first-child,
+.gp .gp-field {
+  justify-content: space-between;
+}
+.ia-root .gp h4 {
+  margin: 14px 0 8px;
+}
+.gp .gp-field {
+  border-top: 1px solid var(--line);
+  padding: 7px 0;
+}
+.gp .gp-review,
+.gp .gp-review details {
+  margin: 18px 0;
+}
+.gp .gp-review summary {
+  font-weight: 600;
+  cursor: pointer;
+  color: var(--blue);
+}
+@media (max-width: 700px) {
+  .gp .gp-layer {
+    flex-basis: 100%;
+  }
+  .gp .gp-next {
+    top: auto;
+    right: 50%;
+    bottom: -27px;
+    transform: rotate(90deg);
+  }
+  .gp label {
+    max-width: 100%;
+    flex-wrap: wrap;
+  }
+}
 .ia-root {
   --ink: #102748;
   --muted: #566985;

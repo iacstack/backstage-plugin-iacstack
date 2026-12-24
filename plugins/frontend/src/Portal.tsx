@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { Call, Row, Fleet, key, time, topology } from './model.js';
 import { Operations } from './Operations.js';
+import { GoldenPaths } from './GoldenPaths.js';
 
 export function useRead<T>(call: Call, path: string, tick: number) {
   const [value, set] = useState<{ path: string; data?: T; error?: string }>({ path: '' });
@@ -208,6 +209,7 @@ const filters = [
   'approval',
 ] as const;
 export function Portal({ call, entity }: { call: Call; entity?: string }) {
+  const [builder, openBuilder] = useState(false);
   const [tick, setTick] = useState(0),
     [auto, automatic] = useState(true),
     [selected, choose] = useState(''),
@@ -241,6 +243,7 @@ export function Portal({ call, entity }: { call: Call; entity?: string }) {
   const row = rows.find((r) => key(r) === selected);
   const available = groups.some((g) => g.rows);
   const offers = [...new Set(groups.flatMap((g) => g.templates ?? []))];
+  const destinations = groups.filter((g) => g.golden && g.status === 'Connected');
   const select = (r: Row) => {
     choose(key(r));
     setTab('Overview');
@@ -257,7 +260,7 @@ export function Portal({ call, entity }: { call: Call; entity?: string }) {
           <div className="ia-brand">
             IaC Stack <span>/</span> {entity ?? 'Infrastructure'}
           </div>
-          <h1>{row?.name ?? 'Fleet overview'}</h1>
+          <h1>{builder ? 'Golden Paths' : (row?.name ?? 'Fleet overview')}</h1>
         </div>
         <div className="ia-line ia-tools">
           <label>
@@ -266,7 +269,19 @@ export function Portal({ call, entity }: { call: Call; entity?: string }) {
           <button onClick={refresh}>
             <RefreshCw /> Refresh
           </button>
-          {offers.length > 0 && (
+          {destinations.length > 0 && !builder && (
+            <button
+              className="primary"
+              onClick={() => {
+                openBuilder(true);
+                show(false);
+              }}
+            >
+              <Layers3 />
+              Golden Paths
+            </button>
+          )}
+          {!builder && offers.length > 0 && (
             <button className="primary" onClick={() => show(!catalog)}>
               <Plus /> Request infrastructure
             </button>
@@ -292,7 +307,9 @@ export function Portal({ call, entity }: { call: Call; entity?: string }) {
           ))}
         </div>
       )}
-      {error ? (
+      {builder ? (
+        <GoldenPaths groups={destinations} call={call} close={() => openBuilder(false)} />
+      ) : error ? (
         <p role="alert">{error}</p>
       ) : !data ? (
         <p>Reading configured clusters…</p>

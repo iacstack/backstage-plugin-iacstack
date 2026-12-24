@@ -6,6 +6,7 @@ import { chromium } from 'playwright-core';
 import { resolve } from 'node:path';
 import { mkdirSync } from 'node:fs';
 import { retryBrowser } from '../lab/retry-browser';
+import { startGolden } from '../lab/golden-browser';
 async function main() {
   const app = express();
   const bundle = await build({
@@ -30,7 +31,7 @@ async function main() {
     },
     logLimit: 6,
   });
-  const lab = await startLab();
+  const lab = process.env.GOLDEN_LAB === '1' ? await startGolden() : await startLab();
   const server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const addr = server.address();
@@ -62,7 +63,7 @@ async function main() {
   );
   app.get('/api/iacstack/v1/*', async (req, res) => {
     const { status, data } = await lab.api(
-      'operator',
+      'drive' in lab ? 'designer' : 'operator',
       req.originalUrl.slice('/api/iacstack/v1/'.length),
     );
     if (data?.snapshot) {
@@ -103,6 +104,10 @@ async function main() {
       await page.goto(url);
       await page.getByRole('button', { name: 'Enter', exact: true }).click();
       try {
+        if ('drive' in lab) {
+          await lab.drive(page, url, dir);
+          return;
+        }
         if (process.env.RETRY_LAB === '1' && process.env.RETRY_READBACK === '1') {
           await page.setViewportSize({ width: 390, height: 915 });
           await page.getByLabel('Search stacks').fill('retry-ui');

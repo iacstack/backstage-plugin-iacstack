@@ -11,6 +11,8 @@ import {
   resources,
 } from './access';
 import { apiVersion, Failure, label, hash } from './contract';
+import { DefaultGithubCredentialsProvider, ScmIntegrations } from '@backstage/integration';
+import type { Config } from '@backstage/config';
 export const order = z
   .object({
     name: label.refine((v) => v.length <= 43),
@@ -97,18 +99,43 @@ export async function propose(
   permit(c.allowed('template') && g);
   valid(/^[A-Za-z0-9_-]{1,128}$/.test(task));
   const files = manifests(s, product, raw);
+  return openProposal(c, files, task, github, 'template');
+}
+export async function openProposal(
+  c: Client,
+  files: { name: string; path: string; content: string }[],
+  task: string,
+  github: Call,
+  mode: 'design' | 'consume' | 'template',
+) {
+  const s = c.scope,
+    g = s.catalog;
+  permit(g && c.allowed(mode));
+  valid(/^[A-Za-z0-9_-]{1,128}$/.test(task));
   supported(await compatible(c));
-  for (const f of files) await missing(c.call, c.base + resources.stack + '/' + f.name);
+  if (mode !== 'design')
+    for (const f of files) await missing(c.call, c.base + resources.stack + '/' + f.name);
   const base = '/repos/' + g.owner + '/' + g.repository;
   const ref = z.object({ object: sha }).parse(await github(base + '/git/ref/heads/' + g.branch));
-  const head = 'iacstack/' + hash(files.map((f) => f.path)).slice(0, 32);
+  const paths = files.map((f) => f.path);
+  const head = 'iacstack/' + hash(mode === 'template' ? paths : paths.sort()).slice(0, 32);
   await missing(github, base + '/git/ref/heads/' + head);
-  for (const f of files)
+  for (const f of files) {
     await missing(github, base + '/contents/' + f.path + '?ref=' + ref.object.sha);
+    if (mode !== 'design')
+      for (const ext of ['yaml', 'yml', 'json']) {
+        const alt = f.path.replace(/\.[a-z]+$/, '.' + ext);
+        if (alt !== f.path)
+          await missing(github, base + '/contents/' + alt + '?ref=' + ref.object.sha);
+      }
+  }
   const commit = z
     .object({ tree: sha })
     .parse(await github(base + '/git/commits/' + ref.object.sha));
-  const title = 'Request ' + files.map((f) => f.name).join(', ') + ' in ' + s.environment;
+  const title =
+    mode === 'design'
+      ? 'Propose Golden Path ' + files[0].path
+      : ('Request ' + files.map((f) => f.name).join(', ') + ' in ' + s.environment).slice(0, 196);
   const tree = sha.parse(
     await github(base + '/git/trees', 'POST', {
       base_tree: commit.tree.sha,
@@ -138,9 +165,27 @@ export async function propose(
   );
   return {
     url: 'https://github.com/' + g.owner + '/' + g.repository + '/pull/' + pr.number,
-    expected: files.map((f) => s.cluster + '/' + s.namespace + '/' + f.name).join(', '),
+    expected:
+      mode === 'design'
+        ? files[0].path
+        : files.map((f) => s.cluster + '/' + s.namespace + '/' + f.name).join(', '),
   };
 }
 export function scm(token: string) {
   return connection('https://api.github.com', token);
+}
+export type Repository = (s: Scope) => Promise<Call>;
+export function repository(config: Config): Repository {
+  const provider = DefaultGithubCredentialsProvider.fromIntegrations(
+    ScmIntegrations.fromConfig(config),
+  );
+  return async (s) => {
+    const g = s.catalog;
+    permit(g);
+    const { token } = await provider.getCredentials({
+      url: 'https://github.com/' + g.owner + '/' + g.repository,
+    });
+    permit(token);
+    return scm(token);
+  };
 }

@@ -1,0 +1,39 @@
+apiVersion: portal.iacstack.io/v1alpha1
+kind: GoldenPath
+name: commerce
+version: v1
+stacks:
+  - name: network
+    type: network
+    dependsOn: []
+    parameters:
+      size:
+        fixed: small
+  - name: ec2
+    type: ec2
+    dependsOn:
+      - network
+    parameters:
+      size:
+        expose: true
+      replicas:
+        expose: true
+  - name: rds
+    type: database
+    dependsOn:
+      - network
+    parameters:
+      size:
+        fixed: small
+      backup:
+        expose: true
+      credentials_ref:
+        fixed: sandbox-app#db
+  - name: ansible
+    type: ansible
+    dependsOn:
+      - ec2
+      - rds
+    parameters:
+      size:
+        fixed: small

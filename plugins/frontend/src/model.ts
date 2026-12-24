@@ -1,4 +1,5 @@
 export interface Group {
+  golden?: import('./GoldenPaths.js').Offer;
   cluster: string;
   namespace: string;
   team: string;
