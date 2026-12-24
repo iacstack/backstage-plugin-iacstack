@@ -20,9 +20,11 @@ Bring existing IaC Stack environments into Backstage. Request a single service o
 
 ![Dependencies from a running Kind blueprint](docs/media/topology.png)
 
-## Planned for v0.2.0
+## Planned milestones
 
-The planned catalog will support search across 300+ authorized, versioned offerings for individual requests and Golden Paths. Each offering will describe its fields with a [restricted JSON Schema](ROADMAP.md#parameter-schemas-and-shared-values). Blueprint authors will be able to fix a value, expose it to the squad or bind it to a shared parameter. Squads will enter common values once. The backend will enforce scope and validate inputs before rendering string values in IaCStack manifests. These capabilities are unavailable in v0.1.0.
+**v0.2.0** prioritizes search across 300+ authorized, versioned offerings for individual requests and Golden Paths. The design uses a [restricted JSON Schema](ROADMAP.md#parameter-schemas-and-shared-values) with fixed, exposed or shared parameters. Squads enter common values once. The backend validates scope and renders string inputs. This milestone also covers portal UX, compatibility and qualification work in the [roadmap](ROADMAP.md).
+
+**v0.3.0** is reserved for declarative bindings to outputs produced by another stack after apply. Both milestones are plans without release dates. Runtime support depends on verified integration contracts.
 
 ## Compatibility
 

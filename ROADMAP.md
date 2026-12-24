@@ -1,8 +1,14 @@
-# Contract questions for David
+# IaC Stack for Backstage roadmap
 
-These observations distinguish the [v0.5.0 release](https://github.com/iacstack/iac-stack-controller/tree/441065d5efef9e6b9236f6c97954dec6258b4d0a) from [development at af0d649](https://github.com/iacstack/iac-stack-controller/tree/af0d649836f501a9d2e931a20eec309da84dc689). No changes to that release are proposed. Keep experimental capabilities out of production.
+These milestones describe plugin scope without committing to release dates. **v0.2.0 covers all remaining roadmap work except dynamic cross-stack output bindings, the sole v0.3.0 item.** Features that depend on other products stay unavailable until the relevant contracts and runtime versions are verified.
 
-## First priority for the next implementation · Versioned stack offerings
+## v0.1.0 · Delivered
+
+The [first integration release](docs/release-0.1.0.md) shipped installable GitHub archives, Fleet and Catalog views, topology, retained execution history, authorized evidence and operations, individual requests and the [Golden Path Builder](docs/golden-paths.md) with four built-in stack types. It includes GitOps proposals through trusted Scaffolder actions and the managed review flow. The release notes record the provider and human-validation limits.
+
+The [controller v0.5.0 baseline](https://github.com/iacstack/iac-stack-controller/tree/441065d5efef9e6b9236f6c97954dec6258b4d0a) lacks delegated retry. The plugin already includes an [experimental retry profile](docs/retry.md) tested against [controller development at af0d649](https://github.com/iacstack/iac-stack-controller/tree/af0d649836f501a9d2e931a20eec309da84dc689). Keep that profile separate from production support.
+
+## v0.2.0 · Versioned stack offerings (first priority)
 
 **Planned requirements for plugin v0.2.0.** Support search and selection across 300+ authorized offerings, immutable versioning at three levels, a restricted JSON Schema and shared Golden Path parameters.
 
@@ -48,7 +54,7 @@ For example, when two offerings declare compatible integer fields, bind a single
 
 Keep `secretRef` as an opaque, platform-approved reference carried in a string field with a separate binding policy. Authorize the reference for every consuming target. The plugin never retrieves the secret. Reject plaintext secrets and keep them out of forms, Git, logs and action output.
 
-**Separate candidate beyond v0.2.0.** Defer dynamic cross-stack outputs and `valueFrom` resolution. Shared parameters are known before rendering. Keep `dependsOn` for execution order and avoid duplicating GitOps Bridge.
+All v0.2.0 shared parameters are known before rendering. Use `dependsOn` for execution order. Values produced during execution belong to the v0.3.0 plan below.
 
 ### Example · Linux Web Server
 
@@ -84,15 +90,15 @@ Keep v0.1.0 blueprints and individual templates readable through an explicit com
 9. Exercise the schema subset in the UI, API and direct action. Verify defaults, zero, false and deterministic string output. Reject unsupported keywords, unsafe patterns, oversized values, type mismatches and unapproved secret references without retrieving secrets.
 10. Bind one shared value to two compatible fields and verify one prompt and two correct manifest inputs. Reject missing, conflicting or incompatible bindings, forged scope values and arbitrary expressions. Change a binding without changing its value and confirm that the old preview cannot be submitted.
 
-## Next plugin version · Topology node labels
+## v0.2.0 · Topology node labels
 
 **Observation.** In [v0.1.0 Topology](https://github.com/iacstack/backstage-plugin-iacstack/blob/v0.1.0/plugins/frontend/src/Portal.tsx), a node can display `DriftDetected · Drift Detected`. Repeating the same observation makes a crowded dependency map harder to scan.
 
 **Proposed display change.** Show `Drift Detected` once when the reason and drift status convey the same fact. Keep a distinct reason alongside the drift status when it adds information. Until then, the full reason remains visible on the node. Keep this change local to the Topology presentation and preserve raw values, unknown states, API contracts and other views.
 
-**Acceptance checks for implementation.** Add a unit test for the equivalent pair, a distinct reason and unknown drift. Verify a rendered map with those cases at desktop and narrow widths. Check that the equivalent text occurs once and that no distinct diagnostic is hidden. This item is planned for a future version and leaves v0.1.0 unchanged.
+**Acceptance checks for implementation.** Add a unit test for the equivalent pair, a distinct reason and unknown drift. Verify a rendered map with those cases at desktop and narrow widths. Check that the equivalent text occurs once and that no distinct diagnostic is hidden.
 
-## Next plugin version · Portal heading
+## v0.2.0 · Portal heading
 
 The v0.1.0 landing page gives `Fleet Overview` the most prominent position. This makes it harder to identify the plugin when opening the page from a deep link or seeing a cropped view.
 
@@ -100,7 +106,7 @@ Pair the official logo with `IaC Stack` as the primary heading. Use a smaller `I
 
 Check both light and dark themes at desktop and mobile widths, including zoom, contrast, heading hierarchy and accessible logo treatment. Ensure screen readers announce the product name once and the header leaves the fleet controls easy to reach.
 
-## Next plugin version · Fleet connection status
+## v0.2.0 · Fleet connection status
 
 [Portal.tsx](plugins/frontend/src/Portal.tsx) renders one status chip per cluster and namespace while showing only the cluster name. Two accessible namespaces can look like two connections. A failure in just one namespace is difficult to locate.
 
@@ -108,17 +114,17 @@ Group chips by cluster and expose the namespace list with each scope's status an
 
 Test two healthy namespaces, mixed success and denial, partial responses, an unavailable cluster, multiple clusters and recovery after refresh. Verify that one healthy namespace cannot make the entire cluster appear healthy. Keep existing authorization boundaries, API data and namespace filters.
 
-## Next plugin version · Execution steps and evidence
+## v0.2.0 · Execution steps and evidence
 
 [Operations.tsx](plugins/frontend/src/Operations.tsx) lists the nodes returned by [evidence.ts](plugins/backend/src/evidence.ts), including structural Argo `Steps` and `StepGroup` nodes. These rows make it harder to find actionable steps or associate logs with their source.
 
 Show executable steps and approval checkpoints by default. Keep the complete node tree available in an accessible expandable view, including structural failures and unknown node types. Surface failures even when details are collapsed. Place authorized logs and artifacts directly under the selected step. Retain all existing redaction, truncation, authorization and attempt checks.
 
-Test nested groups, suspended approvals, repeated names across attempts, denied evidence, keyboard navigation and narrow layouts. Switching steps or attempts must clear stale evidence and ignore late responses. Preserve the controller's zero-based attempt numbers, including the initial attempt `0`. Both refinements are presentation work for a future version.
+Test nested groups, suspended approvals, repeated names across attempts, denied evidence, keyboard navigation and narrow layouts. Switching steps or attempts must clear stale evidence and ignore late responses. Preserve the controller's zero-based attempt numbers, including the initial attempt `0`.
 
-## 1. Delegated manual retry
+## v0.2.0 · Qualify delegated manual retry
 
-**Status and evidence.** The original v0.5.0 gap is addressed in [controller development](https://github.com/iacstack/iac-stack-controller/blob/af0d649836f501a9d2e931a20eec309da84dc689/docs/design/rfc-005-007-development.md). The portal now implements its immutable request and readback in a [pinned test profile](docs/retry.md). The published baseline still lacks this API.
+**Scope.** Qualify the existing immutable request and readback against a compatible controller, CRD and CLI release. Keep retry disabled on v0.5.0. The [development contract](https://github.com/iacstack/iac-stack-controller/blob/af0d649836f501a9d2e931a20eec309da84dc689/docs/design/rfc-005-007-development.md) provides the starting point for verification.
 
 **Motivation and value.** Operators need to recover a known technical failure without replaying unverified effects, skipping a change window or replacing the original inputs.
 
@@ -128,9 +134,9 @@ Test nested groups, suspended approvals, repeated names across attempts, denied 
 
 **Risk.** Duplicate effects after uncertain closure, stale approvals or policy bypass. Require the RFC's R01–R09 suite before exposing it.
 
-## 2. Retained attempt identity
+## v0.2.0 · Retained attempt identity
 
-**Future evolution.** Revisit after RFC-008 settles. No persistent history service or new retention fields are assumed by this candidate.
+**Dependency.** Verify the finalized RFC-008 contract before consuming additional attempt metadata. Preserve the existing history view when fields are absent. No persistent history service is planned here.
 
 **Problem and evidence.** [Execution status](https://github.com/iacstack/iac-stack-controller/blob/v0.5.0/docs/iacstack-execution-contract.md) describes the current attempt. On switching from the Day-2 request to the slot, the previous Workflow remained present but its controller-specific result, trigger, policy details and sequence were not universally available from Argo. A deleted automatic Workflow can leave no retained attempt.
 
@@ -142,9 +148,9 @@ Test nested groups, suspended approvals, repeated names across attempts, denied 
 
 **Risk.** Unbounded API objects, disclosed inputs and incorrect attribution. Exclude payloads, actors from untrusted metadata and state. Test recreation, TTL and partial data.
 
-## 3. Machine-readable runtime capabilities and review integrity
+## v0.2.0 · Machine-readable runtime capabilities and review integrity
 
-**Future evolution.** Recheck the controller's in-progress capability and uncertainty projections at the agreed SHA. The test profile only trusts the explicit image attestation plus live deployment, discovery and execution fields.
+**Dependency.** Recheck the controller's capability and uncertainty projections at the agreed SHA. The test profile only trusts the explicit image attestation plus live deployment, discovery and execution fields.
 
 **Problem and evidence.** The [run contract](https://github.com/iacstack/iac-stack-controller/blob/v0.5.0/docs/run-request-api.md) requires a compatible authorization-enabled runner. The [managed gate](https://github.com/iacstack/iac-stack-controller/blob/v0.5.0/internal/execution/approval.go) identifies an artifact and plan ID. It does not publish a separate digest of the sanitized preview. CRD discovery cannot prove runner behavior or the initial fidelity of review bytes.
 
@@ -156,16 +162,24 @@ Test nested groups, suspended approvals, repeated names across attempts, denied 
 
 **Risk.** Stale declarations, rollout skew and unverifiable integrity if the producer is not trusted. Bind the declaration to the active revision and test rolling upgrades.
 
-## Release work in this repository
+## v0.2.0 · Qualification and distribution readiness
 
-The [Golden Path Builder](docs/golden-paths.md) covers the RFC-004 composition extension. Before joint promotion, validate the host Scaffolder task queue, protected review and explicit commit publication with two independent real users. Verify existing operations and GitOps proposals against the final controller SHA before extending the release mapping. Keep v0.5.0 compatibility and the separate development retry gate.
+Validate the host Scaffolder task queue, protected review and explicit commit publication with two independent real users. Verify existing operations and GitOps proposals against the final controller SHA before extending the release mapping. Keep v0.5.0 compatibility and the separate development retry gate.
 
-Complete dual human approval and rejection trials, external onboarding, enterprise identity and host-portal upgrade checks, review dependency findings and validate package names with David. See [qualification](docs/qualification.md). No release automation is enabled.
+Complete dual human approval and rejection trials, external onboarding, enterprise identity and host-portal upgrade checks, review dependency findings and validate package names with David. See [qualification](docs/qualification.md). The [existing GitHub release workflow](.github/workflows/release.yml) targets v0.1.0. Publication requires separate authorization.
 
 After both npm packages are actually public, verify install from a clean supported app, Apache-2.0 attribution, repository links, screenshots and frontend/backend documentation. With separate maintainer authorization, follow [Backstage Add to Directory](https://backstage.io/docs/plugins/add-to-directory/). Prepare one entry under `microsite/data/plugins/iacstack.yaml` in an upstream contribution. Include title, author, URL, one category, concise description, documentation, frontend npm name, date and only licensed icons. Run the upstream verification script and request review. No upstream submission is part of this integration.
 
-## CLI and API retry trace
+## v0.2.0 · CLI and API retry trace
 
 **Finding.** In the [pinned CLI status projection](https://github.com/iacstack/iac-stack-controller/blob/af0d649836f501a9d2e931a20eec309da84dc689/internal/cli/status.go), `execution.attempt` is absent. After both Kind retries, CLI and API agreed on the new UID, sequence 2, closure and blocked reason. Stack execution and retry record both reported attempt 1 via the Kubernetes API.
 
 **Impact and option for David.** Operators comparing status JSON with the portal can verify the UID but cannot use that field to confirm the attempt. The portal already reads the authoritative API. Document this difference or consider an optional attempt number in CLI JSON for direct comparisons. Preserve absent versus zero and check existing consumers before changing the output schema. No controller, CRD or CLI change is required for this release.
+
+## v0.3.0 · Dynamic cross-stack output bindings
+
+**Sole planned item.** Let an author declare a reference from a consumer input to a producer output available after apply. For example, `nginx.host ← ec2.private_ip` requests the private address produced by the EC2 stack. The blueprint keeps the dependency on EC2. Preview and Git show the reviewed reference while the value is still unknown.
+
+Evaluate a declarative `valueFrom` mapping against the actual contracts of GitOps Bridge, existing workflows and approved stores such as SSM Parameter Store or Kubernetes Secrets. Reuse their authorized delivery and resolution paths. The portal validates the reference and its scope. It must never read state, retrieve or resolve secrets, execute expressions, operate a new executor or duplicate the bridge. The notation above illustrates intent and assumes no new CRD field.
+
+**Acceptance.** Verify a compatible workflow consumes the intended output only after the producer succeeds. Reject cycles, undeclared or incompatible outputs and cross-scope references. Keep unsupported mappings unavailable and block consumption of missing or stale outputs. Confirm that resolved values stay out of the portal, Git diffs, previews and logs.
