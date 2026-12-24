@@ -33,7 +33,7 @@ Resolve all references on the backend. A caller can select an authorized offerin
 Replace the fixed stack-type buttons with a searchable offering picker that scales to 300+ reusable offerings. The picker lists approved definitions for creating stacks. Fleet remains the inventory of provisioned IaCStack instances. Adding or removing an offering edits the draft graph only.
 
 - **Scope before search.** Apply the caller's RBAC and destination allowlist on the backend before searching, sorting, counting or paging. Restrict suggestions, filter values, totals, summaries and schema lookups to the same authorized set. Isolate cached results by identity and scope. Clear stale results and revalidate selections when the destination or permissions change.
-- **Discovery.** Search by name, ID or description. Combine filters for category, technology, domain and version, with tags and owner when available. Offer stable sorting and bounded server-side pagination. Fetch schemas on demand and virtualize visible rows when useful. Never download the entire catalog to populate the picker.
+- **Discovery.** Search by name, ID or description. Combine filters for category, technology, domain and version, with tags and owner when available. Offer stable sorting and bounded server-side pagination. Return only lightweight, authorized metadata such as ID, name, short description, version, tags and lifecycle status. Fetch the selected version's schema on demand after rechecking access. Virtualize visible rows when useful. Never download the entire catalog to populate the picker.
 - **Composition.** Inspect the summary, parameter schema and pinned version before adding an offering. Keep multiple selections across searches and pages. Let authors add or remove nodes, inspect their pins and configure fixed, exposed or shared parameters and `dependsOn` in the graph. Flag broken dependencies after removal and block invalid previews.
 
 ### Parameter schemas and shared values
@@ -90,6 +90,30 @@ Keep v0.1.0 blueprints and individual templates readable through an explicit com
 9. Exercise the schema subset in the UI, API and direct action. Verify defaults, zero, false and deterministic string output. Reject unsupported keywords, unsafe patterns, oversized values, type mismatches and unapproved secret references without retrieving secrets.
 10. Bind one shared value to two compatible fields and verify one prompt and two correct manifest inputs. Reject missing, conflicting or incompatible bindings, forged scope values and arbitrary expressions. Change a binding without changing its value and confirm that the old preview cannot be submitted.
 
+## v0.2.0 · Edit a published offering or Golden Path
+
+Let authorized platform authors open a published definition in the builder. Load its YAML from the registered Git path at the reviewed commit, verify its digest and start a draft with a new version. Show the source version and a diff. Validate migration from the original schema, including required fields, defaults, parameter bindings, pinned offerings and dependency order. Flag breaking changes before review. Keep existing versions, consumers and provisioned stacks unchanged.
+
+**Acceptance.** Round-trip one offering and one composed blueprint. Verify each edit creates a new versioned file through a separate Scaffolder PR or MR with independent review. Publication still requires an explicit approved pin. Reject an existing version, stale source, incompatible mapping, missing dependency or cycle. Test concurrent edits and repeated submissions. Reuse an exact proposal receipt when verified, surface conflicts and never overwrite published YAML or submit blindly after an uncertain outcome.
+
+## v0.2.0 · Preview as squad
+
+Give authors a read-only simulation of the squad form within their own authorized design scope. Use the same backend validation and renderer as consumption with sample inputs. Show shared values once, editable fields by stack and the effect of fixed values, defaults and type constraints. Label the preview as a simulation. It cannot establish another user's eligibility.
+
+**Acceptance.** Compare the simulated form and rendered files with an authorized request using the same definition, scope and non-sensitive inputs. Reject invalid types, out-of-range values and fixed-field overrides. Verify no impersonation, lookup of another user's grants, secret retrieval, reusable submission receipt, Scaffolder task, PR, apply or cluster mutation is possible from the simulation, including direct API calls.
+
+## v0.2.0 · Version and deprecation badges
+
+In consumption and stack Overview, show the verified version alongside independent **New version available** and **Deprecated** indicators. Use only approved catalog lifecycle metadata and versions visible in the current scope. Verify the selected pin during consumption and the deployed manifest's provenance in Overview. Never infer a version from a stack name or a newer Git head. Distinguish a confirmed absence of newer versions from unknown metadata or unavailable provenance.
+
+**Acceptance.** Test a current version, a newer approved version, deprecation with and without a replacement, a revoked pin and unverifiable provenance. Keep older versions selectable while policy permits. Explain any restriction, require explicit version selection and review, and never upgrade automatically. Verify search responses exclude full schemas and opening one result fetches only its authorized schema.
+
+## v0.2.0 · Downstream dependents in Governance and Topology
+
+Show a concise list of direct and transitive dependents by following declared `spec.dependsOn` edges in reverse within the authorized cluster and namespace. Distinguish declared relationships from blocking confirmed by current controller status. Attribute a block to the selected stack only if the evidence identifies it. A blocked dependent may have another unmet prerequisite. This view describes observed dependencies and makes no Terraform impact prediction. Reuse existing data without a new controller.
+
+**Acceptance.** Test a chain, a diamond with shared dependents, a cycle, a missing reference, a healthy dependent and a block caused by another prerequisite. Deduplicate nodes, terminate traversal on cycles and distinguish an empty result from an incomplete view. Treat stale status, partial pages, unavailable scopes and denied access explicitly without revealing hidden names or counts.
+
 ## v0.2.0 · Topology node labels
 
 **Observation.** In [v0.1.0 Topology](https://github.com/iacstack/backstage-plugin-iacstack/blob/v0.1.0/plugins/frontend/src/Portal.tsx), a node can display `DriftDetected · Drift Detected`. Repeating the same observation makes a crowded dependency map harder to scan.
@@ -120,7 +144,7 @@ Open Fleet with **My Squad** selected when authenticated Backstage group members
 
 My Squad is a display filter. The backend enforces scope and RBAC before filtering, counting or paging. A client-supplied team, saved preference or group name cannot grant access. Keep missing or partial scopes visible and distinguish incomplete results from an empty squad.
 
-**Acceptance.** Test single, overlapping, unresolved and revoked memberships, explicit switching, partial failures and preference isolation across sign-ins. With 300+ provisioned instances, measure filtering and paging latency, check stable pages and totals, and reset pagination on filter changes. The [Catalog entity Infrastructure tab](plugins/frontend/src/index.tsx) shipped in v0.1.0. Verify its documentation and that switching filters preserves the entity boundary in the existing tab.
+**Acceptance.** Test single, overlapping, unresolved and revoked memberships, explicit switching, partial failures and preference isolation across sign-ins. With 300+ provisioned instances, measure filtering and paging latency, check stable pages and totals, and reset pagination on filter changes. The [Catalog entity Infrastructure tab](plugins/frontend/src/index.tsx) shipped in v0.1.0. Verify its documentation and that switching filters preserves the entity boundary in the existing tab. In the next demo, open a Catalog entity and point out its existing Infrastructure tab.
 
 ## v0.2.0 · GitOps traceability in stack details and Requests
 
@@ -136,7 +160,9 @@ Reuse [Scaffolder outputs](plugins/backend/src/scaffolder.ts), [GitOps proposal 
 
 Show executable steps and approval checkpoints by default. Keep the complete node tree available in an accessible expandable view, including structural failures and unknown node types. Surface failures even when details are collapsed. Place authorized logs and artifacts directly under the selected step. Retain all existing redaction, truncation, authorization and attempt checks.
 
-Test nested groups, suspended approvals, repeated names across attempts, denied evidence, keyboard navigation and narrow layouts. Switching steps or attempts must clear stale evidence and ignore late responses. Preserve the controller's zero-based attempt numbers, including the initial attempt `0`.
+Test nested groups, suspended approvals, repeated names across attempts, denied evidence, keyboard navigation and narrow layouts. Switching steps or attempts must clear stale evidence and ignore late responses. Preserve the [controller's zero-based attempt numbers](https://github.com/iacstack/iac-stack-controller/blob/v0.5.0/internal/controller/attempts.go), including the initial attempt `0`. Verify History and Execution distinguish zero, a retry and an absent attempt from the execution sequence.
+
+**History locale.** The [v0.1.0 formatter](plugins/frontend/src/model.ts) uses English dates and the viewer's time zone. For v0.2.0, use the active Backstage UI locale consistently in History, Execution and Fleet. Verify the same instant across views in English and Brazilian Portuguese, including a device locale different from the UI. Preserve missing timestamps as an em dash. Set English explicitly for English demo captures only.
 
 **Plan summary.** Show add (+), change (~), replace (+/−) and destroy (−) counts with text labels only from an authorized, sanitized, structured plan tied to the selected attempt. Keep the original sanitized text available. Never infer an official plan from arbitrary logs or turn unavailable counts into zero. Test replacements without double counting, a verified empty plan, text-only evidence, denied access and stale or mismatched attempts.
 
