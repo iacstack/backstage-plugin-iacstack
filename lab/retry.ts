@@ -56,7 +56,7 @@ async function check() {
       ['create', 'iacstackapprovals'],
     ])
       assert.equal(await authorized(c, verb, res), false);
-    console.log('PASS legacy / unknown / RBAC / cross-scope / stale / injection / confirmation');
+    console.log('PASS unknown / RBAC / cross-scope / stale / injection / confirmation');
     const results = await Promise.all([post(), post()]);
     console.log(
       'Concurrent HTTP',

@@ -32,7 +32,7 @@ cat >> "$lab/west-values.yaml" <<'EOF'
       authorizationRequest: authorization-request
       executionResult: execution-result
 EOF
-helm upgrade portal "$src/charts/iacstack-controller" -n platform -f "$lab/west-values.yaml" \
+helm upgrade portal "$lab/iacstack-controller-0.6.0.tgz" -n platform -f "$lab/west-values.yaml" \
   --set defaultWorkflow=local-day2 --set image.repository="$repo" --set image.digest="$digest" --wait --timeout 120s
 kubectl -n platform rollout status deployment/portal
 kubectl -n "$ns" create serviceaccount retry-preview

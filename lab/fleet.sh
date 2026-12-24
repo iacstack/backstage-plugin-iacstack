@@ -22,7 +22,7 @@ for alias in network ec2 database ansible;do
 EOF
 done
 kubectl apply -f lab/preview.yaml
-helm upgrade portal "$src/charts/iacstack-controller" -n platform -f "$values" --set defaultWorkflow=local-day2 --wait --set image.digest="$(cut -d@ -f2 "$lab/east.image")" --set image.repository="$(cut -d@ -f1 "$lab/east.image")"
+helm upgrade portal "$lab/iacstack-controller-0.6.0.tgz" -n platform -f "$values" --set defaultWorkflow=local-day2 --wait --set image.digest="$(cut -d@ -f2 "$lab/east.image")" --set image.repository="$(cut -d@ -f1 "$lab/east.image")"
 kubectl -n platform rollout status deployment/portal
 # Lab only. Supply pre-rendered fixtures independently of the plugin.
 kubectl create -f "$lab/intent"

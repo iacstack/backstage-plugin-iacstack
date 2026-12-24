@@ -103,4 +103,5 @@ jobs:
           done < ../assets.tsv
           verify
           check_refs
-          gh release edit "$GITHUB_REF_NAME" --draft=false
+          gh release edit "$GITHUB_REF_NAME" --draft=false --latest
+          test "$(gh api "repos/$GH_REPO/releases/latest" --jq .id)" = "$id"

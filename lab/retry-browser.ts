@@ -14,7 +14,8 @@ export async function retryBrowser(
 ) {
   const origin = new URL(url).origin;
   const target = followup ? 'retry-followup' : 'retry-ui';
-  if (!followup) await page.goto(url);
+  // A second navigation during the initial guest handshake drops the session.
+  if (!followup && page.url() !== url) await page.goto(url);
   await page.getByLabel('Search stacks').fill(target);
   await page.getByRole('button', { name: target, exact: true }).click();
   await page.getByRole('button', { name: 'Requests', exact: true }).click();

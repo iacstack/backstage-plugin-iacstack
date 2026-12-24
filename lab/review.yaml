@@ -65,6 +65,7 @@ spec:
           - {name: INTENT, value: "{{workflow.parameters.intent}}"}
           - {name: WORKFLOW, value: "{{workflow.name}}"}
           - {name: CHECKPOINT_DISABLE, value: "1"}
+          - {name: IACSTACK_WORKFLOW_UID, value: "{{workflow.uid}}"}
         source: |
           set -euo pipefail
           mkdir /tmp/preview
@@ -73,10 +74,13 @@ spec:
           tofu init -backend=false -input=false -no-color >/dev/null
           tofu plan -lock=false -input=false -no-color -out=review.plan > /tmp/full
           grep '^Plan: ' /tmp/full > /tmp/summary
+          # Argo removes one trailing newline when publishing an output parameter.
+          test "$(wc -l < /tmp/summary)" -eq 1
+          truncate -s -1 /tmp/summary
           iacstack resolve --reference offline-preview-v1 --binding offline-preview
           iacstack progress --phase Waiting
           id=$(sha256sum review.plan | cut -d' ' -f1)
-          iacstack approval request --plan-id "$id" --artifact review-summary --ttl 30m --require chg
+          iacstack approval request --plan-id "$id" --artifact review-summary --ttl 30m --require chg --review-file /tmp/summary
     - name: publish
       inputs:
         artifacts: [{name: text}]

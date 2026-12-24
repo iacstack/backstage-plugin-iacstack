@@ -437,9 +437,9 @@ export async function authorized(c: Client, verb: string, resource: string, name
   }
 }
 export const controllerVersion = 'v0.6.0';
-export const candidateRevision = 'af0d649836f501a9d2e931a20eec309da84dc689';
+export const candidateRevision = 'ec20cee51f28b1d1ff482939f8c433f3ed59cad6';
 export const candidateImage =
-  'localhost/iacstack-backstage-v1-v02@sha256:54bbaf50edb5198257aa6ec7670e195c6c2959279f741b8f4254274887838a56';
+  'ghcr.io/iacstack/iacstack-controller@sha256:d0845b7e6b74953954b714611e6e289a2362ce2a56c3a8525283ac49687cc802';
 export const retryResource = 'iacstackretryrequests';
 export const retryKind = 'IaCStackRetryRequest';
 export async function compatible(c: Client) {

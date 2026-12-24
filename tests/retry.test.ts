@@ -88,7 +88,7 @@ const spec = retrySpec(s, run, values);
 const previous = retryIdentity(spec);
 const command = { action: 'retry', snapshot: snapshot(s), confirmed: true, previous };
 const image =
-  'localhost/iacstack-backstage-v1-v02@sha256:54bbaf50edb5198257aa6ec7670e195c6c2959279f741b8f4254274887838a56';
+  'ghcr.io/iacstack/iacstack-controller@sha256:d0845b7e6b74953954b714611e6e289a2362ce2a56c3a8525283ac49687cc802';
 const name = 'retry-' + run.workflow;
 const saved = {
   apiVersion,
