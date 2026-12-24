@@ -2,6 +2,47 @@
 
 These observations distinguish the [v0.5.0 release](https://github.com/iacstack/iac-stack-controller/tree/441065d5efef9e6b9236f6c97954dec6258b4d0a) from [development at af0d649](https://github.com/iacstack/iac-stack-controller/tree/af0d649836f501a9d2e931a20eec309da84dc689). No changes to that release are proposed. Keep experimental capabilities out of production.
 
+## First priority for the next implementation · Versioned stack offerings
+
+**Goal.** Let platform teams publish a reusable stack offering once and use it in both individual requests and composed Golden Paths. This is a design proposal for the plugin. It requires no change to the controller or the IaCStack CRD.
+
+**Why this comes first.** In [v0.1.0](https://github.com/iacstack/backstage-plugin-iacstack/blob/v0.1.0/plugins/backend/src/blueprint.ts), Golden Paths support four built-in types (`network`, `ec2`, `database`, `ansible`) with one schema of up to eight fields per type. The type determines the module directory and workflow alias. Two Ansible nodes therefore share a field set even when one installs agents and the other configures Nginx. [Individual templates](https://github.com/iacstack/backstage-plugin-iacstack/blob/v0.1.0/plugins/backend/src/access.ts) also use a fixed list. Adding more built-in types would keep every new platform service tied to a plugin release.
+
+### Platform registration and trust
+
+Store declarative definitions in reviewed Git. Each offering has a stable ID, immutable version, display name, description, approved module repository and relative source path, full module commit SHA, bound workflow alias and its own parameter schema. Register the definition's repository, path and exact reviewed commit separately from the module SHA. The platform explicitly allowlists each ID and version per authorized destination, including the permitted source and workflow binding. Require a new version for changes. Reject duplicate IDs at the same version, moved pins and missing or revoked bindings.
+
+Resolve all references on the backend. A caller can select an authorized offering and destination. Reject caller-supplied repositories, paths, revisions, workflow names, actions and scripts. Do not scan repositories, inspect executable code to infer inputs or run a module to generate a form. Keep definitions outside Argo CD's manifest path.
+
+### Example · Linux Web Server
+
+These illustrative registrations share a platform-approved module repository. Each row has its own reviewed definition and module SHA. The table describes the proposed model and is not installable v0.1.0 configuration.
+
+| Offering and purpose | Module path and bound alias | Offering parameters | Blueprint choices |
+| --- | --- | --- | --- |
+| `ec2-linux@v1` · Linux instance for the service | `modules/ec2-linux` · `web-tofu` | `instance_type` required enum of `small` or `medium`, `disk_size` integer 20–200 GiB with default 40 | Expose instance type and fix disk size at 40 |
+| `security-agents@v1` · Install host agents | `modules/security-agents` · `web-ansible` | `agent_type` required enum of `audit` or `metrics`, `version` required enum of approved agent versions | Fix both fields to reviewed values |
+| `nginx@v1` · Configure the web endpoint | `modules/nginx` · `web-ansible` | `port` integer 1024–65535 with default 8080, `server_name` required string constrained to an approved DNS suffix | Fix port at 8080 and expose server name |
+
+The builder names the nodes `compute`, `agents` and `web`. It sets `agents.dependsOn` to `[compute]` and `web.dependsOn` to `[agents]`. The two Ansible offerings use the same workflow alias with independent schemas. For `payment-web`, the squad chooses only `compute.instance_type` and `web.server_name`, grouped by stack. The renderer resolves the dependency names to the generated stack names.
+
+### One contract for both request paths
+
+- **Individual request.** Generate the form from the approved schema, show the permitted fields and defaults, then preview one IaCStack and propose its GitOps file through the trusted Scaffolder action.
+- **Golden Path.** Authors select versioned offerings, set dependencies and fix or expose each eligible field. Exposure may narrow the offering's choices. Require an allowed value or valid default for every hidden required field. Validate unique stack identities and a complete acyclic graph. Publish the portable blueprint by reviewed PR and pin its commit. Consumers see only the exposed fields grouped by node.
+- **Validation and rendering.** Use a closed schema vocabulary for enums, strings, integers, booleans and preapproved `secretRef` values. Support required fields, typed defaults, allowed formats, lengths, ranges and choices. Bound definition and payload sizes, fields, choices, strings and graph size. Reject unknown keys, reserved fields, invalid defaults, coercion, out-of-scope secret references and attempts to override fixed values. Never resolve secret contents into forms, Git, logs or task output. Validate strictly on the server at registration, preview and submission, including direct Scaffolder calls. Serialize validated values deterministically into `spec.inputs` as `map[string]string`, including `"40"` and `"false"`. Keep owner, service and environment under the existing scope rules.
+- **Review and authorization.** Preserve per-user Backstage permissions, Kubernetes identity and RBAC, separate authors, requesters and independent reviewers. Recheck the target, repository, base branch, paths and all pins at submission. Bind the preview digest to the resolved versions, bindings, destination and exact file bytes. Require a new preview after any change. Retain deterministic branches, conflict detection and idempotency. Only trusted Scaffolder actions may open a PR or MR for independent review. No direct base writes, automatic merges, cluster writes or workflow execution from this flow.
+
+### Compatibility and acceptance
+
+Keep v0.1.0 blueprints and individual templates readable through an explicit compatibility mapping per destination. Preserve each legacy type's field choices, module path, revision, alias and rendering. Offer migration through a reviewed new blueprint version with a manifest diff. Never silently repoint old pins or fall back to a different offering when a binding is unavailable.
+
+1. Register two unrelated offerings via reviewed Git and platform configuration alone. Both become available to authorized users without a plugin code change.
+2. Run the example above through the builder and squad UI. Verify distinct Ansible forms, exactly two exposed inputs, correct dependencies and three manifests with string values in `spec.inputs`. Reject cycles, duplicate names and missing dependencies.
+3. Request the same offering individually and within a Golden Path. For equivalent inputs and scope, compare the resolved source, alias, validated inputs and previewed bytes against each proposed Git file.
+4. Exercise the API and Scaffolder directly. Reject unauthorized parameters, modified fixed fields, raw secrets, invalid constraints, injected targets or workflows, revoked versions and stale digests before any SCM write. Verify a repeated submission cannot create a second proposal.
+5. Replay legacy examples and compare manifests byte for byte. Verify independent review, scope isolation and an explicit failure for an unavailable mapping.
+
 ## Next plugin version · Topology node labels
 
 **Observation.** In [v0.1.0 Topology](https://github.com/iacstack/backstage-plugin-iacstack/blob/v0.1.0/plugins/frontend/src/Portal.tsx), a node can display `DriftDetected · Drift Detected`. Repeating the same observation makes a crowded dependency map harder to scan.
