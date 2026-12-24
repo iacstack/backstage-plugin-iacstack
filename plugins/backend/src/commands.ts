@@ -14,12 +14,33 @@ import {
   digest,
   stackSchema,
 } from './contract';
-import { Client, authorized, permit, valid, supported, compatible, resources } from './access';
+import {
+  Client,
+  authorized,
+  permit,
+  valid,
+  supported,
+  compatible,
+  resources,
+  runtime,
+  retryKind,
+  retryResource,
+  retryRevision,
+} from './access';
+import { retryConfirmation, retrySpec, retryIdentity } from './retry';
 import { review } from './evidence';
 
 const common = { snapshot: digest };
 const data = z.record(z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,63}$/), z.string().max(512));
 export const input = z.discriminatedUnion('action', [
+  z
+    .object({
+      ...common,
+      action: z.literal('retry'),
+      confirmed: z.literal(true),
+      previous: retryConfirmation,
+    })
+    .strict(),
   z
     .object({ ...common, action: z.literal('run'), key: z.string().uuid(), overrides: data })
     .strict(),
@@ -52,9 +73,15 @@ export function snapshot(s: Stack) {
   return hash([stackRef(s), s.metadata.resourceVersion]);
 }
 export async function readStack(c: Client, name: string) {
-  const s = stackSchema.parse(await c.call(c.base + resources.stack + '/' + dns.parse(name)));
+  const raw = await c.call(c.base + resources.stack + '/' + dns.parse(name));
+  const s = stackSchema.parse(raw);
   requireThat(s.metadata.name === name && s.metadata.namespace === c.scope.namespace);
-  return s;
+  // Preserve the original wire values for RetrySpec only. The public projection
+  // deliberately omits fields and applies defaults which would change its hash.
+  const execution = z
+    .object({ status: z.object({ execution: z.unknown().optional() }).optional() })
+    .parse(raw).status?.execution;
+  return { stack: s, execution };
 }
 function matches(rule: Stack['spec']['allowedOverrides'][string], value: string) {
   if (
@@ -75,16 +102,16 @@ function matches(rule: Stack['spec']['allowedOverrides'][string], value: string)
 }
 const protectedKey =
   /credential|password|secret|token|approval|authorization|access_key|private_key|api_key|backend|state_key|statekey|workflow|serviceaccount|service_account|namespace|policy|revision|source|destroy|command|script|shell|tf_args|constructor|prototype/i;
-export function target(c: Client, s: Stack) {
+export function target(c: Client, s: Stack, runner = 'v0.5.0') {
   return c.grant.targets.find(
     (t) =>
       t.name === s.metadata.name &&
       t.workflow === s.spec.workflowRef?.name &&
-      t.authorizedRunner === 'v0.5.0',
+      t.authorizedRunner === runner,
   );
 }
-export function options(c: Client, s: Stack) {
-  const t = target(c, s);
+export function options(c: Client, s: Stack, runner = 'v0.5.0') {
+  const t = target(c, s, runner);
   permit(t);
   const values: Record<string, string[]> = {};
   // Closed inventory. Include every overridable input, even for a no-override run.
@@ -203,10 +230,12 @@ export async function immutable(
   }
   const obj = z
     .object({
+      apiVersion: z.literal(apiVersion),
+      kind: z.literal(kind),
       metadata: z.object({
         name: dns,
         namespace: dns,
-        uid: z.string(),
+        uid: z.string().min(1),
         deletionTimestamp: z.never().optional(),
       }),
       spec: z.unknown(),
@@ -221,10 +250,40 @@ export async function immutable(
   );
   return { name, uid: obj.metadata.uid, state: 'Submitted' };
 }
+export async function prepareRetry(c: Client, s: Stack, execution: unknown) {
+  permit(
+    c.allowed('detail') && c.allowed('execution') && c.allowed('requests') && c.allowed('retry'),
+  );
+  const spec = retrySpec(s, execution, options(c, s, retryRevision));
+  const name = 'retry-' + spec.workflow;
+  permit(
+    (await authorized(c, 'create', retryResource)) &&
+      (await authorized(c, 'get', retryResource, name)),
+  );
+  return { name, spec, previous: retryIdentity(spec) };
+}
 export async function execute(c: Client, name: string, raw: unknown) {
   const body = input.parse(raw);
   permit(c.allowed('detail') && c.allowed(body.action));
-  const s = await readStack(c, name);
+  const { stack: s, execution } = await readStack(c, name);
+  if (body.action === 'retry') {
+    supported((await runtime(c)) === 'retry-preview');
+    requireThat(snapshot(s) === body.snapshot);
+    const q = await prepareRetry(c, s, execution);
+    requireThat(isDeepStrictEqual(q.previous, body.previous));
+    const fresh = await readStack(c, name);
+    requireThat(
+      snapshot(fresh.stack) === body.snapshot &&
+        isDeepStrictEqual(
+          retrySpec(fresh.stack, fresh.execution, options(c, fresh.stack, retryRevision)),
+          q.spec,
+        ),
+    );
+    return {
+      ...(await immutable(c, retryResource, retryKind, q.name, q.spec)),
+      binding: q.previous.binding,
+    };
+  }
   permit(target(c, s));
   requireThat(
     snapshot(s) === body.snapshot &&
@@ -277,7 +336,7 @@ export async function execute(c: Client, name: string, raw: unknown) {
   const g = currentGate(s);
   const checked = await review(c, s, g);
   requireThat(body.receipt === checked.receipt);
-  const fresh = await readStack(c, name);
+  const { stack: fresh } = await readStack(c, name);
   requireThat(snapshot(fresh) === body.snapshot);
   return immutable(
     c,

@@ -25,7 +25,7 @@ export const dns = z
   .max(253)
   .refine((s) => s.split('.').every((part) => /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(part)));
 export const digest = z.string().regex(/^[a-f0-9]{64}$/);
-const id = z.string().regex(/^[a-zA-Z0-9_.-]{1,128}$/);
+export const id = z.string().regex(/^[a-zA-Z0-9_.-]{1,128}$/);
 const timestamp = z.string().datetime({ offset: true });
 export const metadata = z.object({
   name: dns,
@@ -60,6 +60,9 @@ const gate = z.object({
 });
 const binding = z.object({ name: dns, uid: id, baseIntentHash: digest, overridesHash: digest });
 const execution = z.object({
+  retryEligible: z.boolean().optional().catch(undefined),
+  retryBlockedReason: z.string().max(96).optional().catch('EvidenceUnavailable'),
+  retryRequest: z.object({ name: dns, uid: id }).optional().catch(undefined),
   workflow: dns.optional(),
   workflowUID: id.optional(),
   intentHash: digest.optional(),

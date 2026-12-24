@@ -15,6 +15,7 @@ const verbs = [
   'requests',
   'reconcile',
   'run',
+  'retry',
   'review',
   'decide',
   'template',
@@ -24,7 +25,7 @@ export const permissions = verbs.map((v) =>
   createPermission({
     name: 'iacstack.' + v,
     attributes: {
-      action: ['run', 'decide', 'template'].includes(v)
+      action: ['run', 'retry', 'decide', 'template'].includes(v)
         ? 'create'
         : v === 'reconcile'
           ? 'update'
@@ -83,7 +84,15 @@ const scope = z
     entities: z.array(z.string()),
     api: origin,
     caFile: z.string().optional(),
-    deployment: z.object({ namespace: label, name: dns, version: z.string() }),
+    deployment: z.object({
+      namespace: label,
+      name: dns,
+      version: z.string(),
+      retryImage: z
+        .string()
+        .regex(/^[a-z0-9.:-]+\/[a-z0-9._/-]+@sha256:[a-f0-9]{64}$/)
+        .optional(),
+    }),
     grants: z.array(grant),
     workflowNamespaces: z.array(label).default([]),
     publishedLogs: z.array(label).default([]),
@@ -124,7 +133,7 @@ export const settings = z
         bindings.set(id, g.user);
         if (
           g.actions.includes('decide') &&
-          g.actions.some((a) => ['run', 'template', 'reconcile'].includes(a))
+          g.actions.some((a) => ['run', 'retry', 'template', 'reconcile'].includes(a))
         )
           duplicate();
       }
@@ -314,9 +323,17 @@ export async function authorized(c: Client, verb: string, resource: string, name
     return false;
   }
 }
+export const retryRevision = '39539fc45fab413bbf6b64b2ef5909c80e5d18f1';
+export const retryResource = 'iacstackretryrequests';
+export const retryKind = 'IaCStackRetryRequest';
 export async function compatible(c: Client) {
+  return (await runtime(c)) === 'v0.5.0';
+}
+// Keep development attestation separate from the supported baseline. It only
+// authorizes checking the retry contract, never other mutations or templates.
+export async function runtime(c: Client) {
   const d = c.scope.deployment;
-  if (d.version !== 'v0.5.0') return false;
+  if (d.version !== 'v0.5.0' && !(d.version === retryRevision && d.retryImage)) return;
   try {
     const [raw, discovery] = await Promise.all([
       c.call('/apis/apps/v1/namespaces/' + d.namespace + '/deployments/' + d.name),
@@ -343,23 +360,50 @@ export async function compatible(c: Client) {
       .parse(raw);
     const v = dep.status,
       n = dep.spec.replicas;
-    const names = z
-      .object({ resources: z.array(z.object({ name: z.string() })) })
-      .parse(discovery)
-      .resources.map((r) => r.name);
+    const api = z
+      .object({
+        groupVersion: z.string().optional(),
+        resources: z.array(
+          z.object({
+            name: z.string(),
+            namespaced: z.boolean().optional(),
+            kind: z.string().optional(),
+            verbs: z.array(z.string()).optional(),
+          }),
+        ),
+      })
+      .parse(discovery);
+    const names = api.resources.map((r) => r.name);
     const image = dep.spec.template.spec.containers.find((k) => k.name === 'controller')?.image;
-    return (
+    if (!(
       Object.values(resources).every((r) => names.includes(r)) &&
       dep.metadata.generation === v.observedGeneration &&
       v.readyReplicas === n &&
       v.updatedReplicas === n &&
       v.replicas === n &&
-      !!image &&
+      !!image
+    ))
+      return;
+    if (d.version === retryRevision) {
+      const retry = api.resources.find((r) => r.name === retryResource);
+      if (
+        image === d.retryImage &&
+        api.groupVersion === 'iacstack.io/v1alpha1' &&
+        retry?.kind === retryKind &&
+        retry.namespaced &&
+        retry.verbs?.includes('get') &&
+        retry.verbs.includes('create')
+      )
+        return 'retry-preview';
+      return;
+    }
+    if (
       /^ghcr\.io\/iacstack\/iacstack-controller:(?:v0\.5\.0)(?:@sha256:aa233d5644b4127e0ab9e7256a67f01981cb21dcbf05fcb8734086350be1f84e)?$/.test(
         image,
       )
-    );
+    )
+      return 'v0.5.0';
   } catch {
-    return false;
+    return;
   }
 }

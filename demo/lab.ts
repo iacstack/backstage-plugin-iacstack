@@ -8,7 +8,7 @@ import { resolve } from 'node:path';
 import { createSpecializedBackend } from '@backstage/backend-app-api';
 import { mockCredentials, mockServices } from '@backstage/backend-test-utils';
 import plugin from '@iacstack/backstage-plugin-iacstack-backend';
-import { settings } from '../plugins/backend/src/access';
+import { settings, retryRevision } from '../plugins/backend/src/access';
 export function labConfig() {
   const lab = process.env.IACSTACK_LAB;
   if (!lab) throw Error('Set IACSTACK_LAB to the dedicated lab directory');
@@ -19,6 +19,7 @@ export function labConfig() {
       const api = readFileSync(file('.url'), 'utf8').trim();
       if (!/^https:\/\/127\.0\.0\.1:\d+$/.test(api)) throw Error('Local Kind only');
       const team = cluster === 'east' ? 'alpha' : 'beta';
+      const preview = cluster === 'west' && process.env.RETRY_LAB === '1';
       return {
         cluster,
         namespace,
@@ -52,7 +53,12 @@ export function labConfig() {
           },
           templates: ['instance', 'environment'],
         },
-        deployment: { namespace: 'platform', name: 'portal', version: 'v0.5.0' },
+        deployment: {
+          namespace: 'platform',
+          name: 'portal',
+          version: preview ? retryRevision : 'v0.5.0',
+          ...(preview ? { retryImage: readFileSync(file('.image'), 'utf8').trim() } : {}),
+        },
         grants: [team, 'operator', ...(cluster === 'east' ? ['reviewer'] : [])].map((id) => ({
           user: 'user:default/' + id,
           identity: 'system:serviceaccount:' + namespace + ':portal-' + id,
@@ -62,19 +68,26 @@ export function labConfig() {
             'detail',
             'requests',
             'topology',
+            ...(preview ? ['retry', ...(id === team ? ['execution'] : [])] : []),
             ...(id === team ? ['template'] : ['execution', 'history', 'logs']),
             ...(id === 'reviewer' ? ['review', 'artifact', 'decide'] : ['run', 'reconcile']),
           ],
           targets: [
+            ...(preview
+              ? ['retry-ui', 'retry-race', 'retry-followup'].map((name) => ({
+                  name,
+                  workflow: 'retry-preview',
+                  authorizedRunner: retryRevision,
+                  values: { instance_id: ['local-a'] },
+                }))
+              : []),
             ...(id === 'reviewer'
-              ? [
-                  {
-                    name: 'lab-review',
-                    workflow: 'preview-review',
-                    authorizedRunner: 'v0.5.0',
-                    values: {},
-                  },
-                ]
+              ? ['lab-review', 'lab-reject', 'lab-review-end', 'lab-reject-end'].map((name) => ({
+                  name,
+                  workflow: 'preview-review',
+                  authorizedRunner: 'v0.5.0',
+                  values: {},
+                }))
               : []),
             {
               name: 'local-day2',

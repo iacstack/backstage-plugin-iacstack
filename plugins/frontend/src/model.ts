@@ -54,7 +54,34 @@ export type Attempt = {
   request?: string;
   unavailable?: boolean;
 };
+export type RetryRecord = {
+  name: string;
+  uid: string;
+  previousUID: string;
+  phase: string;
+  reason?: string;
+  workflow?: string;
+  workflowUID?: string;
+  sequence?: number;
+  attempt?: number;
+};
+export type Retry = {
+  state: string;
+  reason?: string;
+  eligible?: boolean;
+  previous?: {
+    workflow: string;
+    workflowUID: string;
+    sequence: number;
+    attempt: number;
+    intentHash: string;
+    binding: string;
+  };
+  record?: RetryRecord;
+};
 export type Detail = {
+  retryPreview?: boolean;
+  retry?: Retry;
   snapshot: string;
   row: Row;
   runtime: boolean;

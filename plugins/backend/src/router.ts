@@ -6,6 +6,7 @@ import {
   authorized,
   client,
   compatible,
+  runtime as discover,
   list,
   permit,
   resources,
@@ -24,7 +25,17 @@ import {
   summary,
   requireThat,
 } from './contract';
-import { readStack, snapshot, currentGate, execute, options, runSpec, target } from './commands';
+import {
+  readStack,
+  snapshot,
+  currentGate,
+  execute,
+  options,
+  runSpec,
+  target,
+  prepareRetry,
+} from './commands';
+import { readRetry, receipt } from './retry';
 import { current, evidence, history, review, steps } from './evidence';
 
 export async function inventory(a: Access) {
@@ -82,9 +93,62 @@ async function fleet(scopes: Access[]) {
     groups.push(...(await Promise.all(visible.slice(i, i + 4).map(inventory))));
   return { observedAt: new Date().toISOString(), groups };
 }
-async function detail(c: Client, s: Stack) {
+export async function retryView(
+  c: Client,
+  s: Stack,
+  execution: unknown,
+  version: Awaited<ReturnType<typeof discover>>,
+) {
+  if (version !== 'retry-preview')
+    return {
+      state: 'Unavailable',
+      reason: version === 'v0.5.0' ? 'NoRetryInV050' : 'IncompatibleRuntime',
+    };
+  if (!c.allowed('execution')) return { state: 'Unavailable', reason: 'Forbidden' };
+  const x = s.status.execution;
+  const eligible = x?.retryEligible;
+  const reason = code(x?.retryBlockedReason) ?? 'EvidenceUnavailable';
+  let record;
+  if (x?.retryRequest && c.allowed('requests')) {
+    try {
+      record = await readRetry(c, s, x.retryRequest);
+    } catch {
+      /* inaccessible or replaced */
+    }
+  }
+  if (eligible !== true || x?.retryBlockedReason !== undefined) {
+    if (reason === 'RetryRequestExists' && x?.workflow && c.allowed('requests')) {
+      try {
+        const existing = await readRetry(c, s, { name: 'retry-' + x.workflow });
+        if (existing.previousUID === x.workflowUID) record = existing;
+      } catch {
+        /* do not infer acceptance */
+      }
+    }
+    return { state: eligible === false ? 'Blocked' : 'Unknown', reason, eligible, record };
+  }
+  try {
+    const q = await prepareRetry(c, s, execution);
+    try {
+      const existing = await readRetry(c, s, { name: q.name, binding: q.previous.binding });
+      return { state: 'Blocked', reason: 'RetryRequestExists', eligible, record: existing };
+    } catch (e) {
+      if (!(e instanceof Failure && e.status === 404)) throw e;
+    }
+    return { state: 'Eligible', eligible, previous: q.previous, record };
+  } catch (e) {
+    return {
+      state: 'Unavailable',
+      eligible,
+      reason: e instanceof Failure ? e.code : 'EvidenceUnavailable',
+      record,
+    };
+  }
+}
+async function detail(c: Client, s: Stack, execution: unknown) {
   const name = s.metadata.name;
-  const runtime = await compatible(c);
+  const version = await discover(c);
+  const runtime = version === 'v0.5.0';
   const enabled =
     runtime &&
     !s.metadata.deletionTimestamp &&
@@ -162,7 +226,8 @@ async function detail(c: Client, s: Stack) {
     history: c.allowed('history') && c.allowed('execution'),
     choices,
     canReconcile,
-    retry: false,
+    retryPreview: version === 'retry-preview',
+    retry: await retryView(c, s, execution, version),
     managed,
     canDecide:
       managed &&
@@ -224,6 +289,7 @@ const params = z.object({
   uid: z.string().regex(/^[a-zA-Z0-9_.-]{1,128}$/),
   operation: z.enum([
     'status',
+    'retry',
     'requests',
     'history',
     'steps',
@@ -294,11 +360,14 @@ export function router(authenticate: (req: Request) => Promise<Principal>) {
       if (operation === 'history') permit(a.allowed('history') && a.allowed('execution'));
       if (operation === 'requests') permit(a.allowed('requests'));
       const c = await client(a);
-      const s = await readStack(c, stack);
+      const { stack: s, execution } = await readStack(c, stack);
       requireThat(s.metadata.uid === uid);
       switch (operation) {
         case 'status':
-          return detail(c, s);
+          return detail(c, s, execution);
+        case 'retry':
+          supported((await discover(c)) === 'retry-preview');
+          return readRetry(c, s, receipt.parse(req.query));
         case 'requests':
           return records(c, s);
         case 'history':

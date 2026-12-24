@@ -1,20 +1,22 @@
 # Contract questions for David
 
-These are integration observations against the [v0.5.0 source](https://github.com/iacstack/iac-stack-controller/tree/441065d5efef9e6b9236f6c97954dec6258b4d0a). They propose no changes to that release. Keep every proposed capability unavailable until a published contract and negative tests exist.
+These observations distinguish the [v0.5.0 release](https://github.com/iacstack/iac-stack-controller/tree/441065d5efef9e6b9236f6c97954dec6258b4d0a) from [development at 39539fc](https://github.com/iacstack/iac-stack-controller/tree/39539fc45fab413bbf6b64b2ef5909c80e5d18f1). No changes to that release are proposed. Keep experimental capabilities out of production.
 
 ## 1. Delegated manual retry
 
-**Problem and evidence.** [RFC-005 §9](https://github.com/iacstack/iac-stack-controller/blob/main/docs/design/rfc-005-change-windows.md#9-retry-manual-seguro-e-delegável) describes a proposal. The published APIs expose a coalescing check slot and independent RunRequests. Neither identifies a request to retry a failed attempt. Broad stack patch access is unsuitable for delegation.
+**Status and evidence.** The original v0.5.0 gap is addressed in [controller development](https://github.com/iacstack/iac-stack-controller/blob/39539fc45fab413bbf6b64b2ef5909c80e5d18f1/docs/design/rfc-005-007-development.md). The portal now implements its immutable request and readback in a [pinned test profile](docs/retry.md). The published baseline still lacks this API.
 
 **Motivation and value.** Operators need to recover a known technical failure without replaying unverified effects, skipping a change window or replacing the original inputs.
 
 **Alternative today.** Inspect retained evidence and escalate to the platform owner. The portal does not set the administrative annotation or reinterpret a run as a retry.
 
-**Proposal, impact and compatibility.** Evaluate a controller-owned immutable retry resource and CLI using stack UID, execution identity, eligible terminal result, intent digest, target authorization, stable event ID and explicit acknowledgement. Reuse existing scheduling, approval and claim. Add a distinct RBAC permission and discovery signal. Older clusters stay read-only for retries.
+**Proposal, impact and compatibility.** Revalidate the existing resource, CLI, original attempt binding, Go snapshot encoding and closure diagnostics against the joint candidate. Keep the release allowlist unchanged until qualification. At this SHA the CLI status execution view exposes sequence, workflow UID and eligibility, while attempt and terminal reason come from Kubernetes. Recheck the final CLI shape before claiming full parity. No second retry API is needed.
 
 **Risk.** Duplicate effects after uncertain closure, stale approvals or policy bypass. Require the RFC's R01–R09 suite before exposing it.
 
 ## 2. Retained attempt identity
+
+**Future evolution.** Revisit after RFC-008 settles. No persistent history service or new retention fields are assumed by this candidate.
 
 **Problem and evidence.** [Execution status](https://github.com/iacstack/iac-stack-controller/blob/v0.5.0/docs/iacstack-execution-contract.md) describes the current attempt. On switching from the Day-2 request to the slot, the previous Workflow remained present but its controller-specific result, trigger, policy details and sequence were not universally available from Argo. A deleted automatic Workflow can leave no retained attempt.
 
@@ -27,6 +29,8 @@ These are integration observations against the [v0.5.0 source](https://github.co
 **Risk.** Unbounded API objects, disclosed inputs and incorrect attribution. Exclude payloads, actors from untrusted metadata and state. Test recreation, TTL and partial data.
 
 ## 3. Machine-readable runtime capabilities and review integrity
+
+**Future evolution.** Recheck the controller's in-progress capability and uncertainty projections at the agreed SHA. The test profile only trusts the explicit image attestation plus live deployment, discovery and execution fields.
 
 **Problem and evidence.** The [run contract](https://github.com/iacstack/iac-stack-controller/blob/v0.5.0/docs/run-request-api.md) requires a compatible authorization-enabled runner. The [managed gate](https://github.com/iacstack/iac-stack-controller/blob/v0.5.0/internal/execution/approval.go) identifies an artifact and plan ID. It does not publish a separate digest of the sanitized preview. CRD discovery cannot prove runner behavior or the initial fidelity of review bytes.
 

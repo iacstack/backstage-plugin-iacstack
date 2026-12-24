@@ -1,5 +1,7 @@
 # V1 qualification record
 
+This page preserves the original v0.5.0 observations. See the [subsequent development matrix](retry.md#development-results) for the pinned controller retry, the repeated Kind suite, delivery-only technical decisions and the remaining gates. There has been no integrated promotion.
+
 **Decision: keep this candidate in review.** No npm publication, directory submission, merge or production deployment. The cases below are bounded integration results. An observed scenario does not certify every variant in the RFC.
 
 ## Environment and evidence boundary
@@ -24,7 +26,7 @@
 | B08 | Unit tests cover replaced Workflow, node, plan, expiry, wrong fields and changed review bytes. | Live decision concurrency |
 | B09 | Two simultaneous slot commands produced HTTP 200 and 409. One increment was accepted and its linked attempt ended Ready/NoChanges. | Live lost-response trial |
 | B10 | The initial definition was Idle. An install on local-a returned Succeeded/Verified and a claim. Later distinct requests returned Succeeded/NoChanges with unchanged generation. | Continuous individual run against a separate real workflow |
-| B11 | Real target outside inventory, stale snapshot and reviewer-as-requester denied. Payload comparisons and immutable name recovery have unit coverage. | Exhaustive live precondition and automatic retry cases. Delegated retry unsupported |
+| B11 | Real target outside inventory, stale snapshot and reviewer-as-requester denied. Payload comparisons and immutable name recovery have unit coverage. | Exhaustive live precondition and automatic retry cases. Delegated retry unavailable on v0.5.0 and exercised separately on the development SHA |
 | B12 | Nine nodes on the Day-2 run. Authorized preview Pod log in the browser. The published count summary was available from Argo Server both before and after deleting the completed plan Pod. | Object-store retention and archive expiry. The lab uses a sanitized inline Argo output |
 | B13 | Kubernetes self-reviews deny approval create to requester, run create to reviewer, stack patch and another slot. Misbound user token refused. Direct HTTP and Scaffolder scope negatives tested. | Organization identity and admission policy evaluation |
 | B14 | Missing CA, 403 and 409 tested. Unsafe text markers, escaping, unknown input, transport failure and immutable conflict covered by tests. | Full fault injection, ingress limits and independent security review |

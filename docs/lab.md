@@ -45,6 +45,10 @@ REVIEW_PORT=PORT node --import tsx lab/inspect.ts
 
 The extra workflow builds a provider-free local plan. Only its count line is published as an inline Argo artifact. Its approval gate has no apply step. This is a review transport exercise only. Never use this fixture as an authorization or mutation workflow. Do not submit decisions from a test bot. A live decision trial requires a separately reviewed managed workflow with private artifact storage, real human approvers and an authorized sandbox.
 
+## Optional development retry
+
+Follow the [pinned retry exercise](retry.md#reproduce-in-kind) after comparing the baseline and before cleanup. It upgrades only the west lab and uses a separate, non-mutating preview executor. The ordinary CI workflow stays on v0.5.0.
+
 ## Cleanup
 
 Stop the demo and port-forward, retain sanitized measurements and screenshots, then run `bash lab/cleanup.sh "$IACSTACK_LAB"`. Delete only that private lab directory after confirming ownership. The token files and TLS key are sensitive. This process does not modify the controller repository or publish images.

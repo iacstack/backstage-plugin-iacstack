@@ -5,6 +5,7 @@ import { once } from 'node:events';
 import { chromium } from 'playwright-core';
 import { resolve } from 'node:path';
 import { mkdirSync } from 'node:fs';
+import { retryBrowser } from '../lab/retry-browser';
 async function main() {
   const app = express();
   const bundle = await build({
@@ -80,6 +81,9 @@ async function main() {
     const browser = await chromium.launch({ executablePath: process.env.CHROME, headless: true });
     try {
       const page = await browser.newPage({ viewport: { width: 1536, height: 985 } });
+      page.on('response', (r) => {
+        if (!r.ok()) console.log('HTTP', r.status(), new URL(r.url()).pathname);
+      });
       page.on('pageerror', (e) => console.log('Browser error', e.message.slice(0, 180)));
       page.on('console', (m) => {
         if (m.type() === 'error') console.log(m.text().slice(0, 160));
@@ -99,6 +103,27 @@ async function main() {
       await page.goto(url);
       await page.getByRole('button', { name: 'Enter', exact: true }).click();
       try {
+        if (process.env.RETRY_LAB === '1' && process.env.RETRY_READBACK === '1') {
+          await page.setViewportSize({ width: 390, height: 915 });
+          await page.getByLabel('Search stacks').fill('retry-ui');
+          await page.getByRole('button', { name: 'retry-ui', exact: true }).click();
+          await page.getByRole('button', { name: 'Requests', exact: true }).click();
+          await page.getByText('NotTechnicalFailure', { exact: false }).waitFor();
+          await page.getByText('RunSucceeded', { exact: false }).waitFor();
+          await page.getByText('first-run', { exact: true }).waitFor();
+          if (await page.getByRole('button', { name: 'Request retry' }).count())
+            throw Error('Unexpected retry');
+          if (await page.locator('.ia-root').evaluate((el) => el.scrollWidth > el.clientWidth + 1))
+            throw Error('Horizontal overflow');
+          await page.screenshot({ path: resolve(dir, 'retry-mobile.png'), fullPage: true });
+          console.log('Mobile readback after a fresh session passed');
+          return;
+        }
+        if (process.env.RETRY_LAB === '1' && process.env.RETRY_FOLLOWUP === '1') {
+          await retryBrowser(page, url, dir, lab.api, true);
+          console.log('Focused retry browser checks passed');
+          return;
+        }
         await page.getByRole('button', { name: 'atlas-network', exact: true }).waitFor();
         await page.screenshot({ path: resolve(dir, 'fleet.png') });
         await page.getByRole('button', { name: 'atlas-network', exact: true }).click();
@@ -124,6 +149,7 @@ async function main() {
         if (await page.locator('.ia-health').getByText('west').count())
           throw Error('Wrong catalog scope');
         await page.screenshot({ path: resolve(dir, 'entity.png') });
+        if (process.env.RETRY_LAB === '1') await retryBrowser(page, url, dir, lab.api);
         console.log('Browser checks passed');
       } catch (e) {
         console.log((await page.locator('body').innerText()).slice(0, 500));
@@ -140,5 +166,5 @@ async function main() {
 }
 main().catch((e) => {
   console.error(e.message.slice(0, 480));
-  process.exitCode = 1;
+  process.exit(1);
 });

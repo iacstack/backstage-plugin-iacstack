@@ -54,6 +54,7 @@ Merge [the example overlay](../examples/app-config.yaml) into **backend-only** c
 | artifact, review | execution plus Workflow read and Argo Server in client auth mode, trusted TLS and approved output names |
 | reconcile | detail plus get and patch the existing same-name slot using resourceNames |
 | run | detail and requests plus get/create RunRequests. Require target inventory for every overridable input |
+| retry | [Development only](retry.md). Detail, execution, requests, per-target runner attestation, get stack and get/create IaCStackRetryRequests. Keep separate from decide |
 | decide | detail, execution, artifact, review and get/create approvals. Human sign-in and fresh review required |
 | template | authorized template and environment, collision reads and a scoped GitHub integration |
 

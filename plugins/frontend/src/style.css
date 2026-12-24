@@ -375,6 +375,11 @@
 .ia-grid small {
   margin-bottom: 6px;
 }
+.ia-root .ia-receipt[role='status']:not(:empty) {
+  background: #eef5ff;
+  color: #183a62;
+  border: 1px solid #c6dcf9;
+}
 .ia-step {
   padding: 12px 0;
   border-top: 1px solid var(--line);

@@ -24,6 +24,25 @@ spec:
               parameters:
                 - name: iacstack-approval-request
                   value: '{{steps.prepare.outputs.parameters.envelope}}'
+        - - name: finish
+            template: review-only
+    # This exercise ends at delivery. Even an approved plan cannot be applied.
+    - name: review-only
+      outputs:
+        parameters:
+          - name: result
+            globalName: execution-result
+            valueFrom: {path: /tmp/execution-result}
+      script:
+        image: iacstack-backstage-v1-day2:local
+        imagePullPolicy: Never
+        command: [bash]
+        env:
+          - {name: INTENT, value: "{{workflow.parameters.intent}}"}
+          - {name: WORKFLOW, value: "{{workflow.name}}"}
+        source: |
+          set -euo pipefail
+          iacstack result --outcome Blocked --reason ReviewOnly --message "This lab has no apply stage."
     - name: plan
       outputs:
         parameters:

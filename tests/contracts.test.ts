@@ -194,7 +194,7 @@ test('ambiguous commit reads only the same name and checks immutable spec', asyn
       call: async (path: string, method?: string) => {
         if (method === 'POST') throw new Failure(status, 'Unknown');
         assert.equal(path, '/ops/runs/agent');
-        return { metadata, spec: { a: 1 } };
+        return { apiVersion, kind: 'Run', metadata, spec: { a: 1 } };
       },
     };
     assert.equal((await immutable(client, 'runs', 'Run', 'agent', { a: 1 })).uid, 's');

@@ -1,5 +1,18 @@
 import { useState } from 'react';
-import { Call, Detail, Row, Attempt, Records, Review, Step, key, time, span } from './model.js';
+import {
+  Call,
+  Detail,
+  Row,
+  Attempt,
+  Records,
+  Review,
+  Step,
+  key,
+  time,
+  span,
+  Retry,
+  RetryRecord,
+} from './model.js';
 import { Badge, Pager, useRead } from './Portal.js';
 type Props = { call: Call; row: Row; tick: number; tab: string; refresh: () => void };
 
@@ -145,20 +158,89 @@ function Requests({ call, base, tick }: { call: Call; base: string; tick: number
     </>
   );
 }
+export function RetryPanel({
+  retry,
+  attempt,
+  submit,
+  busy,
+  record,
+}: {
+  retry?: Retry;
+  attempt?: Attempt;
+  submit: (body: Record<string, unknown>) => void;
+  busy: boolean;
+  record?: RetryRecord;
+}) {
+  const p = retry?.previous;
+  const tracked = record ?? retry?.record;
+  return (
+    <section>
+      <h3>Manual retry</h3>
+      <p>
+        {tracked ? 'Another retry ' : 'Availability '}
+        <Badge value={retry?.state ?? 'Unavailable'} />{' '}
+        {retry?.reason === 'NoRetryInV050' ? 'v0.5.0 has no delegated retry API.' : retry?.reason}
+        {retry?.eligible === true &&
+          !p &&
+          ' · Controller eligibility alone does not authorize submission.'}
+      </p>
+      {p && retry?.state === 'Eligible' && (
+        <>
+          <p>
+            {attempt?.namespace}/{p.workflow} · Sequence {p.sequence} / attempt {p.attempt} ·{' '}
+            {attempt?.reason}
+          </p>
+          <p>
+            Execution UID <code>{p.workflowUID}</code> · Intent <code>{p.intentHash}</code>
+          </p>
+          <p>
+            The controller rechecks the failed attempt using its frozen inputs. Any required
+            approval must be obtained again.
+          </p>
+          <button
+            disabled={busy || (!!record && record.previousUID === p.workflowUID)}
+            onClick={() => submit({ action: 'retry', confirmed: true, previous: p })}
+          >
+            Request retry
+          </button>
+        </>
+      )}
+      {tracked && (
+        <div className="ia-step ia-receipt" role="status">
+          <b>Retry request</b> <Badge value={tracked.phase} /> {tracked.name} ·{' '}
+          {tracked.reason ?? 'Awaiting observation'}
+          <p>
+            Previous UID {tracked.previousUID} · Request UID {tracked.uid}
+          </p>
+          {tracked.workflow && (
+            <p>
+              Reserved execution {tracked.workflow} · Sequence {tracked.sequence} / attempt{' '}
+              {tracked.attempt} · UID {tracked.workflowUID ?? 'pending'}
+            </p>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
 function Actions({
   call,
   row,
   refresh,
   tab,
   detail: d,
+  tick,
 }: {
   call: Call;
   row: Row;
   refresh: () => void;
   tab: string;
   detail: Detail;
+  tick: number;
 }) {
   const base = key(row) + '/';
+  const [receipt, track] = useState('');
+  const tracked = useRead<RetryRecord>(call, receipt, tick);
   const [values, edit] = useState<Record<string, string>>({}),
     [busy, setBusy] = useState(false),
     [message, report] = useState(''),
@@ -175,7 +257,16 @@ function Actions({
           row.namespace,
           row.name,
           row.environment,
-          JSON.stringify(body.overrides ?? body.slot ?? body.planID),
+          body.action === 'retry' && d.retry?.previous
+            ? [
+                'Failed execution ' + d.attempt?.namespace + '/' + d.retry.previous.workflow,
+                'UID ' + d.retry.previous.workflowUID,
+                'Sequence ' + d.retry.previous.sequence + ' / attempt ' + d.retry.previous.attempt,
+                'Stack UID ' + row.uid + ' · generation ' + d.row.generation,
+                'Intent ' + d.retry.previous.intentHash,
+                'Reuse the frozen inputs of this attempt.',
+              ].join('\n')
+            : JSON.stringify(body.overrides ?? body.slot ?? body.planID),
           'Submit one request for controller evaluation? This can cause an infrastructure change.',
         ].join('\n'),
       )
@@ -185,8 +276,14 @@ function Actions({
     try {
       const r = (await call(base + 'commands', { ...body, snapshot: d.snapshot })) as {
         name?: string;
+        uid?: string;
+        binding?: string;
         sequence?: number;
       };
+      if (body.action === 'retry' && r.name && r.uid && r.binding)
+        track(
+          base + 'retry?' + new URLSearchParams({ name: r.name, uid: r.uid, binding: r.binding }),
+        );
       report(
         'Submitted ' +
           (r.name ?? 'sequence ' + r.sequence) +
@@ -206,7 +303,7 @@ function Actions({
   const slot = d.slot;
   return (
     <>
-      <div role="status">{message}</div>
+      <div role="status">{receipt && tracked.data ? '' : message}</div>
       {tab === 'Requests' && (
         <>
           <h3>Reconcile slot</h3>
@@ -255,7 +352,14 @@ function Actions({
           ) : (
             <p>Unavailable for this target or identity.</p>
           )}
-          <p>Manual retry unavailable · v0.5.0 has no delegated retry contract.</p>
+          <RetryPanel
+            retry={d.retry}
+            attempt={d.attempt}
+            submit={submit}
+            busy={busy}
+            record={tracked.data}
+          />
+          {tracked.error && <p role="alert">Retry outcome unconfirmed. {tracked.error}</p>}
         </>
       )}
       {tab === 'Governance' && (
@@ -351,7 +455,11 @@ export function Operations(props: Props) {
     a = d.attempt;
   return (
     <section className="ia-card">
-      {!d.runtime && <p role="alert">Compatible runtime unconfirmed. Actions unavailable.</p>}
+      {d.retryPreview ? (
+        <p>Development controller · Only delegated retry is enabled for testing.</p>
+      ) : (
+        !d.runtime && <p role="alert">Compatible runtime unconfirmed. Actions unavailable.</p>
+      )}
       {tab === 'Overview' && (
         <>
           <h3>Stack details</h3>
