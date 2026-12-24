@@ -4,13 +4,21 @@ These observations distinguish the [v0.5.0 release](https://github.com/iacstack/
 
 ## First priority for the next implementation · Versioned stack offerings
 
+**Planned requirements for plugin v0.2.0.** Support search and selection across 300+ authorized offerings in the Golden Path builder and enforce immutable versioning at all three levels below.
+
 **Goal.** Let platform teams publish a reusable stack offering once and use it in both individual requests and composed Golden Paths. This is a design proposal for the plugin. It requires no change to the controller or the IaCStack CRD.
 
 **Why this comes first.** In [v0.1.0](https://github.com/iacstack/backstage-plugin-iacstack/blob/v0.1.0/plugins/backend/src/blueprint.ts), Golden Paths support four built-in types (`network`, `ec2`, `database`, `ansible`) with one schema of up to eight fields per type. The type determines the module directory and workflow alias. Two Ansible nodes therefore share a field set even when one installs agents and the other configures Nginx. [Individual templates](https://github.com/iacstack/backstage-plugin-iacstack/blob/v0.1.0/plugins/backend/src/access.ts) also use a fixed list. Adding more built-in types would keep every new platform service tied to a plugin release.
 
 ### Platform registration and trust
 
-Store declarative definitions in reviewed Git. Each offering has a stable ID, immutable version, display name, description, approved module repository and relative source path, full module commit SHA, bound workflow alias and its own parameter schema. Register the definition's repository, path and exact reviewed commit separately from the module SHA. The platform explicitly allowlists each ID and version per authorized destination, including the permitted source and workflow binding. Require a new version for changes. Reject duplicate IDs at the same version, moved pins and missing or revoked bindings.
+Store declarative definitions in reviewed Git. The platform explicitly allowlists each offering ID and version per authorized destination, including the permitted source and workflow binding.
+
+1. **Golden Path.** Pin the reviewed blueprint version to its Git commit. Each node references an explicit offering ID, version and content digest. Publishing a newer offering leaves existing blueprints unchanged.
+2. **Offering.** Freeze the reviewed display name, description, parameter schema, source repository and relative path, source SHA and workflow binding for each ID and version. Cover these fields in the offering digest. Register the definition's repository, path and reviewed commit separately from the source SHA.
+3. **Module or playbook.** Pin the Terraform or OpenTofu module or Ansible playbook to a full immutable Git commit SHA. Display a friendly tag or semantic version alongside the SHA. Never resolve execution from a mutable tag, branch or `latest`.
+
+Allow explicit selection among approved versions. Upgrade through a new reviewed Git revision and a new version of each changed offering or Golden Path. Reject duplicate IDs at the same version, moved pins and missing or revoked bindings.
 
 Resolve all references on the backend. A caller can select an authorized offering and destination. Reject caller-supplied repositories, paths, revisions, workflow names, actions and scripts. Do not scan repositories, inspect executable code to infer inputs or run a module to generate a form. Keep definitions outside Argo CD's manifest path.
 
@@ -52,6 +60,7 @@ Keep v0.1.0 blueprints and individual templates readable through an explicit com
 5. Replay legacy examples and compare manifests byte for byte. Verify independent review, scope isolation and an explicit failure for an unavailable mapping.
 6. Test with 300+ authorized offerings plus restricted entries in another scope. Search, combine filters, sort and select several offerings across pages. Verify version pins, schema details, graph edits and removal. Confirm that restricted metadata never appears in results, counts, suggestions, direct lookups or cached responses.
 7. Complete the same selection flow by keyboard and with a screen reader. Verify focus retention and announcements for results and selections. Measure search latency and inspect network payloads and rendered row counts as the catalog grows. Opening and paging must keep transfers and rendered rows bounded by the page or viewport size.
+8. Publish a second offering version with a new source SHA. Verify the original Golden Path still renders identical files and only an explicitly upgraded, reviewed version uses the new pin. At preview and submission, verify the backend checks schema, source and workflow compatibility and recomputes each offering digest. Reject incompatible bindings, digest mismatches and stale previews before any SCM write.
 
 ## Next plugin version · Topology node labels
 
