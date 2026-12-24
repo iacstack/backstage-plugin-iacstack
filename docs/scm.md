@@ -6,7 +6,7 @@ Use the [Backstage action modules](https://backstage.io/docs/features/software-t
 
 | Administrator setting | Official module and action examined | Capability and evidence |
 | --- | --- | --- |
-| `github` | `@backstage/plugin-scaffolder-backend-module-github` 0.10.5 · `publish:github:pull-request` | Existing repository. GitHub.com and Enterprise API shapes tested with local transports. Public pinned read exercised separately. |
+| `github` | `@backstage/plugin-scaffolder-backend-module-github` 0.10.5 · `publish:github:pull-request` | Existing repository. GitHub.com and Enterprise API shapes tested with local transports. GitHub.com also passed a [live pinned read and review-only PR](https://github.com/iacstack/backstage-plugin-iacstack/pull/6) in the dedicated lab. Enterprise remains simulated. |
 | `gitlab` | `@backstage/plugin-scaffolder-backend-module-gitlab` 0.12.5 · `publish:gitlab:merge-request` | Existing repository, one group and one project slug. Local transport for GitLab API v4. No nested groups or custom subpaths. |
 | `bitbucketCloud` | `@backstage/plugin-scaffolder-backend-module-bitbucket-cloud` 0.3.14 · `publish:bitbucketCloud:pull-request` | Disabled. If the source exists the action can skip the file copy and commit and proceed to PR creation. |
 | `bitbucketServer` | `@backstage/plugin-scaffolder-backend-module-bitbucket-server` 0.2.29 · `publish:bitbucketServer:pull-request` | Disabled for the same existing-branch race. A preflight lookup alone cannot close it. |
@@ -74,6 +74,6 @@ For a future provider, add an explicit administrator selector and reviewed imple
 
 ## Local tests
 
-See [current failure scenarios](development-checks.md) and [earlier development results and screenshots](scm-verification.md) for the measured scope and deferred checks.
+See [the v0.1.0 lab record](release-0.1.0.md), [failure scenarios](development-checks.md) and [earlier development results and screenshots](scm-verification.md) for the measured scope and deferred checks.
 
 Run `npm test` for the provider contracts. Use [the Kind lab](lab.md) to run `node --import tsx lab/scm-legacy.ts` after access setup. In the dedicated [Golden Path lab](golden-paths.md), run the capture with `GOLDEN_PROVIDER=gitlab` and again with `GOLDEN_PROVIDER=github` before syncing. The latter verifies the local `origin/lab-gitops-v1` snapshot and captures a real `git diff --no-index` of the new files. Both transports intercept SCM requests in the test process. No live provider write, external IdP, production task queue or human review is established by these tests.

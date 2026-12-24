@@ -1,10 +1,10 @@
 # Contract questions for David
 
-These observations distinguish the [v0.5.0 release](https://github.com/iacstack/iac-stack-controller/tree/441065d5efef9e6b9236f6c97954dec6258b4d0a) from [development at 39539fc](https://github.com/iacstack/iac-stack-controller/tree/39539fc45fab413bbf6b64b2ef5909c80e5d18f1). No changes to that release are proposed. Keep experimental capabilities out of production.
+These observations distinguish the [v0.5.0 release](https://github.com/iacstack/iac-stack-controller/tree/441065d5efef9e6b9236f6c97954dec6258b4d0a) from [development at af0d649](https://github.com/iacstack/iac-stack-controller/tree/af0d649836f501a9d2e931a20eec309da84dc689). No changes to that release are proposed. Keep experimental capabilities out of production.
 
 ## 1. Delegated manual retry
 
-**Status and evidence.** The original v0.5.0 gap is addressed in [controller development](https://github.com/iacstack/iac-stack-controller/blob/39539fc45fab413bbf6b64b2ef5909c80e5d18f1/docs/design/rfc-005-007-development.md). The portal now implements its immutable request and readback in a [pinned test profile](docs/retry.md). The published baseline still lacks this API.
+**Status and evidence.** The original v0.5.0 gap is addressed in [controller development](https://github.com/iacstack/iac-stack-controller/blob/af0d649836f501a9d2e931a20eec309da84dc689/docs/design/rfc-005-007-development.md). The portal now implements its immutable request and readback in a [pinned test profile](docs/retry.md). The published baseline still lacks this API.
 
 **Motivation and value.** Operators need to recover a known technical failure without replaying unverified effects, skipping a change window or replacing the original inputs.
 
@@ -49,3 +49,9 @@ The [Golden Path Builder](docs/golden-paths.md) covers the RFC-004 composition e
 Complete dual human approval and rejection trials, external onboarding, enterprise identity and host-portal upgrade checks, review dependency findings and validate package names with David. See [qualification](docs/qualification.md). No release automation is enabled.
 
 After both npm packages are actually public, verify install from a clean supported app, Apache-2.0 attribution, repository links, screenshots and frontend/backend documentation. With separate maintainer authorization, follow [Backstage Add to Directory](https://backstage.io/docs/plugins/add-to-directory/). Prepare one entry under `microsite/data/plugins/iacstack.yaml` in an upstream contribution. Include title, author, URL, one category, concise description, documentation, frontend npm name, date and only licensed icons. Run the upstream verification script and request review. No upstream submission is part of this integration.
+
+## CLI and API retry trace
+
+**Finding.** In the [pinned CLI status projection](https://github.com/iacstack/iac-stack-controller/blob/af0d649836f501a9d2e931a20eec309da84dc689/internal/cli/status.go), `execution.attempt` is absent. After both Kind retries, CLI and API agreed on the new UID, sequence 2, closure and blocked reason. Stack execution and retry record both reported attempt 1 via the Kubernetes API.
+
+**Impact and option for David.** Operators comparing status JSON with the portal can verify the UID but cannot use that field to confirm the attempt. The portal already reads the authoritative API. Document this difference or consider an optional attempt number in CLI JSON for direct comparisons. Preserve absent versus zero and check existing consumers before changing the output schema. No controller, CRD or CLI change is required for this release.

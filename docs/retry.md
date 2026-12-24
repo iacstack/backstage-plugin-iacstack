@@ -1,12 +1,12 @@
 # Delegated retry in development
 
-**Status** · Isolated Kind tests passed for [controller 39539fc45fab413bbf6b64b2ef5909c80e5d18f1](https://github.com/iacstack/iac-stack-controller/tree/39539fc45fab413bbf6b64b2ef5909c80e5d18f1). The [published v0.5.0](qualification.md) profile keeps this action unavailable. This exercise does not qualify a release or promote a joint candidate.
+**Status** · Isolated Kind tests passed for [controller af0d649836f501a9d2e931a20eec309da84dc689](https://github.com/iacstack/iac-stack-controller/tree/af0d649836f501a9d2e931a20eec309da84dc689). The [published v0.5.0](qualification.md) profile keeps this action unavailable. See [v0.1.0 compatibility and results](release-0.1.0.md). This experimental profile also requires a confirmed finish without an observation loss. A successful retry record must have confirmed closure.
 
 ## Operator flow
 
 In **Requests → Manual retry**, inspect the target, sequence, attempt, Workflow UID and intent hash. Cancel to send nothing. Confirm once to submit one immutable request. Controller eligibility and permission to submit are independent. Missing eligibility means unknown. A false observation shows the controller's diagnostic. An existing request, missing evidence, incompatible runtime, untrusted target or failed permission check disables submission.
 
-The portal posts only a confirmation bound to the previous attempt and stack snapshot. The backend rereads the Stack, checks the user's frozen effective target against the inventory and builds the exact [CLI](https://github.com/iacstack/iac-stack-controller/blob/39539fc45fab413bbf6b64b2ef5909c80e5d18f1/internal/cli/retry.go) request from the original Kubernetes response. Its [snapshot](https://github.com/iacstack/iac-stack-controller/blob/39539fc45fab413bbf6b64b2ef5909c80e5d18f1/internal/execution/requests.go) includes null entries for missing keys and the original execution binding. The browser receives neither the snapshot contents nor any runner credentials. The controller owns failure classification, claim safety, scheduling, windows, reapproval and reservation.
+The portal posts only a confirmation bound to the previous attempt and stack snapshot. The backend rereads the Stack, checks the user's frozen effective target against the inventory and builds the exact [CLI](https://github.com/iacstack/iac-stack-controller/blob/af0d649836f501a9d2e931a20eec309da84dc689/internal/cli/retry.go) request from the original Kubernetes response. Its [snapshot](https://github.com/iacstack/iac-stack-controller/blob/af0d649836f501a9d2e931a20eec309da84dc689/internal/execution/requests.go) includes null entries for missing keys and the original execution binding. The browser receives neither the snapshot contents nor any runner credentials. The controller owns failure classification, claim safety, scheduling, windows, reapproval and reservation.
 
 A strict CREATE uses `retry-<previous-workflow>`. A conflict or ambiguous transport response permits readback by that name with exact type, namespace, UID presence and spec checks. Never blindly resubmit. The portal follows the receipt by name, UID and spec digest. A controller-linked record can be reopened while the Stack still references it. Submitted, accepted, running and terminal results are distinct. An original failed RunRequest stays failed. A successful retry can therefore appear next to a blocked **another retry** indicator. No administrative annotation, execution creation, slot increment, Stack mutation or direct executor control is involved.
 
@@ -26,7 +26,7 @@ Require Backstage permission `iacstack.retry` and the grant actions fleet, detai
 
 The retry resource needs no list, update, patch or status permission. Native CREATE cannot restrict a reference inside a spec. Isolate namespaces or add an admission policy for direct Kubernetes users. Never expose broker tokens. [Full permission model](install.md#authorization).
 
-## Development results
+## Earlier development results at 39539fc
 
 21 automated tests passed, zero failed or skipped. The separate matrix below counts each named scenario once after fixes. **16 passed, 0 failed, 4 deferred.** The matrix covers selected checks from [RFC-004](https://github.com/iacstack/iac-stack-controller/blob/39539fc45fab413bbf6b64b2ef5909c80e5d18f1/docs/design/rfc-004-backstage-integration.md) and [RFC-005](https://github.com/iacstack/iac-stack-controller/blob/39539fc45fab413bbf6b64b2ef5909c80e5d18f1/docs/design/rfc-005-change-windows.md). It does not certify every variant.
 
@@ -63,23 +63,23 @@ Start with the [two-cluster lab](lab.md) through measure.ts. Stop the demo befor
 
 ```bash
 set -euo pipefail
-rev=39539fc45fab413bbf6b64b2ef5909c80e5d18f1
+rev=af0d649836f501a9d2e931a20eec309da84dc689
 src="$IACSTACK_LAB/candidate"
 mkdir "$src"
 git -C "$CONTROLLER_CLONE" -c core.autocrlf=false archive "$rev" | tar -x -C "$src"
 export KUBECONFIG="$IACSTACK_LAB/west.yaml"
 test "$(kubectl config current-context)" = kind-iacstack-backstage-v1-west
 repo=localhost/iacstack-backstage-v1-retry
-docker build --target controller -t "$repo:39539fc" "$src"
+docker build --target controller -t "$repo:af0d649" "$src"
 cp "$src/Dockerfile" "$IACSTACK_LAB/cli.Dockerfile"
 cat >> "$IACSTACK_LAB/cli.Dockerfile" <<'EOF'
 
 FROM ghcr.io/iacstack/iacstack-runner-opentofu:v0.5.0 AS smoke
 COPY --from=cli-build /iacstack /usr/local/bin/iacstack
 EOF
-docker build --target smoke -f "$IACSTACK_LAB/cli.Dockerfile" -t "$repo-cli:39539fc" "$src"
-kind load docker-image "$repo:39539fc" "$repo-cli:39539fc" --name iacstack-backstage-v1-west
-docker run --rm --entrypoint cat "$repo-cli:39539fc" /usr/local/bin/iacstack > "$IACSTACK_LAB/cli-dev"
+docker build --target smoke -f "$IACSTACK_LAB/cli.Dockerfile" -t "$repo-cli:af0d649" "$src"
+kind load docker-image "$repo:af0d649" "$repo-cli:af0d649" --name iacstack-backstage-v1-west
+docker run --rm --entrypoint cat "$repo-cli:af0d649" /usr/local/bin/iacstack > "$IACSTACK_LAB/cli-dev"
 chmod 700 "$IACSTACK_LAB/cli-dev"
 bash lab/retry.sh "$IACSTACK_LAB" "$src"
 export RETRY_LAB=1
@@ -90,8 +90,8 @@ RETRY_READBACK=1 CHROME=/path/to/chromium CAPTURE="$IACSTACK_LAB/mobile" npm run
 
 Use these names only if absent before the exercise. Stop lab processes and follow [cleanup](lab.md#cleanup). Remove only the two extra image tags you built after checking digests. Keep the sanitized results separate from secrets, raw API output, plans and kubeconfigs.
 
-## Joint qualification entry criteria
+## Before enabling a future controller release
 
-1. Freeze the three candidate SHAs, CLI, CRD versions and image digests. Recheck [the development contract](https://github.com/iacstack/iac-stack-controller/blob/39539fc45fab413bbf6b64b2ef5909c80e5d18f1/docs/design/rfc-005-007-development.md), RetrySpec byte encoding, UID readback and the final closure, uncertainty and capability semantics. Review any SHA allowlist change explicitly.
+1. Freeze the controller, CLI, CRD versions and image digests. Recheck [the development contract](https://github.com/iacstack/iac-stack-controller/blob/af0d649836f501a9d2e931a20eec309da84dc689/docs/design/rfc-005-007-development.md), RetrySpec byte encoding, UID readback and the final closure, uncertainty and capability semantics. Review any SHA allowlist change explicitly.
 2. Require green CI, schema checks and the affected Kind cases on those pins. Compare blocked, unknown and eligible observations with the CLI. Prove no unsafe retry for post-claim uncertainty and no excess writes under concurrent submissions. Keep v0.5.0 negative coverage.
-3. Agree on isolated identities, namespaces, admission, rollback, evidence retention and named human decision-makers. Record the other two fronts' results and the joint go/no-go. Persistent history, MCP changes and proposed RFC-008 fields are outside this plugin change.
+3. Agree on isolated identities, namespaces, admission, rollback, evidence retention and named human decision-makers. Review the release combination with the platform owner. Persistent history, MCP changes and proposed RFC-008 fields are outside this plugin change.

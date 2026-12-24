@@ -1,6 +1,21 @@
 # IaC Stack no Backstage
 
-O portal reúne o catálogo de serviços, a frota Kubernetes e as operações permitidas por identidade. A primeira entrega combina o frontend, o backend e o módulo Scaffolder. Os pacotes são candidatos locais. A publicação depende de revisão e autorização do mantenedor.
+O portal reúne o catálogo de serviços, a frota Kubernetes e as operações permitidas por identidade. A primeira entrega combina o frontend, o backend e o módulo Scaffolder. A [versão v0.1.0](https://github.com/iacstack/backstage-plugin-iacstack/releases/tag/v0.1.0) traz dois pacotes para avaliação. A distribuição é feita no GitHub. npm e diretório oficial ficam para outra etapa.
+
+## Instalação
+
+Em uma pasta nova, baixe os dois arquivos .tgz e o SHA256SUMS da release. Verifique as somas antes de adicionar os pacotes ao Backstage existente.
+
+```sh
+gh release download v0.1.0 --repo iacstack/backstage-plugin-iacstack --dir /tmp/plugins
+(cd /tmp/plugins && sha256sum --strict -c SHA256SUMS)
+yarn --cwd packages/app add file:/tmp/plugins/iacstack-backstage-plugin-iacstack-0.1.0.tgz
+yarn --cwd packages/backend add file:/tmp/plugins/iacstack-backstage-plugin-iacstack-backend-0.1.0.tgz
+```
+
+Registre o frontend uma única vez em `createApp`. No novo backend, adicione os exports padrão do pacote backend e de `/scaffolder`. Confira [registro e permissões mínimas](install.md) e os [limites da release](release-0.1.0.md). Use identidade verificada, política de permissões e tokens curtos por usuário. Conceda só os verbos necessários por namespace e alvo. Para reverter, restaure o build anterior do portal e retire registros e concessões do plugin sem alterar stacks ou state.
+
+O retry é indisponível na v0.5.0. A avaliação isolada do perfil experimental exige o controller `af0d649836f501a9d2e931a20eec309da84dc689`, CRDs e CLI correspondentes, imagem fixada por digest e encerramento confirmado. A homologação do GitHub.com usou [uma proposta fechada sem merge](https://github.com/iacstack/backstage-plugin-iacstack/pull/6). GitHub Enterprise e GitLab foram simulados. Bitbucket e Azure continuam indisponíveis.
 
 ## Verificação de desenvolvimento
 

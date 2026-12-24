@@ -4,7 +4,7 @@
 
 Bring existing IaC Stack environments into Backstage. Request a single service or a four-stack environment through a [reviewed GitHub PR or GitLab MR](docs/scm.md). Follow dependencies, inspect retained workflow records and submit narrowly scoped operations through the Kubernetes API.
 
-**V1 integration candidate · not released.** The frontend, backend and Scaffolder extension ship together from this workspace. Use the local tarballs with an existing Backstage app. There is no npm publication or directory entry yet. Do not enable decisions in production until your human-review and authorization checks pass.
+**[v0.1.0 · first integration release](docs/release-0.1.0.md)** for evaluation in an existing Backstage app. Install the [two verified GitHub archives](https://github.com/iacstack/backstage-plugin-iacstack/releases/tag/v0.1.0) together. The backend package includes the Scaffolder extension. npm and directory publication are deferred. Do not enable decisions in production until your human-review and authorization checks pass.
 
 ![Fleet with sample data in the Backstage browser test](docs/media/identity/fleet.png)
 
@@ -22,7 +22,7 @@ Bring existing IaC Stack environments into Backstage. Request a single service o
 
 ## Compatibility
 
-Tested with the [published controller v0.5.0](https://github.com/iacstack/iac-stack-controller/releases/tag/v0.5.0) and matching CRDs and runner CLI. The design follows [RFC-004](https://github.com/iacstack/iac-stack-controller/blob/main/docs/design/rfc-004-backstage-integration.md). Manual retry is unavailable on v0.5.0. The [development-only retry integration](docs/retry.md) uses the controller at `39539fc` with an explicit image pin, user permissions and live discovery. It has no production release mapping. No Workflow mutation, stack spec/status writes, state, Kubernetes credentials in the browser, Grafana or Policy Gate dependency.
+Tested with the [published controller v0.5.0](https://github.com/iacstack/iac-stack-controller/releases/tag/v0.5.0) and matching CRDs and runner CLI. The design follows [RFC-004](https://github.com/iacstack/iac-stack-controller/blob/main/docs/design/rfc-004-backstage-integration.md). Manual retry is unavailable on v0.5.0. The [development-only retry integration](docs/retry.md) uses the controller at `af0d649` with an explicit image pin, user permissions and live discovery. It has no production release mapping. No Workflow mutation, stack spec/status writes, state, Kubernetes credentials in the browser, Grafana or Policy Gate dependency.
 
 Use Node 24.15 or later in the 24.x line. Run `npm ci --ignore-scripts`, `npm run build`, `npm test`, `npm run lint` and `npm pack --workspaces`. The lab is separate from installation. See [security and permissions](docs/install.md#authorization) before configuring a target.
 

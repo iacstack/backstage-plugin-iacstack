@@ -13,6 +13,7 @@
     "test": "tsx --test tests/*.test.ts",
     "lint": "eslint plugins/backend/src plugins/frontend/src tests && prettier --check plugins/backend/src plugins/frontend/src tests",
     "packaging": "npm pack --workspaces --dry-run",
+    "release:pack": "node scripts/release-pack.mjs",
     "demo": "tsx demo/server.ts"
   },
   "devDependencies": {

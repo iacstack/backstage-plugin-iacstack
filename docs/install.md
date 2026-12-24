@@ -2,7 +2,18 @@
 
 Use an isolated development portal first. See the [current development matrix](development-checks.md) and [earlier qualification](qualification.md). This workspace targets the new frontend and backend systems. The entity blueprint comes from the Catalog React alpha entry point. Match the package versions before upgrading that dependency.
 
-## Build from the reviewed checkout
+## Install the GitHub archives
+
+Use the [v0.1.0 release](https://github.com/iacstack/backstage-plugin-iacstack/releases/tag/v0.1.0). Download both .tgz files and SHA256SUMS into a clean directory and check them before installation.
+
+```sh
+gh release download v0.1.0 --repo iacstack/backstage-plugin-iacstack --dir /tmp/plugins
+(cd /tmp/plugins && sha256sum --strict -c SHA256SUMS)
+```
+
+Follow [the version and deployment limits](release-0.1.0.md) before registering the plugins. Keep the previous host build and configuration for rollback. Remove both plugin registrations, the module and grants to disable this version. Existing Git proposals and Kubernetes requests remain under their owners' control.
+
+## Alternative build from the reviewed checkout
 
 ```sh
 npm ci --ignore-scripts
@@ -12,11 +23,11 @@ npm test
 npm pack --workspaces
 ```
 
-The two archives are named `iacstack-backstage-plugin-iacstack-0.1.0-dev.0.tgz` and `iacstack-backstage-plugin-iacstack-backend-0.1.0-dev.0.tgz`. Copy them into a private local folder accessible to the app's package manager. In the example below replace /tmp/plugins with the absolute path. Install React 18, React DOM 18 and React Router 6 as supplied by the app.
+The two archives are named `iacstack-backstage-plugin-iacstack-0.1.0.tgz` and `iacstack-backstage-plugin-iacstack-backend-0.1.0.tgz`. Copy them into a private local folder accessible to the app's package manager. In the example below replace /tmp/plugins with the absolute path. Install React 18, React DOM 18 and React Router 6 as supplied by the app.
 
 ```sh
-yarn --cwd packages/app add file:/tmp/plugins/iacstack-backstage-plugin-iacstack-0.1.0-dev.0.tgz
-yarn --cwd packages/backend add file:/tmp/plugins/iacstack-backstage-plugin-iacstack-backend-0.1.0-dev.0.tgz
+yarn --cwd packages/app add file:/tmp/plugins/iacstack-backstage-plugin-iacstack-0.1.0.tgz
+yarn --cwd packages/backend add file:/tmp/plugins/iacstack-backstage-plugin-iacstack-backend-0.1.0.tgz
 ```
 
 Register the default frontend export once. If your app discovers installed plugins automatically, verify the page is already present before adding it explicitly. Keep the existing Catalog and Scaffolder features.
