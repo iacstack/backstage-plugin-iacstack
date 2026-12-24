@@ -39,6 +39,13 @@ export function transport(
     failed: false,
     badUrl: false,
     denied: false,
+    unauthorized: false,
+    rate: false,
+    disconnect: false,
+    wrongRef: false,
+    wrongDiff: false,
+    tampered: false,
+    moved: false,
   };
   const previous = globalThis.fetch;
   const api = gh && !enterprise ? 'api.github.com' : host;
@@ -49,12 +56,21 @@ export function transport(
   let sequence = 0;
   const oid = () => (++sequence).toString(16).padStart(40, '0');
   const missing = () => Response.json({ message: 'Not Found' }, { status: 404 });
+  const heads = new Map<string, string>();
+  const revisionOf = (name: string) =>
+    name === base && faults.moved && heads.size ? 'd'.repeat(40) : (heads.get(name) ?? revision);
   const branch = (name: string) =>
     name === base || refs.has(name)
       ? Response.json(
           gh
-            ? { object: { sha: revision } }
-            : { name, commit: { id: faults.stale && name !== base ? 'd'.repeat(40) : revision } },
+            ? {
+                ref: 'refs/heads/' + (faults.wrongRef ? 'other' : name),
+                object: { sha: revisionOf(name) },
+              }
+            : {
+                name: faults.wrongRef ? 'other' : name,
+                commit: { id: faults.stale && name !== base ? 'd'.repeat(40) : revisionOf(name) },
+              },
         )
       : missing();
   const record = (head: string, branchName: string) => {
@@ -64,6 +80,7 @@ export function transport(
       ? 'https://outside.invalid/review'
       : root + (gh ? '/pull/' : '/-/merge_requests/') + (receipts.length + 1);
     receipts.push({ head, base, files: pending, url });
+    if (faults.disconnect) throw new TypeError('local transport disconnected');
     return Response.json(
       gh
         ? { number: receipts.length, html_url: url, base: { ref: base } }
@@ -86,6 +103,15 @@ export function transport(
     const get = req.method === 'GET';
     if (!get && path !== '/graphql') writes.push(suffix);
     const data = get ? {} : await req.json();
+    if (faults.rate)
+      return Response.json(
+        { message: 'rate limit' },
+        { status: requests.length === 1 ? 429 : 403 },
+      );
+    if (faults.unauthorized) return Response.json({ message: 'unauthorized' }, { status: 401 });
+    const diff = faults.wrongDiff
+      ? [...pending, { path: '.ci/extra.yml', content: 'unexpected' }]
+      : pending;
     if (faults.denied) return Response.json({ message: 'provider unavailable' }, { status: 403 });
     if (gh) {
       if (get && suffix === '')
@@ -109,6 +135,19 @@ export function transport(
         return Response.json({
           encoding: 'base64',
           content: Buffer.from(content).toString('base64'),
+        });
+      }
+      if (get && suffix.startsWith('/commits/')) {
+        const sha = suffix.split('/').pop();
+        assert.ok([...heads.values()].includes(sha!));
+        return Response.json({
+          sha,
+          parents: [{ sha: revision }],
+          files: diff.map((f) => {
+            const id = oid();
+            blobs.set(id, faults.tampered ? 'modified' : f.content);
+            return { status: 'added', filename: f.path, sha: id };
+          }),
         });
       }
       if (get && suffix === '/commits') {
@@ -149,25 +188,47 @@ export function transport(
         const name = data.ref.slice(11);
         if (refs.has(name)) return Response.json({ message: 'exists' }, { status: 422 });
         refs.add(name);
-        return Response.json({});
+        heads.set(name, data.sha);
+        return branch(name);
       }
       if (suffix === '/pulls' && !faults.failed) return record(data.head.split(':')[1], data.base);
     } else {
       if (get && suffix.startsWith('/repository/branches/'))
         return branch(suffix.slice('/repository/branches/'.length));
       if (get && suffix.startsWith('/repository/files/')) {
-        assert.equal(u.searchParams.get('ref'), revision);
+        const commit = u.searchParams.get('ref');
+        assert.ok(commit === revision || [...heads.values()].includes(commit!));
         const path = suffix.slice('/repository/files/'.length);
-        const content = files.get(path);
+        const content =
+          commit === revision
+            ? files.get(path)
+            : faults.tampered
+              ? 'modified'
+              : pending.find((f) => f.path === path)?.content;
         return content
           ? Response.json({
               file_path: path,
-              commit_id: revision,
+              commit_id: commit,
               encoding: 'base64',
               size: Buffer.byteLength(content),
               content: Buffer.from(content).toString('base64'),
             })
           : missing();
+      }
+      if (get && suffix.startsWith('/repository/commits/')) {
+        const id = suffix.split('/')[3];
+        assert.ok([...heads.values()].includes(id));
+        if (suffix.endsWith('/diff'))
+          return Response.json(
+            diff.map((f) => ({
+              new_path: f.path,
+              new_file: true,
+              b_mode: '100644',
+              renamed_file: false,
+              deleted_file: false,
+            })),
+          );
+        return Response.json({ id, parent_ids: [revision] });
       }
       assert.equal(req.method, 'POST');
       if (suffix === '/repository/branches') {
@@ -188,7 +249,9 @@ export function transport(
             return { path: f.file_path, content: Buffer.from(f.content, 'base64').toString() };
           },
         );
-        return Response.json({ id: oid() });
+        const id = oid();
+        heads.set(data.branch, id);
+        return Response.json({ id });
       }
       if (suffix === '/merge_requests' && !faults.failed)
         return record(data.source_branch, data.target_branch);

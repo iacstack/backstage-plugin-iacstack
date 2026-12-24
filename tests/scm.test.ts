@@ -4,7 +4,9 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ConfigReader } from '@backstage/config';
-import { settings } from '../plugins/backend/src/access';
+import { readFileSync } from 'node:fs';
+import { goldenInput } from '../plugins/backend/src/blueprint';
+import { access, settings } from '../plugins/backend/src/access';
 import { repository, unavailable } from '../plugins/backend/src/scm';
 import { transport } from '../lab/scm-transport';
 
@@ -41,9 +43,14 @@ const change = {
   head: 'iacstack/' + 'e'.repeat(32),
   title: 'Request payments',
   description: 'Please review',
-  reserved: [path, path.replace('.yaml', '.json')],
+  reserved: [path, path.replace('.yaml', '.json'), path.replace('.yaml', '.yml')],
 };
-async function setup(t: TestContext, provider: 'github' | 'gitlab', enterprise = false) {
+async function setup(
+  t: TestContext,
+  provider: 'github' | 'gitlab',
+  enterprise = false,
+  golden = false,
+) {
   const dir = await mkdtemp(join(tmpdir(), 'iacstack-scm-'));
   await writeFile(join(dir, 'untrusted.txt'), 'must not be included');
   const net = transport('example/infra', 'review', pin, provider, enterprise);
@@ -52,6 +59,10 @@ async function setup(t: TestContext, provider: 'github' | 'gitlab', enterprise =
     await rm(dir, { recursive: true, force: true });
   });
   const target = scope({ provider, host: net.host });
+  if (golden) {
+    target.cluster = 'golden';
+    target.namespace = 'day2-operations';
+  }
   const repo = () =>
     repository(net.config)(target, {
       task: { id: 'fixture' },
@@ -158,4 +169,205 @@ test('explicit integration, provider and module boundaries', async () => {
   };
   assert.throws(() => scope(values));
   assert.doesNotThrow(() => scope(values, ['git.example.test']));
+});
+
+for (const [provider, enterprise] of [
+  ['github', false],
+  ['github', true],
+  ['gitlab', false],
+] as const) {
+  const who = enterprise ? 'GHE' : provider;
+  for (const fault of [
+    'unauthorized',
+    'rate',
+    'wrongRef',
+    'wrongDiff',
+    'tampered',
+    'moved',
+    'disconnect',
+    ...(enterprise ? (['denied', 'failed', 'race', 'badUrl'] as const) : []),
+  ] as const) {
+    test(who + ' rejects ' + fault + ' without replay or merge', async (t) => {
+      const { net, repo } = await setup(t, provider, enterprise);
+      net.faults[fault] = true;
+      await assert.rejects((await repo()).publish(change));
+      assert.equal(net.receipts.length, ['disconnect', 'badUrl'].includes(fault) ? 1 : 0);
+      if (['unauthorized', 'rate', 'wrongRef', 'denied'].includes(fault))
+        assert.equal(net.writes.length, 0);
+      if (fault === 'disconnect') {
+        const count = net.writes.length;
+        await assert.rejects((await repo()).publish(change), /AlreadyExists/);
+        assert.equal(net.writes.length, count);
+      }
+      assert.ok(!net.requests.some((r) => /PATCH|PUT|DELETE|\/merge$/.test(r)));
+    });
+  }
+  test(
+    who + ' fences workspace, alternate extensions and blueprint read before transport',
+    async (t) => {
+      const { net, repo } = await setup(t, provider, enterprise);
+      const api = await repo();
+      for (const path of [
+        '../x.yaml',
+        '/tmp/x.yaml',
+        'blueprints/../v1.yaml',
+        'blueprints/foo/v0.yaml',
+        'blueprints/foo%2fb/v1.yaml',
+        'infra/west/ops/b.yaml',
+        'infra/east/other/b.yaml',
+        'infra/east/ops/./x.yaml',
+        'infra/east/ops/..\\x.yaml',
+        'infra/east/ops/x%252fy.yaml',
+        'infra/east/ops/ｘ.yaml',
+        '.github/workflows/job.yaml',
+      ]) {
+        await assert.rejects(
+          api.publish({ ...change, files: [{ path, content: 'bad' }], reserved: [path] }),
+        );
+        await assert.rejects(api.read(path, pin));
+      }
+      for (const overrides of [
+        { head: 'main' },
+        { files: [...change.files, ...change.files] },
+        { reserved: [path] },
+        { reserved: [...change.reserved, '../x'] },
+        { files: [...change.files, { path: blueprint, content: 'x' }] },
+      ])
+        await assert.rejects(api.publish({ ...change, ...overrides }));
+      assert.equal(net.requests.length, 0);
+    },
+  );
+}
+test('typed inputs and catalog refuse separators, aliases, scope injection, credentials and arbitrary action', () => {
+  const input = {
+    mode: 'consume',
+    cluster: 'east',
+    namespace: 'ops',
+    name: 'commerce',
+    version: 'v1',
+    service: 'payments',
+    values: {},
+  };
+  assert.ok(goldenInput.safeParse(input).success);
+  for (const value of [
+    '.',
+    '..',
+    'foo/../bar',
+    'a\\b',
+    '%2E%2E',
+    'a%2Fb',
+    'a%5cb',
+    '%252f',
+    'foo\u0000',
+    'pay\n',
+    'a／b',
+    'pаy',
+    '-bad',
+    'a.',
+    'UPPER',
+    'a'.repeat(64),
+  ]) {
+    for (const key of ['cluster', 'namespace', 'service', 'name'])
+      assert.equal(goldenInput.safeParse({ ...input, [key]: value }).success, false);
+    for (const key of ['owner', 'repository', 'branch'])
+      assert.throws(() => scope({ [key]: value }));
+  }
+  for (const key of [
+    'token',
+    'credential',
+    'action',
+    'host',
+    'repoUrl',
+    'path',
+    'target',
+    'base',
+    'workflow',
+    'scope',
+    'branchName',
+  ]) {
+    assert.equal(goldenInput.safeParse({ ...input, [key]: 'untrusted' }).success, false);
+    assert.throws(() => scope({ [key]: 'untrusted' }));
+  }
+});
+test('reviewer cannot acquire operator, author or requester scopes on a second cluster', () => {
+  const grant = {
+    identity: 'portal:reviewer',
+    tokenFile: '/dev/null',
+    user: 'user:default/reviewer',
+    actions: ['decide'],
+  };
+  const east = { ...scope(), grants: [grant] };
+  for (const role of ['run', 'reconcile', 'retry', 'consume', 'template', 'design']) {
+    const west = {
+      ...scope(),
+      cluster: 'west',
+      api: 'https://west.example.org',
+      grants: [{ ...grant, actions: [role] }],
+    };
+    assert.throws(() => settings.parse([east, west]));
+    assert.throws(() => settings.parse([west, east]));
+  }
+});
+for (const [provider, enterprise] of [
+  ['github', false],
+  ['github', true],
+  ['gitlab', false],
+] as const) {
+  test(
+    (enterprise ? 'GHE' : provider) +
+      ' checks a blueprint followed by the four-file Golden Path diff',
+    async (t) => {
+      const { net, repo } = await setup(t, provider, enterprise, true);
+      const definition = readFileSync('blueprints/commerce/v1.yaml', 'utf8');
+      await (
+        await repo()
+      ).publish({
+        ...change,
+        files: [{ path: blueprint, content: definition }],
+        reserved: [blueprint],
+      });
+      net.files.set(blueprint, definition);
+      const api = await repo();
+      assert.equal(await api.read(blueprint, pin), definition);
+      const files = ['ansible', 'ec2', 'network', 'rds'].map((kind) => {
+        const filename = 'orders-' + kind + '.yaml';
+        return {
+          path: 'infra/golden/day2-operations/' + filename,
+          content: readFileSync('examples/golden/infra/golden/day2-operations/' + filename, 'utf8'),
+        };
+      });
+      await api.publish({
+        ...change,
+        head: 'iacstack/' + 'f'.repeat(32),
+        files,
+        reserved: files.flatMap((f) =>
+          ['.json', '.yml', '.yaml'].map((ext) => f.path.replace('.yaml', ext)),
+        ),
+      });
+      assert.equal(net.receipts.length, 2);
+      assert.deepEqual(
+        net.receipts[1].files.slice().sort((a, b) => a.path.localeCompare(b.path)),
+        files,
+      );
+    },
+  );
+}
+test('separate design, consume, decision and operator grants intersect with the effective policy', () => {
+  const roles = ['design', 'consume', 'decide', 'retry'] as const;
+  const grants = roles.map((id) => ({
+    identity: 'portal:' + id,
+    tokenFile: '/lab/' + id,
+    user: 'user:default/' + id,
+    actions: ['fleet', id],
+  }));
+  const scopes = settings.parse([{ ...scope(), grants }]);
+  for (const grant of grants) {
+    const [a] = access(scopes, grant.user, new Set(roles));
+    assert.deepEqual(roles.filter(a.allowed), [grant.actions[1]]);
+    assert.equal(a.allowed('fleet'), false);
+    const [read] = access(scopes, grant.user, new Set(['fleet']));
+    assert.equal(read.allowed('fleet'), true);
+    assert.deepEqual(roles.filter(read.allowed), []);
+  }
+  assert.equal(access(scopes, 'user:default/other', new Set(roles)).length, 0);
 });

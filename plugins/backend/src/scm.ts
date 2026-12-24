@@ -11,7 +11,7 @@ import { Octokit } from 'octokit';
 import { createPullRequest } from 'octokit-plugin-create-pull-request';
 import { z } from 'zod';
 import { permit, Scope, supported } from './access';
-import { Failure, requireThat } from './contract';
+import { Failure, requireThat, label } from './contract';
 
 type Catalog = NonNullable<Scope['catalog']>;
 type Change = {
@@ -39,6 +39,44 @@ export function unavailable(g: Catalog) {
   return undefined;
 }
 
+function blueprintPath(path: string) {
+  const [, name, version] = path.split('/');
+  return (
+    path.split('/').length === 3 &&
+    path.startsWith('blueprints/') &&
+    label.max(26).safeParse(name).success &&
+    /^v[1-9][0-9]{0,5}\.yaml$/.test(version)
+  );
+}
+// Recheck generated paths before any provider request or workspace write.
+function validateChange(scope: Scope, change: Change) {
+  const paths = change.files.map((f) => f.path);
+  const expected = new Set<string>();
+  if (paths.length === 1 && blueprintPath(paths[0])) expected.add(paths[0]);
+  else
+    for (const path of paths) {
+      const root = ['infra', scope.cluster, scope.namespace, ''].join('/');
+      const name = path.slice(root.length).replace(/\.(?:json|yaml)$/, '');
+      permit(
+        path.startsWith(root) &&
+          label.safeParse(name).success &&
+          /\.(?:json|yaml)$/.test(path) &&
+          !expected.has(path),
+      );
+      for (const ext of ['yaml', 'yml', 'json']) expected.add(root + name + '.' + ext);
+    }
+  permit(
+    paths.length > 0 &&
+      paths.length <= 12 &&
+      /^iacstack\/[0-9a-f]{32}$/.test(change.head) &&
+      change.reserved.length === expected.size &&
+      change.reserved.every((path) => expected.delete(path)),
+  );
+}
+function exactPaths(change: Change, paths: string[]) {
+  const expected = new Set(change.files.map((f) => f.path));
+  requireThat(paths.length === expected.size && paths.every((p) => expected.delete(p)));
+}
 const sha = z.string().regex(/^[a-f0-9]{40}$/);
 function decode(value: unknown) {
   const { content } = z
@@ -156,6 +194,7 @@ export function repository(config: Config): Repository {
       };
       return {
         async read(path, commit) {
+          permit(blueprintPath(path));
           const item = (await tree(commit)).find((f) => f.path === path);
           permit(
             item?.type === 'blob' && item.mode === '100644' && item.size && item.size <= 35000,
@@ -165,9 +204,14 @@ export function repository(config: Config): Repository {
           );
         },
         async publish(change) {
+          validateChange(s, change);
           permit(ctx && token);
-          const ref = (name: string) => api.rest.git.getRef({ ...target, ref: 'heads/' + name });
-          const base = sha.parse((await ref(branch)).data.object.sha);
+          const ref = async (name: string) => {
+            const { data } = await api.rest.git.getRef({ ...target, ref: 'heads/' + name });
+            requireThat(data.ref === 'refs/heads/' + name);
+            return sha.parse(data.object.sha);
+          };
+          const base = await ref(branch);
           await absent(ref(change.head));
           const entries = await tree(base);
           requireThat(
@@ -177,7 +221,8 @@ export function repository(config: Config): Repository {
           );
           // The upstream PR plugin can fork or force-PATCH an orphan branch
           // even with update=false. Fail closed on either path, including races.
-          api.hook.before('request', (o) => {
+          let created: string | undefined;
+          api.hook.before('request', async (o) => {
             permit(!ctx.signal?.aborted && o.baseUrl === baseUrl);
             if (o.url === '/graphql' || o.url === 'https://' + host + '/api/graphql') {
               permit(
@@ -201,10 +246,37 @@ export function repository(config: Config): Repository {
                     ].includes(o.url))),
             );
             if (o.url.endsWith('/git/refs')) permit(o.ref === 'refs/heads/' + change.head);
-            if (o.url.endsWith('/pulls'))
-              permit(o.head === owner + ':' + change.head && o.base === branch);
+            if (o.url.endsWith('/pulls')) {
+              permit(created && o.head === owner + ':' + change.head && o.base === branch);
+              const { data } = await api.rest.repos.getCommit({ ...target, ref: created });
+              requireThat(
+                data.sha === created &&
+                  data.parents.length === 1 &&
+                  data.parents[0].sha === base &&
+                  data.files,
+              );
+              exactPaths(
+                change,
+                data.files.map((f) => f.filename),
+              );
+              for (const f of data.files) {
+                requireThat(f.status === 'added');
+                const blob = await api.rest.git.getBlob({ ...target, file_sha: sha.parse(f.sha) });
+                requireThat(
+                  decode(blob.data) === change.files.find((p) => p.path === f.filename)?.content,
+                );
+              }
+              requireThat((await ref(branch)) === base && (await ref(change.head)) === created);
+            }
           });
           api.hook.after('request', (result, o) => {
+            if (o.url.endsWith('/git/refs')) {
+              const response = z
+                .object({ ref: z.string(), object: z.object({ sha }) })
+                .parse(result.data);
+              requireThat(response.ref === o.ref && response.object.sha === o.sha);
+              created = response.object.sha;
+            }
             if (o.url === '/repos/{owner}/{repo}/commits')
               requireThat(z.array(z.object({ sha })).parse(result.data)[0]?.sha === base);
           });
@@ -240,15 +312,20 @@ export function repository(config: Config): Repository {
       gl?.token && gl.baseUrl === 'https://' + host && gl.apiBaseUrl === gl.baseUrl + '/api/v4',
     );
     const api = new Gitlab({ host: gl.baseUrl, token: gl.token });
-    const ref = async (name: string) =>
-      sha.parse((await api.Branches.show(project, name)).commit.id);
+    const ref = async (name: string) => {
+      const r = await api.Branches.show(project, name);
+      requireThat(r.name === name);
+      return sha.parse(r.commit.id);
+    };
     return {
       async read(path, commit) {
+        permit(blueprintPath(path));
         const file = await api.RepositoryFiles.show(project, path, sha.parse(commit));
         permit(file.file_path === path && file.commit_id === commit && file.size <= 35000);
         return decode(file);
       },
       async publish(change) {
+        validateChange(s, change);
         permit(ctx);
         const base = await ref(branch);
         await absent(ref(change.head));
@@ -256,15 +333,55 @@ export function repository(config: Config): Repository {
           await absent(api.RepositoryFiles.show(project, path, base));
         const action = createPublishGitlabMergeRequestAction({ integrations });
         const { context, outputs } = await isolated(ctx, change);
-        let verified = false;
+        let verified = false,
+          created: string | undefined;
         await action.handler({
           ...context,
           async checkpoint({ key, fn }) {
             permit(!ctx.signal?.aborted);
             if (key === 'commit.to.' + project + '.' + change.head) {
               requireThat((await ref(change.head)) === base);
+              const result = await fn();
+              created = sha.parse(result);
+              return result;
+            } else if (key === 'create.mr.' + project + '.' + change.head) {
+              permit(created);
+              const commit = await api.Commits.show(project, created);
+              requireThat(
+                commit.id === created &&
+                  commit.parent_ids?.length === 1 &&
+                  commit.parent_ids[0] === base,
+              );
+              const diff = await api.Commits.showDiff(project, created);
+              exactPaths(
+                change,
+                diff.map((f) => f.new_path),
+              );
+              for (const f of diff) {
+                requireThat(
+                  f.new_file && !f.renamed_file && !f.deleted_file && f.b_mode === '100644',
+                );
+                const file = z
+                  .object({
+                    commit_id: sha,
+                    file_path: z.string(),
+                    content: z.string(),
+                    encoding: z.string(),
+                  })
+                  .parse(await api.RepositoryFiles.show(project, f.new_path, created));
+                requireThat(
+                  file.commit_id === created &&
+                    file.file_path === f.new_path &&
+                    decode(file) === change.files.find((p) => p.path === f.new_path)?.content,
+                );
+              }
+              requireThat((await ref(branch)) === base && (await ref(change.head)) === created);
               verified = true;
-            } else if (key.startsWith('create.mr.')) permit(verified);
+            } else
+              permit(
+                key === 'ensure.branch.' + project + '.' + change.head ||
+                  (verified && key === 'create.mr.assign.reviewers.' + project + '.' + change.head),
+              );
             return fn();
           },
           input: {
