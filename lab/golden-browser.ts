@@ -222,7 +222,7 @@ export async function startGolden() {
       assert.equal(await button('Preview files').isEnabled(), false);
       await page.getByRole('checkbox', { name: 'ansible', exact: true }).uncheck();
       await click('Preview files');
-      await page.getByText('Review 1 file', { exact: true }).waitFor();
+      await page.getByText('Review blueprint · 1 file', { exact: true }).waitFor();
       await send();
       assert.equal(tree.length, 1);
       net.files.set(tree[0].path, tree[0].content);
@@ -238,7 +238,7 @@ export async function startGolden() {
       assert.equal(await page.getByLabel('credentials_ref').count(), 0);
       await shoot('catalog');
       await click('Preview files');
-      await page.getByText('Review 4 files').waitFor();
+      await page.getByText('Review infrastructure request · 4 files').waitFor();
       const shown = await page.locator('.gp-review pre').allTextContents();
       assert.equal(shown.length, 4);
       await send();

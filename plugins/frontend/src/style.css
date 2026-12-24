@@ -112,6 +112,13 @@
   cursor: pointer;
   color: var(--blue);
 }
+.gp .gp-review-heading {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.gp .gp-review-heading h3 {
+  margin: 0;
+}
 .gp .gp-files {
   display: grid;
   gap: 0 16px;

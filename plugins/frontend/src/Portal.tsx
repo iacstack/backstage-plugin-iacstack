@@ -22,7 +22,7 @@ import {
   Terminal,
   GitPullRequest,
 } from 'lucide-react';
-import { Call, Row, Fleet, key, time, topology } from './model.js';
+import { Call, Row, Fleet, driftLabel, key, time, topology } from './model.js';
 import { Operations } from './Operations.js';
 import { GoldenPaths } from './GoldenPaths.js';
 
@@ -179,7 +179,7 @@ function Topology({ rows, row, select }: { rows: Row[]; row: Row; select: (r: Ro
               </small>
               <Badge value={r.state} />
               <small>
-                {r.reason} · Drift {r.drift}
+                {r.reason} · Drift {driftLabel(r)}
               </small>
             </button>
           ))}
@@ -208,6 +208,8 @@ const filters = [
   'drift',
   'approval',
 ] as const;
+const filterValue = (r: Row, field: (typeof filters)[number]) =>
+  field === 'drift' ? driftLabel(r) : r[field];
 export function Portal({ call, entity }: { call: Call; entity?: string }) {
   const [builder, openBuilder] = useState(false);
   const [tick, setTick] = useState(0),
@@ -234,7 +236,7 @@ export function Portal({ call, entity }: { call: Call; entity?: string }) {
   const visible = rows.filter(
     (r) =>
       [r.name, r.workflow, r.service].join(' ').toLowerCase().includes(search.toLowerCase()) &&
-      filters.every((f) => !values[f] || r[f] === values[f]),
+      filters.every((f) => !values[f] || filterValue(r, f) === values[f]),
   );
   const subset = visible
     .filter(metrics[metric][2])
@@ -413,7 +415,7 @@ export function Portal({ call, entity }: { call: Call; entity?: string }) {
                       }}
                     >
                       <option value="">{f[0].toUpperCase() + f.slice(1)}</option>
-                      {[...new Set(rows.map((r) => r[f]))].filter(Boolean).map((v) => (
+                      {[...new Set(rows.map((r) => filterValue(r, f)))].filter(Boolean).map((v) => (
                         <option key={v}>{v}</option>
                       ))}
                     </select>
@@ -486,7 +488,7 @@ export function Portal({ call, entity }: { call: Call; entity?: string }) {
                                 {r.reason}
                               </small>
                             </td>
-                            <td>{r.drift}</td>
+                            <td>{driftLabel(r)}</td>
                             <td>
                               {r.approval ?? '—'}
                               {r.state === 'approval' && (

@@ -7,6 +7,7 @@ import { resolve } from 'node:path';
 import { mkdirSync } from 'node:fs';
 import { retryBrowser } from '../lab/retry-browser';
 import { startGolden } from '../lab/golden-browser';
+import { startUx } from '../lab/ux-browser';
 async function main() {
   const app = express();
   const bundle = await build({
@@ -31,7 +32,12 @@ async function main() {
     },
     logLimit: 6,
   });
-  const lab = process.env.GOLDEN_LAB === '1' ? await startGolden() : await startLab();
+  const ux = process.env.UX_LAB === '1';
+  const lab = ux
+    ? startUx()
+    : process.env.GOLDEN_LAB === '1'
+      ? await startGolden()
+      : await startLab();
   const server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const addr = server.address();
@@ -81,7 +87,10 @@ async function main() {
   try {
     const browser = await chromium.launch({ executablePath: process.env.CHROME, headless: true });
     try {
-      const page = await browser.newPage({ viewport: { width: 1536, height: 985 } });
+      const page = await browser.newPage({
+        viewport: { width: 1536, height: 985 },
+        ...(ux ? { locale: 'pt-BR', timezoneId: 'America/Sao_Paulo' } : {}),
+      });
       page.on('response', (r) => {
         if (!r.ok()) console.log('HTTP', r.status(), new URL(r.url()).pathname);
       });

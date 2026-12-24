@@ -1,9 +1,10 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
   Database,
   GitPullRequest,
+  RefreshCw,
   Network,
   Plus,
   Server,
@@ -136,16 +137,28 @@ function Choice({
     </label>
   );
 }
-function Review({ call, payload, enabled }: { call: Call; payload: unknown; enabled: boolean }) {
+function Review({
+  call,
+  payload,
+  enabled,
+}: {
+  call: Call;
+  payload: { mode: 'design' | 'consume' } & Record<string, unknown>;
+  enabled: boolean;
+}) {
   const key = JSON.stringify(payload);
   const [view, set] = useState<{ key: string; preview: Preview }>(),
     [busy, wait] = useState(false),
     [error, fail] = useState(''),
-    [task, done] = useState('');
+    [task, done] = useState<{ id: string; key: string }>();
   const lock = useRef(false);
   const preview = view?.key === key ? view.preview : undefined;
+  const submitted = task?.key === key;
+  useEffect(() => {
+    if (view && view.key !== key) set(undefined);
+  }, [key, view]);
   async function run(submit: boolean) {
-    if (lock.current || !enabled) return;
+    if (lock.current || !enabled || submitted) return;
     if (
       submit &&
       (!preview ||
@@ -162,7 +175,6 @@ function Review({ call, payload, enabled }: { call: Call; payload: unknown; enab
     fail('');
     try {
       if (!submit) {
-        set(undefined);
         set({ key, preview: (await call('golden/preview', payload)) as Preview });
       } else if (preview) {
         const result = (await call('golden/task', {
@@ -171,9 +183,10 @@ function Review({ call, payload, enabled }: { call: Call; payload: unknown; enab
         })) as { id?: string };
         if (!result.id || !/^[a-zA-Z0-9_-]{1,128}$/.test(result.id))
           throw Error('Task unconfirmed');
-        done(result.id);
+        done({ id: result.id, key });
       }
     } catch {
+      if (!submit) set(undefined);
       fail(
         submit
           ? 'Submission unconfirmed. Check Scaffolder tasks and Git before submitting again.'
@@ -186,15 +199,25 @@ function Review({ call, payload, enabled }: { call: Call; payload: unknown; enab
   }
   return (
     <section className="gp-review">
-      <button className="primary" disabled={!enabled || busy} onClick={() => run(false)}>
-        Preview files <ArrowRight />
-      </button>
+      {!preview && !submitted && (
+        <button className="primary" disabled={!enabled || busy} onClick={() => run(false)}>
+          Preview files <ArrowRight />
+        </button>
+      )}
       {error && <p role="alert">{error}</p>}
       {preview && enabled && (
         <>
-          <h3>
-            Review {preview.files.length} {preview.files.length === 1 ? 'file' : 'files'}
-          </h3>
+          <div className="ia-line gp-review-heading">
+            <h3>
+              {payload.mode === 'design' ? 'Review blueprint' : 'Review infrastructure request'} ·{' '}
+              {preview.files.length} {preview.files.length === 1 ? 'file' : 'files'}
+            </h3>
+            {!submitted && (
+              <button disabled={busy} onClick={() => run(false)}>
+                <RefreshCw /> Regenerate preview
+              </button>
+            )}
+          </div>
           <p>{preview.destination} · Git review required · No direct apply</p>
           <div className="gp-files">
             {preview.files.map((f) => (
@@ -204,16 +227,18 @@ function Review({ call, payload, enabled }: { call: Call; payload: unknown; enab
               </details>
             ))}
           </div>
-          <button disabled={busy || !!task} className="primary" onClick={() => run(true)}>
-            <GitPullRequest />
-            Submit for review
-          </button>
+          {!submitted && (
+            <button disabled={busy} className="primary" onClick={() => run(true)}>
+              <GitPullRequest />
+              Submit for review
+            </button>
+          )}
         </>
       )}
       {task && (
-        <p>
-          Submitted to Scaffolder.{' '}
-          <a href={'/create/tasks/' + task}>
+        <p role="status">
+          {submitted ? 'Submitted to Scaffolder.' : 'Previous submission.'}{' '}
+          <a href={'/create/tasks/' + task.id}>
             Track task and review PR or MR <ArrowRight />
           </a>
         </p>
@@ -244,7 +269,7 @@ function Builder({ g, call }: { g: Destination; call: Call }) {
   const ready =
     valid(name) && /^v[1-9][0-9]{0,5}$/.test(version) && nodes.length > 0 && !!layers(nodes);
   const payload = {
-    mode: 'design',
+    mode: 'design' as const,
     cluster: g.cluster,
     namespace: g.namespace,
     definition: {

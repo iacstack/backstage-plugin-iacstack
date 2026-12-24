@@ -13,7 +13,7 @@ Build a reusable stack graph in the portal. Keep the definition and every reques
 
 ## Author, review and publish
 
-In **IaC Stack → Golden Paths**, select a destination. Name a version such as commerce v1. Add Network, EC2, RDS and Ansible. Select each node to edit its name, fixed parameters and dependencies. Tick **Squad chooses** for inputs the requester may change. Set EC2 and RDS to depend on Network and Ansible to depend on both. Review the deployment stages and the exact YAML. **Submit for review** starts a Scaffolder task and links to its output.
+In **IaC Stack → Golden Paths**, select a destination. Name a version such as commerce v1. Add Network, EC2, RDS and Ansible. Select each node to edit its name, fixed parameters and dependencies. Tick **Squad chooses** for inputs the requester may change. Set EC2 and RDS to depend on Network and Ansible to depend on both. Use **Preview files** to inspect the **Review blueprint** view. **Submit for review** starts a Scaffolder task and links to its output.
 
 The action opens a proposal at `blueprints/commerce/v1.yaml`. The [portable definition](../blueprints/commerce/v1.yaml) has no cluster secrets or Git URL. It is repository data, never a Kubernetes manifest. Keep the blueprint directory outside Argo CD's source path. Reuse across scopes requires compatible type contracts and a separate reviewed pin in each authorized repository.
 
@@ -22,6 +22,8 @@ After an independent human reviews and merges the proposal, a platform owner pin
 ![Squad request with three exposed choices](media/golden-catalog.png)
 
 ## Request a service
+
+**Review infrastructure request** shows the generated manifests. **Regenerate preview** refreshes the files and their digest. Editing the form invalidates the preview, even if you restore an earlier value. After **Submit for review**, follow the Scaffolder task for the review link. See the [browser checks](ux-verification.md).
 
 Choose the published version and a lowercase service prefix. For the example use orders, medium, two replicas and backups enabled. The requester sees only exposed choices. The preview shows every manifest, including fixed inputs and symbolic references. No raw secret is an allowed parameter. A secretRef is a preapproved local name and key such as `sandbox-app#db`. It travels as an opaque string in an IaCStack input. The vetted module must interpret it. Neither the broker nor the example resolves, lists or reads Secrets.
 

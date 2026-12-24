@@ -173,16 +173,29 @@ export function retained(attempts: Attempt[], records?: Records) {
   });
 }
 export const key = (s: Row) => [s.cluster, s.namespace, s.name, s.uid].join('/');
-export const time = (s?: string) =>
-  s
-    ? new Date(s).toLocaleString(undefined, {
-        month: 'short',
-        day: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-        second: '2-digit',
-      })
-    : '—';
+export function driftLabel(row: Pick<Row, 'mode' | 'drift' | 'current' | 'state'>) {
+  // Only the applicability of continuous monitoring is inferred here.
+  if (
+    row.drift === 'Unknown' &&
+    row.mode === 'OnDemand' &&
+    row.current === true &&
+    row.state !== 'unknown'
+  )
+    return 'N/A';
+  return row.drift || 'Unknown';
+}
+const timestamp = new Intl.DateTimeFormat('en-US', {
+  month: 'short',
+  day: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hourCycle: 'h23',
+});
+export function time(s?: string) {
+  const value = s ? Date.parse(s) : NaN;
+  return Number.isFinite(value) ? timestamp.format(value) : '—';
+}
 export function span(a?: string, b?: string) {
   return a && b && Date.parse(b) >= Date.parse(a)
     ? Math.round((Date.parse(b) - Date.parse(a)) / 1000) + 's'
