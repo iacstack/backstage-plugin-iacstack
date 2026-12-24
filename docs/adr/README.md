@@ -1,0 +1,15 @@
+# Architecture decision records
+
+Retrospective records documented on **2026-12-24**. The decision's status describes design approval, not release or certification. Accepted v0.2 decisions refer to the unreleased design and candidate [PR #8](https://github.com/iacstack/backstage-plugin-iacstack/pull/8); [v0.1.0](https://github.com/iacstack/backstage-plugin-iacstack/releases/tag/v0.1.0) remains the published baseline in the cited records. Consult [roadmap](../../ROADMAP.md), [installation](../install.md), [qualification](../qualification.md) and [RFC-004](https://github.com/iacstack/iac-stack-controller/blob/main/docs/design/rfc-004-backstage-integration.md) for details.
+
+| ADR | Decision | Status |
+| --- | --- | --- |
+| [0001](0001-backstage-client-boundary.md) | Native Backstage client, not an execution plane | Accepted |
+| [0002](0002-gitops-proposals.md) | GitOps proposals through trusted Scaffolder actions | Accepted |
+| [0003](0003-identity-operations.md) | Backend authorization and bound operational requests | Accepted |
+| [0004](0004-evidence-and-topology.md) | Contract-backed operational evidence and declared topology | Accepted |
+| [0005](0005-versioned-offerings.md) | Reusable versioned offerings and composed Golden Paths | Accepted |
+| [0006](0006-runtime-qualification.md) | Version-specific runtime compatibility and release gates | Accepted |
+| [0007](0007-dynamic-output-bindings.md) | Defer dynamic cross-stack output bindings | Deferred |
+
+For new architecture-affecting work, read relevant records and contracts during design. Create a Proposed record for a significant choice, obtain maintainer approval before marking Accepted, and verify adherence during qualification and documentation review. Keep implementation and promotion evidence separate. Preserve accepted history; when a decision changes, add a successor and link it from the superseded record instead of silently rewriting it. Do not include credentials, private evidence, or private approval records here.
