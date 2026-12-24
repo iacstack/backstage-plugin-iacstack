@@ -24,7 +24,7 @@ const scope = settings.parse([
     team: 'alpha',
     environment: 'sandbox',
     entities: [],
-    deployment: { namespace: 'platform', name: 'portal', version: 'v0.5.0' },
+    deployment: { namespace: 'platform', name: 'portal', version: 'v0.6.0' },
   },
 ])[0];
 const ref = { name: 'commerce', version: 'v1' };

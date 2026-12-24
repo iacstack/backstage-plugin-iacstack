@@ -31,7 +31,28 @@ const spec = {
   allowedOverrides: { instance_id: { pattern: 'local-[ab]', enum: ['local-a', 'local-b'] } },
 };
 const stack = (status: unknown = {}) =>
-  stackSchema.parse({ apiVersion, kind: 'IaCStack', metadata, spec, status });
+  stackSchema.parse({
+    apiVersion,
+    kind: 'IaCStack',
+    metadata,
+    spec,
+    status: {
+      capabilities: {
+        version: 'v1',
+        generation: 2,
+        alias: 'day2',
+        engine: 'argo',
+        intentHash: h,
+        integrationHash: h,
+        claimProtocol: 'ControllerClaimV1',
+        managedApproval: true,
+        retry: true,
+        reviewDigest: false,
+        check: false,
+      },
+      ...(status as object),
+    },
+  });
 const w = 'workflow-a',
   h = 'a'.repeat(64),
   planID = 'b'.repeat(64);
@@ -64,7 +85,7 @@ const c = {
       {
         name: 'agent',
         workflow: 'day2',
-        authorizedRunner: 'v0.5.0',
+        authorizedRunner: 'v0.6.0',
         values: { instance_id: ['local-a'] },
       },
     ],

@@ -15,7 +15,7 @@ spec:
       properties:
         payload:
           type: string
-          maxLength: 16384
+          maxLength: 49152
         stamp:
           type: string
           pattern: '^[a-f0-9]{64}$'

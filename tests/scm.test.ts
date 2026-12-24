@@ -30,7 +30,7 @@ function scope(values: object = {}, sourceHosts: string[] = []) {
       entities: [],
       sourceHosts,
       api: 'https://kube.example.org',
-      deployment: { namespace: 'system', name: 'portal', version: 'v0.5.0' },
+      deployment: { namespace: 'system', name: 'portal', version: 'v0.6.0' },
       grants: [],
       catalog: { ...catalog, ...values },
     },

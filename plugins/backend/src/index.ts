@@ -33,11 +33,12 @@ export default createBackendPlugin({
         http: coreServices.httpRouter,
         auditor: coreServices.auditor,
         auth: coreServices.httpAuth,
+        userInfo: coreServices.userInfo,
         config: coreServices.rootConfig,
         policy: coreServices.permissions,
         registry: coreServices.permissionsRegistry,
       },
-      async init({ http, auth, config, policy, registry, auditor }) {
+      async init({ http, auth, userInfo, config, policy, registry, auditor }) {
         registry.addPermissions(permissions);
         const scopes = settings.parse(config.get('iacstack.scopes'));
         http.use(
@@ -51,7 +52,14 @@ export default createBackendPlugin({
               const user = credentials.principal.userEntityRef;
               if (credentials.principal.actor || user === 'user:default/guest')
                 throw new Failure(403, 'Forbidden');
-              return { user, access: access(scopes, user, await allowed(policy, credentials)) };
+              const info = await userInfo.getUserInfo(credentials).catch(() => undefined);
+              const ownership = new Set(
+                info?.userEntityRef === user ? info.ownershipEntityRefs : [],
+              );
+              return {
+                user,
+                access: access(scopes, user, await allowed(policy, credentials), ownership),
+              };
             },
             repository(config),
             auditor,

@@ -45,7 +45,29 @@ const condition = z.object({
   reason: z.string().optional(),
   lastTransitionTime: timestamp.optional(),
 });
+export const previewBinding = z
+  .object({
+    sha256: digest,
+    size: z.number().int().positive().max(262144),
+    mediaType: z.literal('text/plain'),
+    workflowUID: id,
+  })
+  .strict();
+const capabilitiesSchema = z.object({
+  version: z.literal('v1'),
+  alias: label,
+  engine: z.enum(['argo', 'tekton']),
+  generation: z.number().int().positive().safe(),
+  intentHash: digest,
+  integrationHash: digest,
+  claimProtocol: z.enum(['Disabled', 'LegacyPatch', 'ControllerClaimV1']),
+  managedApproval: z.boolean().optional(),
+  retry: z.boolean(),
+  check: z.boolean(),
+  reviewDigest: z.boolean(),
+});
 const gate = z.object({
+  preview: previewBinding.optional(),
   pending: z.boolean(),
   workflow: label,
   workflowUID: id,
@@ -76,6 +98,7 @@ const execution = z.object({
       serviceAccountName: label.optional(),
       authorizationRequired: z.boolean().optional(),
       approvalRequest: z.string().optional(),
+      reviewDigest: z.boolean().optional(),
     })
     .optional(),
   sequence: z.number().optional(),
@@ -133,6 +156,7 @@ export const stackSchema = z.object({
   }),
   status: z
     .object({
+      capabilities: capabilitiesSchema.optional().catch(undefined),
       conditions: z.array(condition).default([]),
       execution: execution.optional(),
       lastCheckTime: timestamp.optional(),
@@ -160,6 +184,17 @@ export const stackSchema = z.object({
     .prefault({}),
 });
 export type Stack = z.infer<typeof stackSchema>;
+export function capabilities(s: Stack) {
+  const c = s.status.capabilities;
+  if (
+    c?.alias !== s.spec.workflowRef?.name ||
+    c?.generation !== s.metadata.generation ||
+    c?.engine !== 'argo' ||
+    c.claimProtocol === 'Disabled'
+  )
+    return;
+  return c;
+}
 export const stackRef = (s: Stack) => ({
   name: s.metadata.name,
   uid: s.metadata.uid,

@@ -15,6 +15,7 @@ import { Failure, requireThat, label } from './contract';
 
 type Catalog = NonNullable<Scope['catalog']>;
 type Change = {
+  base?: string;
   files: { path: string; content: string }[];
   head: string;
   title: string;
@@ -22,6 +23,7 @@ type Change = {
   reserved: string[];
 };
 export type Review = {
+  revision?(): Promise<string>;
   read(path: string, commit: string): Promise<string>;
   publish(change: Change): Promise<string>;
 };
@@ -43,7 +45,7 @@ function blueprintPath(path: string) {
   const [, name, version] = path.split('/');
   return (
     path.split('/').length === 3 &&
-    path.startsWith('blueprints/') &&
+    (path.startsWith('blueprints/') || path.startsWith('offerings/')) &&
     label.max(26).safeParse(name).success &&
     /^v[1-9][0-9]{0,5}\.yaml$/.test(version)
   );
@@ -193,6 +195,11 @@ export function repository(config: Config): Repository {
         return data.tree;
       };
       return {
+        async revision() {
+          const { data } = await api.rest.git.getRef({ ...target, ref: 'heads/' + branch });
+          requireThat(data.ref === 'refs/heads/' + branch);
+          return sha.parse(data.object.sha);
+        },
         async read(path, commit) {
           permit(blueprintPath(path));
           const item = (await tree(commit)).find((f) => f.path === path);
@@ -212,6 +219,7 @@ export function repository(config: Config): Repository {
             return sha.parse(data.object.sha);
           };
           const base = await ref(branch);
+          requireThat(!change.base || change.base === base);
           await absent(ref(change.head));
           const entries = await tree(base);
           requireThat(
@@ -318,6 +326,7 @@ export function repository(config: Config): Repository {
       return sha.parse(r.commit.id);
     };
     return {
+      revision: () => ref(branch),
       async read(path, commit) {
         permit(blueprintPath(path));
         const file = await api.RepositoryFiles.show(project, path, sha.parse(commit));
@@ -328,6 +337,7 @@ export function repository(config: Config): Repository {
         validateChange(s, change);
         permit(ctx);
         const base = await ref(branch);
+        requireThat(!change.base || change.base === base);
         await absent(ref(change.head));
         for (const path of change.reserved)
           await absent(api.RepositoryFiles.show(project, path, base));

@@ -7,6 +7,7 @@ import {
   Records,
   Review,
   Step,
+  technical,
   driftLabel,
   key,
   time,
@@ -22,38 +23,44 @@ function Steps({ call, base, uid, tick }: { call: Call; base: string; uid: strin
   const result = useRead<Step[]>(call, base + 'steps' + query, tick);
   const [link, set] = useState('');
   const text = useRead<{ content: string; truncated?: boolean }>(call, link, 0);
+  const row = (s: Step) => {
+    const target = '&node=' + s.id;
+    return (
+      <div key={s.id} className="ia-step">
+        <div className="ia-line">
+          <Badge value={s.phase} />
+          <b>{s.name}</b> {s.type} · {span(s.started, s.finished)}
+          {s.logs && (
+            <button onClick={() => set(base + 'logs' + query + target)}>Last 160 lines</button>
+          )}
+          {s.artifacts?.map((a) => (
+            <button key={a} onClick={() => set(base + 'artifact' + query + target + '&name=' + a)}>
+              {a}
+            </button>
+          ))}
+        </div>
+        {link && new URLSearchParams(link.split('?')[1]).get('node') === s.id && (
+          <div aria-live="polite" className="ia-read">
+            <button onClick={() => set('')}>Close evidence</button>
+            {text.data?.truncated && (
+              <p role="status">Log truncated. Showing up to 160 complete lines and 48 KiB.</p>
+            )}
+            <pre>{text.data?.content ?? text.error ?? 'Loading…'}</pre>
+          </div>
+        )}
+      </div>
+    );
+  };
+  const internal = result.data?.filter(technical) ?? [];
   return (
     <section>
       <h3>Workflow steps</h3>
-      {result.error ??
-        result.data?.map((s) => (
-          <div className="ia-line ia-step" key={s.id}>
-            <Badge value={s.phase} />
-            <b>{s.name}</b> {s.type} · {span(s.started, s.finished)}
-            {s.logs && (
-              <button onClick={() => set(base + 'logs' + query + '&node=' + s.id)}>
-                Last 160 lines
-              </button>
-            )}
-            {s.artifacts?.map((a) => (
-              <button
-                key={a}
-                onClick={() => set(base + 'artifact' + query + '&node=' + s.id + '&name=' + a)}
-              >
-                {a}
-              </button>
-            ))}
-          </div>
-        )) ??
-        'Loading steps…'}
-      {link && (
-        <>
-          <button onClick={() => set('')}>Close evidence</button>
-          {text.data?.truncated && (
-            <p role="status">Log truncated. Showing up to 160 complete lines and 48 KiB.</p>
-          )}
-          <pre>{text.data?.content ?? text.error ?? 'Loading…'}</pre>
-        </>
+      {result.error ?? result.data?.filter((s) => !technical(s)).map(row) ?? 'Loading steps…'}
+      {internal.length > 0 && (
+        <details>
+          <summary>Technical nodes ({internal.length})</summary>
+          {internal.map(row)}
+        </details>
       )}
     </section>
   );
@@ -182,8 +189,7 @@ export function RetryPanel({
       <h3>Manual retry</h3>
       <p>
         {tracked ? 'Another retry ' : 'Availability '}
-        <Badge value={retry?.state ?? 'Unavailable'} />{' '}
-        {retry?.reason === 'NoRetryInV050' ? 'v0.5.0 has no delegated retry API.' : retry?.reason}
+        <Badge value={retry?.state ?? 'Unavailable'} /> {retry?.reason}
         {retry?.eligible === true &&
           !p &&
           ' · Controller eligibility alone does not authorize submission.'}
@@ -398,50 +404,57 @@ function Actions({
                 <p>
                   Workflow {review.workflow} · Gate {review.gate} · Expires {time(review.expires)}
                 </p>
+                <p>
+                  {review.verified
+                    ? 'Report digest verified'
+                    : 'Independent report digest unavailable'}
+                </p>
                 <pre>{review.content}</pre>
                 <p>
                   Plan ID <code>{review.planID}</code>
                 </p>
                 {d.canDecide && (
-                  <>
+                  <div className="ia-review">
                     <label>
                       Confirm the reviewed plan ID{' '}
                       <input value={confirm} onChange={(e) => setConfirm(e.target.value)} />
                     </label>
                     {review.required.map((k) => (
                       <label key={k}>
-                        {k}{' '}
+                        {k === 'chg' ? 'Change ticket (CHG)' : k}{' '}
                         <input
                           maxLength={160}
                           onChange={(e) => edit({ ...values, [k]: e.target.value })}
                         />
                       </label>
                     ))}
-                    {['Reject', 'Approve'].map((decision) => (
-                      <button
-                        key={decision}
-                        disabled={
-                          busy ||
-                          confirm !== review.planID ||
-                          Date.now() >= Date.parse(review.expires) ||
-                          (decision === 'Approve' &&
-                            review.required.some((k) => !values[k]?.trim()))
-                        }
-                        onClick={() =>
-                          submit({
-                            action: 'decide',
-                            decision,
-                            fields: decision === 'Reject' ? {} : values,
-                            planID: review.planID,
-                            receipt: review.receipt,
-                            confirmed: true,
-                          })
-                        }
-                      >
-                        {decision}
-                      </button>
-                    ))}
-                  </>
+                    <div className="ia-line">
+                      {['Reject', 'Approve'].map((decision) => (
+                        <button
+                          key={decision}
+                          disabled={
+                            busy ||
+                            confirm !== review.planID ||
+                            Date.now() >= Date.parse(review.expires) ||
+                            (decision === 'Approve' &&
+                              review.required.some((k) => !values[k]?.trim()))
+                          }
+                          onClick={() =>
+                            submit({
+                              action: 'decide',
+                              decision,
+                              fields: decision === 'Reject' ? {} : values,
+                              planID: review.planID,
+                              receipt: review.receipt,
+                              confirmed: true,
+                            })
+                          }
+                        >
+                          {decision}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 )}
               </>
             ))}
@@ -459,14 +472,22 @@ export function Operations(props: Props) {
     a = d.attempt;
   return (
     <section className="ia-card">
-      {d.retryPreview ? (
-        <p>Development controller · Only delegated retry is enabled for testing.</p>
-      ) : (
-        !d.runtime && <p role="alert">Compatible runtime unconfirmed. Actions unavailable.</p>
+      {!d.runtime && (
+        <p role="alert">Controller v0.6.0 could not be verified. Actions unavailable.</p>
       )}
       {tab === 'Overview' && (
         <>
           <h3>Stack details</h3>
+          {d.capabilities ? (
+            <p>
+              Argo · {d.capabilities.claim} · Retry{' '}
+              {d.capabilities.retry ? 'supported' : 'unavailable'} · Review digest{' '}
+              {d.capabilities.reviewDigest ? 'required' : 'optional'} · Check{' '}
+              {d.capabilities.check ? 'supported' : 'unavailable'}
+            </p>
+          ) : (
+            <p>Runner capabilities unverified. Actions unavailable.</p>
+          )}
           <div className="ia-grid">
             {Object.entries({
               'Workflow alias': r.workflow,
@@ -512,6 +533,12 @@ export function Operations(props: Props) {
               <p>
                 Scheduled {time(a.scheduled)} · Finished {time(a.finished)} · {a.result} {a.reason}
               </p>
+              {a.closure && (
+                <p>
+                  Closure {a.closure}{' '}
+                  {a.observationEnded && '· Observation ended ' + time(a.observationEnded)}
+                </p>
+              )}
               {a.uid && <Steps key={a.uid} {...{ base, call, tick }} uid={a.uid} />}
             </>
           ) : (
@@ -523,11 +550,7 @@ export function Operations(props: Props) {
         (d.history ? <History {...{ base, call, tick }} /> : 'History unavailable.')}
       {tab === 'Governance' && (
         <>
-          <h3>Policy and human review</h3>
-          <p>
-            <Badge value={r.policy} /> {r.policyReason} · Approval {r.approval ?? 'Unknown'} ·
-            Deadline {time(r.deadline)}
-          </p>
+          <Governance row={r} managed={d.managed} />
           <p>
             Current grant {a?.grant ? 'observed' : 'unconfirmed'} · Claim{' '}
             {a?.claim ? 'observed' : 'unconfirmed'}
@@ -537,5 +560,37 @@ export function Operations(props: Props) {
       {['Requests', 'Governance'].includes(tab) && <Actions {...props} detail={d} />}
       {tab === 'Requests' && d.requests && <Requests {...{ base, call, tick }} />}
     </section>
+  );
+}
+export function Governance({ row: r, managed }: { row: Row; managed: boolean }) {
+  return (
+    <div className="ia-governance">
+      <div>
+        <h3>Human review</h3>
+        <Badge value={r.approval} />
+        <p>
+          {managed
+            ? 'Managed manual gate'
+            : r.approval === 'Pending'
+              ? 'Approval pending · Origin unverified'
+              : 'No eligible review for this identity'}
+        </p>
+        {r.deadline && <small>Deadline {time(r.deadline)}</small>}
+      </div>
+      <div>
+        <h3>Policy evaluation</h3>
+        <Badge value={r.policy} />
+        <p>
+          {r.policy === 'Unknown'
+            ? 'No verified decision for this attempt. A manual gate may still apply.'
+            : r.policy === 'RequireApproval'
+              ? 'Policy recommends human review.'
+              : r.policy === 'Deny'
+                ? 'Policy denied this attempt.'
+                : 'Policy permits automatic execution.'}{' '}
+          {r.policy !== 'Unknown' && r.policyReason}
+        </p>
+      </div>
+    </div>
   );
 }

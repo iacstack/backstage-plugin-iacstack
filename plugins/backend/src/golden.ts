@@ -11,12 +11,13 @@ import {
   proposal,
 } from './blueprint';
 import { openProposal } from './gitops';
+import { submitCatalog } from './catalog';
 import { Repository, Review, unavailable } from './scm';
 
 export function offer(a: Access) {
   const g = a.scope.catalog,
     config = g?.golden;
-  if (!config || !g) return;
+  if (!g || (!config && !g.registry)) return;
   const mode = a.allowed('design') ? 'design' : a.allowed('consume') ? 'consume' : undefined;
   if (!mode) return;
   return {
@@ -24,10 +25,11 @@ export function offer(a: Access) {
     unavailable: unavailable(g),
     repository: (g.host ?? 'github.com') + '/' + g.owner + '/' + g.repository,
     branch: g.branch,
-    types: mode === 'design' ? config.types : undefined,
+    registry: g.registry ? true : undefined,
+    types: mode === 'design' ? config?.types : undefined,
     published:
       mode === 'consume'
-        ? config.published.map(({ name, version }) => ({ name, version }))
+        ? config?.published.map(({ name, version }) => ({ name, version }))
         : undefined,
   };
 }
@@ -69,7 +71,9 @@ export async function proposeGolden(
   task: string,
   repo: Repository,
 ) {
-  const { payload, stamp } = submission.parse(raw);
+  const legacy = submission.safeParse(raw);
+  if (!legacy.success) return submitCatalog(scopes, raw, task, repo);
+  const { payload, stamp } = legacy.data;
   const c = await client(destination(scopes, payload));
   const scm = await repo(c.scope);
   const current = await preview(c, payload, scm);

@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import {
   code,
@@ -101,6 +103,8 @@ export function current(s: Stack) {
     attempt: x.attempt,
     trigger: code(x.trigger),
     phase: code(x.phase),
+    closure: code(x.closure),
+    observationEnded: x.observationEndedAt,
     scheduled: x.scheduledAt,
     finished: x.finishedAt,
     result: code(x.result),
@@ -323,7 +327,8 @@ export async function review(c: Client, s: Stack, g: Gate) {
   );
   const a = JSON.parse(values[0].value);
   requireThat(
-    a.planID === g.planID &&
+    isDeepStrictEqual(a.preview, g.preview) &&
+      a.planID === g.planID &&
       a.workflow === g.workflow &&
       a.intentHash === g.intentHash &&
       a.artifact === g.artifact &&
@@ -331,11 +336,20 @@ export async function review(c: Client, s: Stack, g: Gate) {
       hash(a.required ?? []) === hash(g.required),
   );
   const content = await artifact(c, w, g.artifactNodeID, g.artifact);
+  if (g.preview)
+    requireThat(
+      g.preview.workflowUID === w.metadata.uid &&
+        Buffer.byteLength(content) === g.preview.size &&
+        createHash('sha256').update(content, 'utf8').digest('hex') === g.preview.sha256,
+      409,
+      'ReviewChanged',
+    );
   requireThat(
     (await workflow(c, s, g.workflowUID)).metadata.resourceVersion === w.metadata.resourceVersion,
   );
   return {
     content,
+    verified: !!g.preview,
     planID: g.planID,
     required: g.required,
     expires: g.expiresAt,

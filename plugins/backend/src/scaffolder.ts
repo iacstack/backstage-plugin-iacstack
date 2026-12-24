@@ -20,7 +20,7 @@ export function goldenAction(
     schema: {
       input: (z) =>
         z
-          .object({ payload: z.string().max(16384), stamp: z.string().regex(/^[a-f0-9]{64}$/) })
+          .object({ payload: z.string().max(49152), stamp: z.string().regex(/^[a-f0-9]{64}$/) })
           .strict(),
       output: { url: (z) => z.string(), expected: (z) => z.string() },
     },

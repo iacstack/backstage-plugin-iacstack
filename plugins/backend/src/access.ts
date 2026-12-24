@@ -4,6 +4,7 @@ import { dns, label, Failure, requireThat } from './contract';
 import { request } from 'node:https';
 import { readFileSync } from 'node:fs';
 import { goldenCatalog } from './blueprint';
+import { registry, entitlement } from './offering';
 
 const verbs = [
   'fleet',
@@ -52,6 +53,7 @@ const grant = z
       .regex(/^(?:system:serviceaccount:[a-z0-9-]+:[a-z0-9-]+|portal:[a-z0-9._-]+)$/),
     tokenFile: z.string().min(1),
     actions: z.array(z.enum(verbs)),
+    catalogVersions: z.array(entitlement).max(5000).optional(),
     targets: z
       .array(
         z
@@ -72,6 +74,10 @@ const scope = z
     namespace: label,
     environment: label,
     team: label,
+    groups: z
+      .array(z.string().regex(/^group:[a-z0-9._-]+\/[a-z0-9._-]+$/))
+      .max(64)
+      .optional(),
     catalog: z
       .object({
         provider: z
@@ -82,10 +88,17 @@ const scope = z
         repository: label,
         branch: label,
         module: z.string().regex(/^https:\/\/[a-z0-9.-]+\/[a-zA-Z0-9_-]+\/[a-zA-Z0-9_-]+$/),
-        revision: z.string().regex(/^[a-f0-9]{40}$/),
-        aliases: z.object({ network: label, ec2: label, database: label, ansible: label }),
-        templates: z.array(z.enum(['instance', 'environment'])),
+        revision: z
+          .string()
+          .regex(/^[a-f0-9]{40}$/)
+          .optional(),
+        aliases: z
+          .object({ network: label, ec2: label, database: label, ansible: label })
+          .strict()
+          .optional(),
+        templates: z.array(z.enum(['instance', 'environment'])).default([]),
         golden: goldenCatalog.optional(),
+        registry: registry.optional(),
       })
       .strict()
       .optional(),
@@ -96,7 +109,7 @@ const scope = z
       namespace: label,
       name: dns,
       version: z.string(),
-      retryImage: z
+      image: z
         .string()
         .regex(/^[a-z0-9.:-]+\/[a-z0-9._/-]+@sha256:[a-f0-9]{64}$/)
         .optional(),
@@ -133,6 +146,14 @@ export const settings = z
         ctx.addIssue({ code: 'custom', message: 'Ambiguous scope or identity' });
       if (scopes.has(key)) duplicate();
       if (s.catalog) {
+        if (
+          (s.catalog.templates.length || s.catalog.golden) &&
+          (!s.catalog.revision || !s.catalog.aliases || Object.keys(s.catalog.aliases).length !== 4)
+        )
+          ctx.addIssue({
+            code: 'custom',
+            message: 'Legacy catalog requires its exact revision and aliases',
+          });
         const { host, provider, module } = s.catalog;
         const source = module.split('/')[2];
         if (
@@ -172,12 +193,24 @@ export const settings = z
   });
 export type Scope = z.infer<typeof scope>;
 export type Grant = z.infer<typeof grant>;
-export type Access = { scope: Scope; grant: Grant; allowed: (v: Verb) => boolean };
-export function access(scopes: Scope[], user: string, decisions: Set<Verb>): Access[] {
+export type Access = { mine?: boolean; scope: Scope; grant: Grant; allowed: (v: Verb) => boolean };
+export function access(
+  scopes: Scope[],
+  user: string,
+  decisions: Set<Verb>,
+  ownership?: Set<string>,
+): Access[] {
   return scopes.flatMap((scope) => {
     const grant = scope.grants.find((g) => g.user === user);
     return grant
-      ? [{ scope, grant, allowed: (v: Verb) => grant.actions.includes(v) && decisions.has(v) }]
+      ? [
+          {
+            scope,
+            grant,
+            mine: scope.groups?.some((g) => ownership?.has(g)),
+            allowed: (v: Verb) => grant.actions.includes(v) && decisions.has(v),
+          },
+        ]
       : [];
   });
 }
@@ -366,17 +399,19 @@ export async function authorized(c: Client, verb: string, resource: string, name
     return false;
   }
 }
-export const retryRevision = 'af0d649836f501a9d2e931a20eec309da84dc689';
+export const controllerVersion = 'v0.6.0';
+export const candidateRevision = 'af0d649836f501a9d2e931a20eec309da84dc689';
+export const candidateImage =
+  'localhost/iacstack-backstage-v1-v02@sha256:54bbaf50edb5198257aa6ec7670e195c6c2959279f741b8f4254274887838a56';
 export const retryResource = 'iacstackretryrequests';
 export const retryKind = 'IaCStackRetryRequest';
 export async function compatible(c: Client) {
-  return (await runtime(c)) === 'v0.5.0';
+  return (await runtime(c)) === controllerVersion;
 }
-// Keep development attestation separate from the supported baseline. It only
-// authorizes checking the retry contract, never other mutations or templates.
+// Never infer a controller version from a mutable tag or partial rollout.
 export async function runtime(c: Client) {
   const d = c.scope.deployment;
-  if (d.version !== 'v0.5.0' && !(d.version === retryRevision && d.retryImage)) return;
+  if (d.version !== controllerVersion || !d.image || d.image !== candidateImage) return;
   try {
     const [raw, discovery] = await Promise.all([
       c.call('/apis/apps/v1/namespaces/' + d.namespace + '/deployments/' + d.name),
@@ -427,25 +462,16 @@ export async function runtime(c: Client) {
       !!image
     ))
       return;
-    if (d.version === retryRevision) {
-      const retry = api.resources.find((r) => r.name === retryResource);
-      if (
-        image === d.retryImage &&
-        api.groupVersion === 'iacstack.io/v1alpha1' &&
-        retry?.kind === retryKind &&
-        retry.namespaced &&
-        retry.verbs?.includes('get') &&
-        retry.verbs.includes('create')
-      )
-        return 'retry-preview';
-      return;
-    }
+    const retry = api.resources.find((r) => r.name === retryResource);
     if (
-      /^ghcr\.io\/iacstack\/iacstack-controller:(?:v0\.5\.0)(?:@sha256:aa233d5644b4127e0ab9e7256a67f01981cb21dcbf05fcb8734086350be1f84e)?$/.test(
-        image,
-      )
+      image === d.image &&
+      api.groupVersion === 'iacstack.io/v1alpha1' &&
+      retry?.kind === retryKind &&
+      retry.namespaced &&
+      retry.verbs?.includes('get') &&
+      retry.verbs.includes('create')
     )
-      return 'v0.5.0';
+      return controllerVersion;
   } catch {
     return;
   }

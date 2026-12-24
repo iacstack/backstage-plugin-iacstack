@@ -20,7 +20,8 @@ const graph = {
 export function manifests(scope: Scope, product: Product, raw: unknown) {
   const params = order.parse(raw),
     catalog = scope.catalog;
-  permit(catalog?.templates.includes(product) && catalog);
+  permit(catalog?.templates.includes(product) && catalog && catalog.aliases && catalog.revision);
+  const aliases = catalog.aliases;
   permit(params.environment === scope.environment);
   const parts: (keyof typeof graph)[] =
     product === 'instance' ? ['ec2'] : ['network', 'ec2', 'database', 'ansible'];
@@ -48,7 +49,7 @@ export function manifests(scope: Scope, product: Product, raw: unknown) {
           path: 'modules/' + kind,
           version: catalog.revision,
         },
-        workflowRef: { name: catalog.aliases[kind] },
+        workflowRef: { name: aliases[kind] },
         lifecycle: { deletionPolicy: 'Retain' },
         inputs: {
           service: params.name,
@@ -95,6 +96,7 @@ export async function openProposal(
   task: string,
   scm: Review,
   mode: 'design' | 'consume' | 'template',
+  base?: string,
 ) {
   const s = c.scope,
     g = s.catalog;
@@ -111,9 +113,11 @@ export async function openProposal(
       for (const ext of ['yaml', 'yml', 'json']) reserved.add(path.replace(/\.[a-z]+$/, '.' + ext));
   const title =
     mode === 'design'
-      ? 'Propose Golden Path ' + files[0].path
+      ? (files[0].path.startsWith('offerings/') ? 'Propose offering ' : 'Propose Golden Path ') +
+        files[0].path
       : ('Request ' + files.map((f) => f.name).join(', ') + ' in ' + s.environment).slice(0, 196);
   const url = await scm.publish({
+    ...(base ? { base } : {}),
     files,
     head,
     title,

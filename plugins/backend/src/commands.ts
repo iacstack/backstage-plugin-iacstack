@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import {
   Stack,
+  capabilities,
   stackRef,
   summary,
   hash,
@@ -25,7 +26,7 @@ import {
   runtime,
   retryKind,
   retryResource,
-  retryRevision,
+  controllerVersion,
 } from './access';
 import { retryConfirmation, retrySpec, retryIdentity } from './retry';
 import { review } from './evidence';
@@ -102,7 +103,7 @@ function matches(rule: Stack['spec']['allowedOverrides'][string], value: string)
 }
 const protectedKey =
   /credential|password|secret|token|approval|authorization|access_key|private_key|api_key|backend|state_key|statekey|workflow|serviceaccount|service_account|namespace|policy|revision|source|destroy|command|script|shell|tf_args|constructor|prototype/i;
-export function target(c: Client, s: Stack, runner = 'v0.5.0') {
+export function target(c: Client, s: Stack, runner = controllerVersion) {
   return c.grant.targets.find(
     (t) =>
       t.name === s.metadata.name &&
@@ -110,7 +111,7 @@ export function target(c: Client, s: Stack, runner = 'v0.5.0') {
       t.authorizedRunner === runner,
   );
 }
-export function options(c: Client, s: Stack, runner = 'v0.5.0') {
+export function options(c: Client, s: Stack, runner = controllerVersion) {
   const t = target(c, s, runner);
   permit(t);
   const values: Record<string, string[]> = {};
@@ -141,6 +142,8 @@ export function currentGate(s: Stack) {
     g = x?.approval,
     i = x?.intent,
     m = s.metadata;
+  const caps = capabilities(s);
+  supported(caps?.managedApproval === true);
   supported(
     x &&
       g &&
@@ -152,7 +155,10 @@ export function currentGate(s: Stack) {
   );
   const name = 'approval-' + hash([m.uid, x.workflowUID, g.nodeID, g.planID]);
   requireThat(
-    g.pending &&
+    (!caps.reviewDigest || !!g.preview) &&
+      (!x.integration?.reviewDigest || !!g.preview) &&
+      (!g.preview || (g.preview.workflowUID === x.workflowUID && g.preview.sha256 !== g.planID)) &&
+      g.pending &&
       x.approvalState === 'Pending' &&
       !x.finishedAt &&
       x.phase === 'Waiting' &&
@@ -199,6 +205,7 @@ export function decisionSpec(
     nodeID: g.nodeID,
     planID,
     decision,
+    ...(decision === 'Approve' && g.preview ? { reviewDigest: g.preview.sha256 } : {}),
     ...(keys.length ? { fields } : {}),
   };
 }
@@ -254,7 +261,8 @@ export async function prepareRetry(c: Client, s: Stack, execution: unknown) {
   permit(
     c.allowed('detail') && c.allowed('execution') && c.allowed('requests') && c.allowed('retry'),
   );
-  const spec = retrySpec(s, execution, options(c, s, retryRevision));
+  supported(capabilities(s)?.retry === true);
+  const spec = retrySpec(s, execution, options(c, s, controllerVersion));
   const name = 'retry-' + spec.workflow;
   permit(
     (await authorized(c, 'create', retryResource)) &&
@@ -267,7 +275,7 @@ export async function execute(c: Client, name: string, raw: unknown) {
   permit(c.allowed('detail') && c.allowed(body.action));
   const { stack: s, execution } = await readStack(c, name);
   if (body.action === 'retry') {
-    supported((await runtime(c)) === 'retry-preview');
+    supported((await runtime(c)) === controllerVersion);
     requireThat(snapshot(s) === body.snapshot);
     const q = await prepareRetry(c, s, execution);
     requireThat(isDeepStrictEqual(q.previous, body.previous));
@@ -275,7 +283,7 @@ export async function execute(c: Client, name: string, raw: unknown) {
     requireThat(
       snapshot(fresh.stack) === body.snapshot &&
         isDeepStrictEqual(
-          retrySpec(fresh.stack, fresh.execution, options(c, fresh.stack, retryRevision)),
+          retrySpec(fresh.stack, fresh.execution, options(c, fresh.stack, controllerVersion)),
           q.spec,
         ),
     );
@@ -285,6 +293,7 @@ export async function execute(c: Client, name: string, raw: unknown) {
     };
   }
   permit(target(c, s));
+  supported(capabilities(s));
   requireThat(
     snapshot(s) === body.snapshot &&
       !s.metadata.deletionTimestamp &&
