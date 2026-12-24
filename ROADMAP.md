@@ -122,6 +122,16 @@ Show executable steps and approval checkpoints by default. Keep the complete nod
 
 Test nested groups, suspended approvals, repeated names across attempts, denied evidence, keyboard navigation and narrow layouts. Switching steps or attempts must clear stale evidence and ignore late responses. Preserve the controller's zero-based attempt numbers, including the initial attempt `0`.
 
+## v0.2.0 · Governance review card
+
+**Change ticket.** When the reviewed gate declares `chg`, display **Change ticket (CHG)** with a programmatically associated label. Give the ticket and **Confirm the reviewed plan ID** distinct space and stack the fields on narrow screens. Keep the payload key `chg` and the existing [decision rules](plugins/backend/src/commands.ts). Preserve exact plan ID confirmation, required fields for approval, rejection behavior, expiry, receipt checks and authorization.
+
+**Human review and policy.** Give approval status, deadline and reason a separate section from policy evaluation. Attribute the request to a manual gate or a policy recommendation only when the contract identifies the source for the current execution. A pending approval alone does not identify its origin. Show a verified policy decision and its reason independently. Use `Not configured` or `Not evaluated` only when explicitly supported by the contract. Preserve `Unknown` for missing, unrecognized or mismatched evidence, as in the [v0.1.0 projection](plugins/backend/src/contract.ts). Never infer configuration, evaluation or permission to proceed from `Unknown`.
+
+For a confirmed pending gate with unknown policy, explain on the card that human approval is pending and no policy result can be verified for this execution. Keep the same action eligibility and denial rules.
+
+**Acceptance.** Add unit tests for the accessible label, unchanged approval and rejection payloads, plan confirmation and permission checks. Cover a manual gate without policy evidence, a verified policy recommendation, a denial, an unknown origin and a policy result from a different workflow UID. Test explicit configuration and evaluation states only where supported. Add visual tests at desktop and mobile widths in both themes for field spacing, keyboard focus, long plan IDs and the two independent status sections.
+
 ## v0.2.0 · Qualify delegated manual retry
 
 **Scope.** Qualify the existing immutable request and readback against a compatible controller, CRD and CLI release. Keep retry disabled on v0.5.0. The [development contract](https://github.com/iacstack/iac-stack-controller/blob/af0d649836f501a9d2e931a20eec309da84dc689/docs/design/rfc-005-007-development.md) provides the starting point for verification.
