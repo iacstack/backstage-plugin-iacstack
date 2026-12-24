@@ -6,9 +6,9 @@ Bring existing IaC Stack environments into Backstage. Request a single service o
 
 **V1 integration candidate · not released.** The frontend, backend and Scaffolder extension ship together from this workspace. Use the local tarballs with an existing Backstage app. There is no npm publication or directory entry yet. Do not enable decisions in production until your human-review and authorization checks pass.
 
-![Fleet with sample data in the Backstage browser test](docs/media/ux/fleet.png)
+![Fleet with sample data in the Backstage browser test](docs/media/identity/fleet.png)
 
-[Current display rules and browser captures](docs/ux-verification.md) · [Earlier two-cluster Kind capture](docs/media/scm/01-Frota.png)
+[Development checks and current captures](docs/development-checks.md) · [Display rules](docs/ux-verification.md) · [Earlier two-cluster Kind capture](docs/media/scm/01-Frota.png)
 
 ## What the portal does
 

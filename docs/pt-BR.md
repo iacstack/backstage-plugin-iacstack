@@ -2,6 +2,14 @@
 
 O portal reúne o catálogo de serviços, a frota Kubernetes e as operações permitidas por identidade. A primeira entrega combina o frontend, o backend e o módulo Scaffolder. Os pacotes são candidatos locais. A publicação depende de revisão e autorização do mantenedor.
 
+## Verificação de desenvolvimento
+
+Consulte a [matriz de versões, capturas e limites](development-checks.md). O símbolo oficial acompanha o pacote. O tema segue o atributo `data-theme-mode` do Backstage. A frota distingue um OnDemand sem monitoramento contínuo de uma observação desconhecida. Horários usam o formato inglês e o fuso local.
+
+A identidade que decide fica separada de autores, solicitantes e operadores em todos os escopos. O backend valida o usuário Kubernetes efetivo e usa o auditor do Backstage. Para investigar uma solicitação, correlacione `X-Request-Id`, ator e UID com o registro Kubernetes. Uma resposta incerta exige consulta ao registro antes de qualquer nova ação. A v0.5.0 mantém retry indisponível. O ensaio com o controller de desenvolvimento usa uma revisão e imagem fixas.
+
+Os logs exibem até 160 linhas e 48 KiB, com aviso de corte. Artefatos acima de 256 KiB são recusados por inteiro. O runner precisa remover segredos e dados de state antes da publicação. Restrinja o acesso aos registros e evite armazenar cabeçalhos, corpos e dados de aprovação em proxies. Antes do merge, confira novamente o diff completo e a base protegida com revisão independente.
+
 ## Golden Paths
 
 1. Registre o [template do Scaffolder](../examples/golden.yaml) e incorpore o [fragmento de configuração](../examples/golden-config.yaml) ao escopo do backend. A plataforma escolhe os tipos, aliases, origem, revisão imutável dos módulos, destinos e valores autorizados. Comece com `published: []`. O perfil de propostas usa a v0.5.0. No perfil experimental do controller, somente a mutação de retry foi liberada para teste.

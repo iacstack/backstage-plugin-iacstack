@@ -52,3 +52,44 @@ Follow the [pinned retry exercise](retry.md#reproduce-in-kind) after comparing t
 ## Cleanup
 
 Stop the demo and port-forward, retain sanitized measurements and screenshots, then run `bash lab/cleanup.sh "$IACSTACK_LAB"`. Delete only that private lab directory after confirming ownership. The token files and TLS key are sensitive. This process does not modify the controller repository or publish images.
+
+## Additional development checks
+
+Run [the presentation test](ux-verification.md) on a built checkout. For the separate evidence browser, create the following disposable local-only fixtures in a private lab directory. Use OpenSSL supporting explicit validity dates. Never point this fixture at an actual cluster or supply an actual token.
+
+```bash
+(
+  set -eu
+  umask 077
+  cd "${IACSTACK_LAB:?private lab directory}"
+  for file in testca.key fixture.key valid.crt expired.crt fixture.txt; do test ! -e "$file"; done
+  openssl req -x509 -newkey rsa:2048 -nodes -keyout testca.key -out testca.crt -days 1 -subj /CN=BackstageLocalTestCA -addext 'basicConstraints=critical,CA:TRUE'
+  openssl req -newkey rsa:2048 -nodes -keyout fixture.key -out fixture.csr -subj /CN=localhost
+  printf '%s\n' 'subjectAltName=IP:127.0.0.1,DNS:localhost' 'basicConstraints=CA:FALSE' > cert.ext
+  openssl x509 -req -in fixture.csr -CA testca.crt -CAkey testca.key -CAcreateserial -extfile cert.ext -days 1 -out valid.crt
+  openssl x509 -req -in fixture.csr -CA testca.crt -CAkey testca.key -CAcreateserial -extfile cert.ext -not_before 20200101000000Z -not_after 20200102000000Z -out expired.crt
+)
+EVIDENCE_LAB=1 CHROME=/path/to/chromium CAPTURE="$IACSTACK_LAB/screens" npm run demo
+```
+
+For [resilience](../lab/resilience.ts) keep the certificates and use the two disposable Kind contexts after access setup and before the retry upgrade. Use the dedicated east kubeconfig explicitly. In a fresh lab, bind a short-lived operator token to an empty disposable Secret. Remove only this binding after the test writes its readiness marker. The relay uses loopback only. `ONLY_RELAY=1` skips identity and revocation checks for a transport-only rerun.
+
+```bash
+(
+  set -eu
+  umask 077
+  export KUBECONFIG="$IACSTACK_LAB/east.yaml"
+  test "$(kubectl config current-context)" = kind-iacstack-backstage-v1-east
+  test "$(kubectl get nodes -o name)" = node/iacstack-backstage-v1-east-control-plane
+  test ! -e "$IACSTACK_LAB/bound.ready"
+  kubectl -n day2-operations create secret generic ux-token-lifetime
+  kubectl -n day2-operations create token portal-operator --duration=20m --bound-object-kind Secret --bound-object-name ux-token-lifetime > "$IACSTACK_LAB/bound.token"
+  node --import tsx lab/resilience.ts &
+  probe=$!
+  for i in $(seq 1 90); do test -f "$IACSTACK_LAB/bound.ready" && break; sleep 1; done
+  kubectl -n day2-operations delete secret ux-token-lifetime
+  wait "$probe"
+)
+```
+
+For adoption testing, run `npm pack --workspaces` in the reviewed build and install both archives with `npm install --ignore-scripts --legacy-peer-deps` in a separate project outside the workspace. Match [the tested dependencies](development-checks.md). Verify package resolution under the new host, compare installed distribution files with the build and follow [registration](install.md). The development host used [the sample app](../demo/app.tsx), the [backend test services](../demo/lab.ts) with an explicit isolated scope and absent token, and the [Scaffolder extension point](../lab/trusted-actions.ts). Check that the outsider is denied, the mapped scope is unavailable and the fleet and Catalog routes show a partial fleet. Do not use test authentication in a deployed app. Discard private lab files, keys, kubeconfigs and tokens after cleanup.
