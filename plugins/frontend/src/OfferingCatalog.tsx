@@ -846,6 +846,9 @@ function Picker({
     ...(adding ? { kind: 'Offering' } : {}),
   });
   const { data, error } = useRead<Page>(call, route(target) + 'search?' + params, 0);
+  // Keep the paging controls focusable while the new page is loading.
+  const canGoBack = !!data && page > 1;
+  const canGoForward = !!data && page * data.size < data.total;
   const detail = useRead<Detail>(call, selected ? lookup(target, selected) : '', 0);
   const facets = useRef<Page['facets']>({});
   useEffect(() => {
@@ -903,20 +906,23 @@ function Picker({
       </div>
       <div aria-live="polite" className="ia-line">
         <p>
-          {error ?? (data ? data.total + ' results · Page ' + page : 'Reading catalog…')}
+          {error ??
+            (data
+              ? data.total + (data.total === 1 ? ' result' : ' results') + ' · Page ' + page
+              : 'Reading catalog…')}
           {adding ? ' · ' + basket.length + ' selected' : ''}
         </p>
         <button
-          disabled={!data || page === 1}
+          aria-disabled={!canGoBack}
           aria-label="Previous results"
-          onClick={() => setPage(page - 1)}
+          onClick={() => canGoBack && setPage(page - 1)}
         >
           <ChevronLeft />
         </button>
         <button
-          disabled={!data || page * data.size >= data.total}
+          aria-disabled={!canGoForward}
           aria-label="Next results"
-          onClick={() => setPage(page + 1)}
+          onClick={() => canGoForward && setPage(page + 1)}
         >
           <ChevronRight />
         </button>

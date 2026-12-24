@@ -264,13 +264,14 @@
 .ia-root select {
   cursor: pointer;
 }
-.ia-root button:hover:not(:disabled),
+.ia-root button:hover:not(:disabled):not([aria-disabled='true']),
 .ia-root button.selected {
   border-color: var(--blue);
   color: var(--blue);
   background: var(--tint);
 }
-.ia-root button:disabled {
+.ia-root button:disabled,
+.ia-root button[aria-disabled='true'] {
   opacity: 0.6;
   cursor: default;
 }
