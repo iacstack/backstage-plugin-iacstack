@@ -2,7 +2,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import { parse } from 'yaml';
-import { access, settings, client, authorized, Call } from '../plugins/backend/src/access';
+import { access, settings, client, authorized } from '../plugins/backend/src/access';
+import { ConfigReader } from '@backstage/config';
+import { repository } from '../plugins/backend/src/scm';
 import { preview } from '../plugins/backend/src/golden';
 import { inventory } from '../plugins/backend/src/router';
 import { startLab } from '../demo/lab';
@@ -38,20 +40,7 @@ async function check() {
   const c = await client(a);
   for (const verb of ['create', 'patch', 'update'])
     assert.equal(await authorized(c, verb, 'iacstacks'), false);
-  const github: Call = async (path, method = 'GET') => {
-    assert.equal(method, 'GET');
-    assert.equal(
-      path,
-      '/repos/iacstack/backstage-plugin-iacstack/contents/blueprints/commerce/v1.yaml?ref=' +
-        revision,
-    );
-    const res = await fetch('https://api.github.com' + path, {
-      redirect: 'error',
-      signal: AbortSignal.timeout(12000),
-    });
-    assert.equal(res.status, 200);
-    return res.json();
-  };
+  const github = await repository(new ConfigReader({}))(c.scope);
   const { files } = await preview(
     c,
     {

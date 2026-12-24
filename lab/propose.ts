@@ -2,19 +2,15 @@
  * Opt-in maintainer exercise. Opens review-only sandbox PRs in the dedicated
  * lab branch of this repository. Never runs during install, demo or CI.
  */
+import { mkdtemp } from 'node:fs/promises';
+import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { parse } from 'yaml';
-import { createSpecializedBackend } from '@backstage/backend-app-api';
-import { createBackendPlugin } from '@backstage/backend-plugin-api';
-import { AuthorizeResult } from '@backstage/plugin-permission-common';
-import { mockCredentials, mockServices } from '@backstage/backend-test-utils';
-import {
-  scaffolderActionsExtensionPoint,
-  type TemplateAction,
-} from '@backstage/plugin-scaffolder-node';
-import scaffolder from '@iacstack/backstage-plugin-iacstack-backend/scaffolder';
+import { mockCredentials } from '@backstage/backend-test-utils';
+import type { TemplateAction } from '@backstage/plugin-scaffolder-node';
+import { trustedActions } from './trusted-actions';
 import { labConfig } from '../demo/lab';
 
 export async function exercise(token: string, product: 'instance' | 'environment') {
@@ -36,43 +32,14 @@ export async function exercise(token: string, product: 'instance' | 'environment
     size: 'small',
     environment: 'sandbox',
   };
-  let action: TemplateAction | undefined;
-  const host = createBackendPlugin({
-    pluginId: 'scaffolder',
-    register(env) {
-      env.registerExtensionPoint(scaffolderActionsExtensionPoint, {
-        addActions(...actions) {
-          action = actions.find((a) => a.id === template.spec.steps[0].action);
-        },
-      });
-      env.registerInit({ deps: {}, async init() {} });
-    },
-  });
-  const backend = createSpecializedBackend({
-    defaultServiceFactories: [
-      mockServices.lifecycle.factory(),
-      mockServices.rootLifecycle.factory(),
-      mockServices.rootLogger.factory(),
-      mockServices.logger.factory(),
-      mockServices.auth.factory(),
-      mockServices.permissions.factory({ result: AuthorizeResult.ALLOW }),
-      mockServices.rootConfig.factory({
-        data: {
-          integrations: { github: [{ host: 'github.com', token }] },
-          permission: { enabled: true },
-          iacstack: { scopes: [scope] },
-        },
-      }),
-    ],
-  });
-  backend.add(host);
-  backend.add(scaffolder);
-  await backend.start();
+  const backend = await trustedActions([scope], { github: [{ host: 'github.com', token }] });
+  const action = backend.registry.get(template.spec.steps[0].action);
   try {
     assert.ok(action);
     const invoke = (user: string) =>
       action!.handler({
         input,
+        createTemporaryDirectory: () => mkdtemp(join(process.env.IACSTACK_LAB!, 'proposal-')),
         task,
         templateInfo: { entityRef: 'template:default/' + template.metadata.name },
         getInitiatorCredentials: async () => mockCredentials.user('user:default/' + user),

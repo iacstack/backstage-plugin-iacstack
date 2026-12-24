@@ -1,4 +1,4 @@
-import { readFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { readFileSync, mkdirSync, writeFileSync, mkdtempSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
@@ -7,20 +7,34 @@ import { parse } from 'yaml';
 import { mockCredentials } from '@backstage/backend-test-utils';
 import { Page } from 'playwright-core';
 import assert from 'node:assert/strict';
-import { settings, access, Call } from '../plugins/backend/src/access';
-import { Failure } from '../plugins/backend/src/contract';
+import { settings, access } from '../plugins/backend/src/access';
+import { repository } from '../plugins/backend/src/scm';
+import { transport, type File } from './scm-transport';
+import { captureDiff } from './review-diff';
 import { router } from '../plugins/backend/src/router';
-import { goldenAction } from '../plugins/backend/src/scaffolder';
+import { trustedActions } from './trusted-actions';
 
-// Only the task queue, IdP and GitHub transport are fixtures. Never submit a
+// Only the task queue, IdP and SCM transport are fixtures. Never submit a
 // public PR from the lab. Real, read-only Kind identities back both users.
 export async function startGolden() {
   const dir = process.env.IACSTACK_LAB!;
   const api = readFileSync(join(dir, 'golden.url'), 'utf8').trim();
   assert.match(api, /^https:\/\/127\.0\.0\.1:\d+$/);
-  const sha = 'a'.repeat(40);
+  const sha = 'fb0aeeae07c927a66f3c948d83dcf71e348a285d';
+  const provider = process.env.GOLDEN_PROVIDER === 'gitlab' ? 'gitlab' : 'github';
+  const owner = 'iacstack',
+    name = 'backstage-plugin-iacstack',
+    base = 'lab-gitops-v1';
+  const net = transport(owner + '/' + name, base, sha, provider);
   const config = parse(readFileSync('examples/golden-config.yaml', 'utf8'));
-  config.catalog.revision = 'fb0aeeae07c927a66f3c948d83dcf71e348a285d';
+  Object.assign(config.catalog, {
+    owner,
+    repository: name,
+    branch: base,
+    provider,
+    host: net.host,
+    revision: sha,
+  });
   config.catalog.golden.published[0].commit = sha;
   for (const g of config.grants) g.tokenFile = join(dir, g.user.split('/').pop() + '.token');
   const scopes = settings.parse([
@@ -44,54 +58,11 @@ export async function startGolden() {
     );
   const app = express(),
     secret = randomUUID();
-  let published = '',
-    proposals = 0;
-  type File = { path: string; content: string };
   let tree: File[] = [];
-  const seen = new Set<string>();
-  const github: Call = async (path, method = 'GET', body) => {
-    const root = '/repos/example/platform-gitops';
-    assert.ok(path.startsWith(root));
-    if (method === 'GET') {
-      if (path === root + '/git/ref/heads/main') return { object: { sha } };
-      if (path === root + '/git/commits/' + sha) return { tree: { sha } };
-      if (path === root + '/contents/blueprints/commerce/v1.yaml?ref=' + sha && published)
-        return {
-          type: 'file',
-          path: 'blueprints/commerce/v1.yaml',
-          encoding: 'base64',
-          content: Buffer.from(published).toString('base64'),
-        };
-      if (seen.has(path)) return { object: { sha } };
-      throw new Failure(404, 'NotFound');
-    }
-    assert.equal(method, 'POST');
-    if (path === root + '/git/trees') tree = (body as { tree: File[] }).tree;
-    else if (path === root + '/git/commits') assert.ok(tree.length);
-    else if (path === root + '/git/refs')
-      seen.add(root + '/git/ref/' + (body as { ref: string }).ref.slice(5));
-    else if (path === root + '/pulls') {
-      assert.equal((body as { base: string }).base, 'main');
-      proposals++;
-      for (const f of tree) {
-        assert.match(
-          f.path,
-          /^(blueprints\/commerce\/v1|infra\/golden\/day2-operations\/orders-(network|ec2|rds|ansible))\.yaml$/,
-        );
-        const file = join(dir, 'proposal', f.path);
-        mkdirSync(dirname(file), { recursive: true });
-        writeFileSync(file, f.content);
-      }
-      console.log(
-        'SCM fixture proposal',
-        proposals,
-        tree.map((f) => f.path),
-      );
-      return { number: proposals };
-    } else throw Error('Unexpected SCM endpoint');
-    return { sha };
-  };
-  const repo = async () => github;
+  const repo = repository(net.config);
+  const backend = await trustedActions(scopes, net.config.get('integrations'));
+  const template = parse(readFileSync('examples/golden.yaml', 'utf8'));
+  const action = backend.registry.get(template.spec.steps[0].action)!;
   app.use((req, res, next) => {
     if (req.header('x-test') === secret) next();
     else res.sendStatus(403);
@@ -122,12 +93,6 @@ export async function startGolden() {
     user: string,
     req: { values: { payload: string; stamp: string }; templateRef: string },
   ) {
-    const action = goldenAction(async (credentials) => {
-      assert.equal(credentials.principal.type, 'user');
-      return authorized(
-        (credentials.principal as { userEntityRef: string }).userEntityRef.split('/')[1],
-      );
-    }, repo);
     const id = randomUUID();
     const values = JSON.parse(req.values.payload);
     const other = user === 'designer' ? 'squad' : 'designer';
@@ -137,7 +102,11 @@ export async function startGolden() {
         task: { id },
         templateInfo: { entityRef },
         getInitiatorCredentials: async () => mockCredentials.user('user:default/' + actor),
-        output: () => {},
+        createTemporaryDirectory: async () => mkdtempSync(join(dir, 'workspace-')),
+        output: (key: string, value: string) => {
+          assert.ok(key === 'url' || key === 'expected');
+          if (key === 'url') assert.equal(value, net.receipts.at(-1)?.url);
+        },
       } as unknown as Parameters<typeof action.handler>[0]);
     assert.equal((await local(other, 'golden/preview', values)).status, 403);
     await assert.rejects(invoke(other), /unavailable/);
@@ -160,7 +129,25 @@ export async function startGolden() {
     }
     await invoke(user);
     await assert.rejects(invoke(user), /unavailable/);
-    assert.equal(proposals, user === 'designer' ? 1 : 2);
+    assert.equal(net.receipts.length, user === 'designer' ? 1 : 2);
+    const receipt = net.receipts.at(-1)!;
+    tree = receipt.files;
+    for (const f of tree) {
+      assert.match(
+        f.path,
+        /^(blueprints\/commerce\/v1|infra\/golden\/day2-operations\/orders-(network|ec2|rds|ansible))\.yaml$/,
+      );
+      const file = join(dir, 'proposal', f.path);
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, f.content);
+    }
+    console.log(
+      'SCM transport simulation',
+      provider,
+      receipt.head,
+      receipt.base,
+      tree.map((f) => f.path),
+    );
     console.log(
       'PASS',
       user,
@@ -172,6 +159,8 @@ export async function startGolden() {
     api: local,
     stop: async () => {
       http.close();
+      net.stop();
+      await backend.stop();
     },
     drive: async (page: Page, url: string, out: string) => {
       let actor = 'designer';
@@ -224,7 +213,9 @@ export async function startGolden() {
       await click('Ansible');
       for (const n of ['ec2', 'rds'])
         await page.getByRole('checkbox', { name: n, exact: true }).check();
+      await page.setViewportSize({ width: 1536, height: 1320 });
       await shoot('builder');
+      await page.setViewportSize({ width: 1536, height: 985 });
       await page.locator('.gp-layer button').filter({ hasText: 'Network' }).first().click();
       await page.getByRole('checkbox', { name: 'ansible', exact: true }).check();
       await page.getByText('Dependency cycle.', { exact: false }).waitFor();
@@ -234,7 +225,7 @@ export async function startGolden() {
       await page.getByText('Review 1 file', { exact: true }).waitFor();
       await send();
       assert.equal(tree.length, 1);
-      published = tree[0].content;
+      net.files.set(tree[0].path, tree[0].content);
       // Simulated platform publication boundary between the two isolated identities.
       actor = 'squad';
       await open();
@@ -250,12 +241,14 @@ export async function startGolden() {
       await page.getByText('Review 4 files').waitFor();
       const shown = await page.locator('.gp-review pre').allTextContents();
       assert.equal(shown.length, 4);
-      await shoot('manifests');
       await send();
-      assert.deepEqual(
-        tree.map((f) => f.content),
-        shown,
-      );
+      await page.locator('.gp-review').screenshot({ path: join(out, 'manifests.png') });
+      const paths = await page.locator('.gp-review summary').allTextContents();
+      assert.equal(paths.length, 4);
+      for (const [index, path] of paths.entries()) {
+        assert.equal(tree.find((f) => f.path === path)?.content, shown[index]);
+      }
+      if (provider === 'github') await captureDiff(page, dir, out, net.receipts[1]);
       const fleet = await local(actor, 'fleet');
       assert.equal(fleet.data.groups[0].rows.length, 0);
       console.log(
