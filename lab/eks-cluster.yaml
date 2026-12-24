@@ -89,6 +89,7 @@ Resources:
       Tags:
         - {Key: 'iacstack:purpose', Value: backstage-qualification}
         - {Key: 'iacstack:owner', Value: iacstack}
+        - {Key: IaCStackOwnerStack, Value: !Ref 'AWS::StackId'}
         - {Key: IaCStackLab, Value: backstage-qualification}
         - {Key: IaCStackSession, Value: !Ref Session}
         - {Key: IaCStackExpiresAt, Value: !Ref ExpiresAt}

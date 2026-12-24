@@ -56,16 +56,17 @@ verify_owned() {
 }
 verify_cluster() {
  aws eks describe-cluster --region "$AWS_REGION" --name "$name" --output json > "$dir/cluster.json"
- jq -e --arg session "$session" --arg name "$name" --arg account "$AWS_ACCOUNT_ID" --arg region "$AWS_REGION" '
+ jq -e --arg session "$session" --arg name "$name" --arg account "$AWS_ACCOUNT_ID" --arg region "$AWS_REGION" --arg stack "$stack_id" '
  .cluster.arn == ("arn:aws:eks:"+$region+":"+$account+":cluster/"+$name) and
  .cluster.tags["IaCStackLab"]=="backstage-qualification" and
- .cluster.tags["IaCStackSession"]==$session and
+ .cluster.tags["IaCStackSession"]==$session and .cluster.tags["IaCStackOwnerStack"]==$stack and
  .cluster.tags["iacstack:purpose"]=="backstage-qualification" and .cluster.tags["iacstack:owner"]=="iacstack"' "$dir/cluster.json" >/dev/null
 }
 case "$op" in
  up)
    [[ -z "$receipt" && "$confirm" == "$name" ]]
-   : "${EKS_CLUSTER_ROLE_ARN:?}" "${EKS_NODE_ROLE_ARN:?}" "${EKS_KUBERNETES_VERSION:?}"
+   : "${EKS_CLUSTER_ROLE_ARN:?}" "${EKS_NODE_ROLE_ARN:?}" "${EKS_KUBERNETES_VERSION:?}" "${EKS_CONTROLLER_IMAGE:?}" "${GITHUB_SHA:?}"
+   [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ && "$EKS_CONTROLLER_IMAGE" =~ ^ghcr\.io/iacstack/iacstack-controller@sha256:[a-f0-9]{64}$ ]]
    [[ "$EKS_KUBERNETES_VERSION" =~ ^1\.[0-9]{2}$ ]]
    for role in "$EKS_CLUSTER_ROLE_ARN" "$EKS_NODE_ROLE_ARN" "$AWS_ROLE_ARN"; do
      [[ "$role" == "arn:aws:iam::$AWS_ACCOUNT_ID:role/"* ]]
@@ -82,7 +83,7 @@ case "$op" in
      --parameters "ParameterKey=Session,ParameterValue=$session" "ParameterKey=ExpiresAt,ParameterValue=$expires" "ParameterKey=KubernetesVersion,ParameterValue=$EKS_KUBERNETES_VERSION" \
        "ParameterKey=AvailabilityZoneA,ParameterValue=${azs[0]}" "ParameterKey=AvailabilityZoneB,ParameterValue=${azs[1]}" \
        "ParameterKey=ClusterRole,ParameterValue=$EKS_CLUSTER_ROLE_ARN" "ParameterKey=NodeRole,ParameterValue=$EKS_NODE_ROLE_ARN" "ParameterKey=OperatorRole,ParameterValue=$AWS_ROLE_ARN" \
-     --tags Key=IaCStackLab,Value=backstage-qualification "Key=IaCStackSession,Value=$session" Key=IaCStackOwner,Value=iacstack-backstage "Key=IaCStackExpiresAt,Value=$expires" --query StackId --output text)
+     --tags Key=IaCStackLab,Value=backstage-qualification "Key=IaCStackSession,Value=$session" Key=IaCStackOwner,Value=iacstack-backstage "Key=IaCStackCandidate,Value=$GITHUB_SHA" "Key=IaCStackControllerDigest,Value=${EKS_CONTROLLER_IMAGE#*@}" "Key=IaCStackExpiresAt,Value=$expires" --query StackId --output text)
    receipt=${stack_id##*/}
    [[ "$receipt" =~ ^[0-9a-f-]{36}$ ]]
    echo "Owned stack receipt: $receipt (save even if up fails)"
@@ -94,7 +95,7 @@ case "$op" in
  test)
    [[ "$receipt" =~ ^[0-9a-f-]{36}$ && -z "$confirm" ]]
    verify_owned
-   jq -e '.Stacks[0].StackStatus=="CREATE_COMPLETE"' "$dir/stack.json" >/dev/null
+   jq -e --arg candidate "${GITHUB_SHA:?}" --arg digest "${EKS_CONTROLLER_IMAGE#*@}" '.Stacks[0].StackStatus=="CREATE_COMPLETE" and any(.Stacks[0].Tags[]; .Key=="IaCStackCandidate" and .Value==$candidate) and any(.Stacks[0].Tags[]; .Key=="IaCStackControllerDigest" and .Value==$digest)' "$dir/stack.json" >/dev/null
    expires=$(jq -er '.Stacks[0].Tags[] | select(.Key=="IaCStackExpiresAt") | .Value' "$dir/stack.json")
    [[ "$expires" =~ ^[0-9]{10}$ ]]
    (( expires > $(date +%s) ))
