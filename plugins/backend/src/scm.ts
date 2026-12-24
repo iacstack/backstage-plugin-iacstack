@@ -15,13 +15,18 @@ import { Failure, requireThat, label } from './contract';
 
 type Catalog = NonNullable<Scope['catalog']>;
 type Change = {
+  base?: string;
   files: { path: string; content: string }[];
   head: string;
   title: string;
   description: string;
   reserved: string[];
 };
+export type EvidenceRef = { number: number; head: string; task: string };
 export type Review = {
+  verify?(ref: EvidenceRef, merged: string): Promise<boolean>;
+  manifest?(name: string, commit: string): Promise<string>;
+  revision?(): Promise<string>;
   read(path: string, commit: string): Promise<string>;
   publish(change: Change): Promise<string>;
 };
@@ -43,7 +48,7 @@ function blueprintPath(path: string) {
   const [, name, version] = path.split('/');
   return (
     path.split('/').length === 3 &&
-    path.startsWith('blueprints/') &&
+    (path.startsWith('blueprints/') || path.startsWith('offerings/')) &&
     label.max(26).safeParse(name).success &&
     /^v[1-9][0-9]{0,5}\.yaml$/.test(version)
   );
@@ -89,6 +94,15 @@ function decode(value: unknown) {
     })
     .parse(value);
   return new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(content, 'base64'));
+}
+async function prior(check: Promise<string>) {
+  try {
+    return await check;
+  } catch (e) {
+    const err = e as { status?: number; cause?: { response?: { status?: number } } };
+    if ((err.status ?? err.cause?.response?.status) === 404) return;
+    throw e;
+  }
 }
 async function absent(check: Promise<unknown>) {
   try {
@@ -161,6 +175,8 @@ export function repository(config: Config): Repository {
       provider = g.provider ?? 'github';
     const { owner, repository: repo, branch } = g;
     const project = owner + '/' + repo;
+    const manifestPath = (name: string) =>
+      ['infra', s.cluster, s.namespace, label.parse(name) + '.yaml'].join('/');
     const root = 'https://' + host + '/' + project;
     const repoUrl = host + '?owner=' + owner + '&repo=' + repo;
     permit(integrations.byHost(host)?.type === provider);
@@ -193,6 +209,32 @@ export function repository(config: Config): Repository {
         return data.tree;
       };
       return {
+        async verify(r, merged) {
+          const { data: p } = await api.rest.pulls.get({ ...target, pull_number: r.number });
+          return (
+            p.number === r.number &&
+            p.merged &&
+            p.merge_commit_sha === merged &&
+            p.base.ref === branch &&
+            p.base.repo.full_name === project &&
+            p.head.repo?.full_name === project &&
+            p.head.sha === r.head &&
+            p.body?.includes('. Task ' + r.task + '. Review target') === true &&
+            p.html_url === root + '/pull/' + r.number
+          );
+        },
+        async manifest(name, commit) {
+          const f = (await tree(commit)).find((x) => x.path === manifestPath(name));
+          permit(f?.type === 'blob' && f.mode === '100644' && f.size && f.size <= 35000);
+          return decode(
+            (await api.rest.git.getBlob({ ...target, file_sha: sha.parse(f.sha) })).data,
+          );
+        },
+        async revision() {
+          const { data } = await api.rest.git.getRef({ ...target, ref: 'heads/' + branch });
+          requireThat(data.ref === 'refs/heads/' + branch);
+          return sha.parse(data.object.sha);
+        },
         async read(path, commit) {
           permit(blueprintPath(path));
           const item = (await tree(commit)).find((f) => f.path === path);
@@ -212,7 +254,57 @@ export function repository(config: Config): Repository {
             return sha.parse(data.object.sha);
           };
           const base = await ref(branch);
-          await absent(ref(change.head));
+          requireThat(!change.base || change.base === base);
+          const verifyCommit = async (created: string) => {
+            const { data } = await api.rest.repos.getCommit({ ...target, ref: created });
+            requireThat(
+              data.sha === created &&
+                data.parents.length === 1 &&
+                data.parents[0].sha === base &&
+                data.files,
+            );
+            exactPaths(
+              change,
+              data.files.map((f) => f.filename),
+            );
+            for (const f of data.files) {
+              requireThat(f.status === 'added');
+              const blob = await api.rest.git.getBlob({ ...target, file_sha: sha.parse(f.sha) });
+              requireThat(
+                decode(blob.data) === change.files.find((p) => p.path === f.filename)?.content,
+              );
+            }
+            requireThat((await ref(branch)) === base && (await ref(change.head)) === created);
+          };
+          const existing = await prior(ref(change.head));
+          if (existing) {
+            requireThat(change.base, 409, 'AlreadyExists');
+            const { data: pulls } = await api.rest.pulls.list({
+              ...target,
+              head: owner + ':' + change.head,
+              base: branch,
+              state: 'open',
+              per_page: 2,
+            });
+            const p = pulls[0];
+            requireThat(
+              pulls.length === 1 &&
+                p.head.sha === existing &&
+                p.head.ref === change.head &&
+                p.head.repo?.full_name === project &&
+                p.base.sha === base &&
+                p.base.ref === branch &&
+                p.base.repo.full_name === project &&
+                p.title === change.title &&
+                p.body === change.description &&
+                p.state === 'open' &&
+                !p.auto_merge,
+              409,
+              'AlreadyExists',
+            );
+            await verifyCommit(existing);
+            return reviewLink(p.html_url, root + '/pull/');
+          }
           const entries = await tree(base);
           requireThat(
             !entries.some((f) => f.path && change.reserved.includes(f.path)),
@@ -248,25 +340,7 @@ export function repository(config: Config): Repository {
             if (o.url.endsWith('/git/refs')) permit(o.ref === 'refs/heads/' + change.head);
             if (o.url.endsWith('/pulls')) {
               permit(created && o.head === owner + ':' + change.head && o.base === branch);
-              const { data } = await api.rest.repos.getCommit({ ...target, ref: created });
-              requireThat(
-                data.sha === created &&
-                  data.parents.length === 1 &&
-                  data.parents[0].sha === base &&
-                  data.files,
-              );
-              exactPaths(
-                change,
-                data.files.map((f) => f.filename),
-              );
-              for (const f of data.files) {
-                requireThat(f.status === 'added');
-                const blob = await api.rest.git.getBlob({ ...target, file_sha: sha.parse(f.sha) });
-                requireThat(
-                  decode(blob.data) === change.files.find((p) => p.path === f.filename)?.content,
-                );
-              }
-              requireThat((await ref(branch)) === base && (await ref(change.head)) === created);
+              await verifyCommit(created);
             }
           });
           api.hook.after('request', (result, o) => {
@@ -318,6 +392,30 @@ export function repository(config: Config): Repository {
       return sha.parse(r.commit.id);
     };
     return {
+      async verify(r, merged) {
+        const mr = await api.MergeRequests.show(project, r.number);
+        return (
+          mr.iid === r.number &&
+          mr.state === 'merged' &&
+          mr.merge_commit_sha === merged &&
+          mr.sha === r.head &&
+          mr.target_branch === branch &&
+          Number.isSafeInteger(mr.target_project_id) &&
+          mr.target_project_id > 0 &&
+          mr.target_project_id === mr.source_project_id &&
+          mr.description?.includes('. Task ' + r.task + '. Review target') === true &&
+          mr.web_url === root + '/-/merge_requests/' + r.number
+        );
+      },
+      async manifest(name, commit) {
+        const path = manifestPath(name),
+          f = await api.RepositoryFiles.show(project, path, sha.parse(commit));
+        permit(
+          f.file_path === path && f.commit_id === commit && f.size <= 35000 && !f.execute_filemode,
+        );
+        return decode(f);
+      },
+      revision: () => ref(branch),
       async read(path, commit) {
         permit(blueprintPath(path));
         const file = await api.RepositoryFiles.show(project, path, sha.parse(commit));
@@ -328,7 +426,67 @@ export function repository(config: Config): Repository {
         validateChange(s, change);
         permit(ctx);
         const base = await ref(branch);
-        await absent(ref(change.head));
+        requireThat(!change.base || change.base === base);
+        const verifyCommit = async (created: string) => {
+          const commit = await api.Commits.show(project, created);
+          requireThat(
+            commit.id === created &&
+              commit.parent_ids?.length === 1 &&
+              commit.parent_ids[0] === base,
+          );
+          const diff = await api.Commits.showDiff(project, created);
+          exactPaths(
+            change,
+            diff.map((f) => f.new_path),
+          );
+          for (const f of diff) {
+            requireThat(f.new_file && !f.renamed_file && !f.deleted_file && f.b_mode === '100644');
+            const file = z
+              .object({
+                commit_id: sha,
+                file_path: z.string(),
+                content: z.string(),
+                encoding: z.string(),
+              })
+              .parse(await api.RepositoryFiles.show(project, f.new_path, created));
+            requireThat(
+              file.commit_id === created &&
+                file.file_path === f.new_path &&
+                decode(file) === change.files.find((p) => p.path === f.new_path)?.content,
+            );
+          }
+          requireThat((await ref(branch)) === base && (await ref(change.head)) === created);
+        };
+        const existing = await prior(ref(change.head));
+        if (existing) {
+          requireThat(change.base, 409, 'AlreadyExists');
+          const matches = await api.MergeRequests.all({
+            projectId: project,
+            sourceBranch: change.head,
+            targetBranch: branch,
+            state: 'opened',
+            perPage: 2,
+            maxPages: 1,
+          });
+          const mr = matches[0];
+          requireThat(
+            matches.length === 1 &&
+              mr.sha === existing &&
+              mr.source_branch === change.head &&
+              mr.target_branch === branch &&
+              Number.isSafeInteger(mr.target_project_id) &&
+              mr.target_project_id > 0 &&
+              mr.source_project_id === mr.target_project_id &&
+              mr.state === 'opened' &&
+              !mr.merge_when_pipeline_succeeds &&
+              mr.title === change.title &&
+              mr.description === change.description,
+            409,
+            'AlreadyExists',
+          );
+          await verifyCommit(existing);
+          return reviewLink(mr.web_url, root + '/-/merge_requests/');
+        }
         for (const path of change.reserved)
           await absent(api.RepositoryFiles.show(project, path, base));
         const action = createPublishGitlabMergeRequestAction({ integrations });
@@ -346,36 +504,7 @@ export function repository(config: Config): Repository {
               return result;
             } else if (key === 'create.mr.' + project + '.' + change.head) {
               permit(created);
-              const commit = await api.Commits.show(project, created);
-              requireThat(
-                commit.id === created &&
-                  commit.parent_ids?.length === 1 &&
-                  commit.parent_ids[0] === base,
-              );
-              const diff = await api.Commits.showDiff(project, created);
-              exactPaths(
-                change,
-                diff.map((f) => f.new_path),
-              );
-              for (const f of diff) {
-                requireThat(
-                  f.new_file && !f.renamed_file && !f.deleted_file && f.b_mode === '100644',
-                );
-                const file = z
-                  .object({
-                    commit_id: sha,
-                    file_path: z.string(),
-                    content: z.string(),
-                    encoding: z.string(),
-                  })
-                  .parse(await api.RepositoryFiles.show(project, f.new_path, created));
-                requireThat(
-                  file.commit_id === created &&
-                    file.file_path === f.new_path &&
-                    decode(file) === change.files.find((p) => p.path === f.new_path)?.content,
-                );
-              }
-              requireThat((await ref(branch)) === base && (await ref(change.head)) === created);
+              await verifyCommit(created);
               verified = true;
             } else
               permit(

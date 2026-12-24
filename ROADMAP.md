@@ -6,13 +6,17 @@ These milestones describe plugin scope without committing to release dates. **v0
 
 The [first integration release](docs/release-0.1.0.md) shipped installable GitHub archives, Fleet and Catalog views, topology, retained execution history, authorized evidence and operations, individual requests and the [Golden Path Builder](docs/golden-paths.md) with four built-in stack types. It includes GitOps proposals through trusted Scaffolder actions and the managed review flow. The release notes record the provider and human-validation limits.
 
-The [controller v0.5.0 baseline](https://github.com/iacstack/iac-stack-controller/tree/441065d5efef9e6b9236f6c97954dec6258b4d0a) lacks delegated retry. The plugin already includes an [experimental retry profile](docs/retry.md) tested against [controller development at af0d649](https://github.com/iacstack/iac-stack-controller/tree/af0d649836f501a9d2e931a20eec309da84dc689). Keep that profile separate from production support.
+## v0.2.0 · Implementation and evidence
+
+[Qualification](docs/release-0.2.0.md) distinguishes implemented behavior, the two-context qualification of the published controller and outstanding review checks. [Installation](docs/install.md) requires controller v0.6.0. Runtime checks require the exact digest of the official image.
+
+The sections below retain the original acceptance criteria. The [catalog guide](docs/catalog.md) covers the new versioned paths and the explicit legacy mapping. Verified links depend on host-provided receipts and permissions. Retention, policy details and structured evidence depend on trusted producers. The plugin cannot reconstruct missing data.
 
 ## v0.2.0 · Versioned stack offerings (first priority)
 
-**Planned requirements for plugin v0.2.0.** Support search and selection across 300+ authorized offerings, immutable versioning at three levels, a restricted JSON Schema and shared Golden Path parameters.
+**Development requirements for plugin v0.2.0.** Support search and selection across 300+ authorized offerings, immutable versioning at three levels, a restricted JSON Schema and shared Golden Path parameters.
 
-**Goal.** Let platform teams publish a reusable stack offering once and use it in both individual requests and composed Golden Paths. This is a design proposal for the plugin. It requires no change to the controller or the IaCStack CRD.
+**Goal.** Let platform teams publish a reusable stack offering once and use it in both individual requests and composed Golden Paths. It requires no change to the controller or the IaCStack CRD.
 
 **Why this comes first.** In [v0.1.0](https://github.com/iacstack/backstage-plugin-iacstack/blob/v0.1.0/plugins/backend/src/blueprint.ts), Golden Paths support four built-in types (`network`, `ec2`, `database`, `ansible`) with one schema of up to eight fields per type. The type determines the module directory and workflow alias. Two Ansible nodes therefore share a field set even when one installs agents and the other configures Nginx. [Individual templates](https://github.com/iacstack/backstage-plugin-iacstack/blob/v0.1.0/plugins/backend/src/access.ts) also use a fixed list. Adding more built-in types would keep every new platform service tied to a plugin release.
 
@@ -58,7 +62,7 @@ All v0.2.0 shared parameters are known before rendering. Use `dependsOn` for exe
 
 ### Example · Linux Web Server
 
-These illustrative registrations share a platform-approved module repository. Each row has its own reviewed definition and module SHA. The table describes the proposed model and is not installable v0.1.0 configuration.
+These illustrative registrations share a platform-approved module repository. Each row has its own reviewed definition and module SHA. See [the portable definitions](examples/catalog) for the implemented shape.
 
 | Offering and purpose | Module path and bound alias | Offering parameters | Blueprint choices |
 | --- | --- | --- | --- |
@@ -160,9 +164,9 @@ Reuse [Scaffolder outputs](plugins/backend/src/scaffolder.ts), [GitOps proposal 
 
 Show executable steps and approval checkpoints by default. Keep the complete node tree available in an accessible expandable view, including structural failures and unknown node types. Surface failures even when details are collapsed. Place authorized logs and artifacts directly under the selected step. Retain all existing redaction, truncation, authorization and attempt checks.
 
-Test nested groups, suspended approvals, repeated names across attempts, denied evidence, keyboard navigation and narrow layouts. Switching steps or attempts must clear stale evidence and ignore late responses. Preserve the [controller's zero-based attempt numbers](https://github.com/iacstack/iac-stack-controller/blob/v0.5.0/internal/controller/attempts.go), including the initial attempt `0`. Verify History and Execution distinguish zero, a retry and an absent attempt from the execution sequence.
+Test nested groups, suspended approvals, repeated names across attempts, denied evidence, keyboard navigation and narrow layouts. Switching steps or attempts must clear stale evidence and ignore late responses. Preserve the [controller's zero-based attempt numbers](https://github.com/iacstack/iac-stack-controller/blob/af0d649836f501a9d2e931a20eec309da84dc689/internal/controller/attempts.go), including the initial attempt `0`. Verify History and Execution distinguish zero, a retry and an absent attempt from the execution sequence.
 
-**History locale.** The [v0.1.0 formatter](plugins/frontend/src/model.ts) uses English dates and the viewer's time zone. For v0.2.0, use the active Backstage UI locale consistently in History, Execution and Fleet. Verify the same instant across views in English and Brazilian Portuguese, including a device locale different from the UI. Preserve missing timestamps as an em dash. Set English explicitly for English demo captures only.
+**History locale.** The [v0.1.0 formatter](https://github.com/iacstack/backstage-plugin-iacstack/blob/v0.1.0/plugins/frontend/src/model.ts) uses English dates and the viewer's time zone. For v0.2.0, use the active Backstage UI locale consistently in History, Execution and Fleet. Verify the same instant across views in English and Brazilian Portuguese, including a device locale different from the UI. Preserve missing timestamps as an em dash. Set English explicitly for English demo captures only.
 
 **Plan summary.** Show add (+), change (~), replace (+/−) and destroy (−) counts with text labels only from an authorized, sanitized, structured plan tied to the selected attempt. Keep the original sanitized text available. Never infer an official plan from arbitrary logs or turn unavailable counts into zero. Test replacements without double counting, a verified empty plan, text-only evidence, denied access and stale or mismatched attempts.
 
@@ -170,7 +174,7 @@ Test nested groups, suspended approvals, repeated names across attempts, denied 
 
 **Change ticket.** When the reviewed gate declares `chg`, display **Change ticket (CHG)** with a programmatically associated label. Give the ticket and **Confirm the reviewed plan ID** distinct space and stack the fields on narrow screens. Keep the payload key `chg` and the existing [decision rules](plugins/backend/src/commands.ts). Preserve exact plan ID confirmation, required fields for approval, rejection behavior, expiry, receipt checks and authorization.
 
-**Human review and policy.** Give approval status, deadline and reason a separate section from policy evaluation. Attribute the request to a manual gate or a policy recommendation only when the contract identifies the source for the current execution. A pending approval alone does not identify its origin. Show a verified policy decision and its reason independently. Use `Not configured` or `Not evaluated` only when explicitly supported by the contract. Preserve `Unknown` for missing, unrecognized or mismatched evidence, as in the [v0.1.0 projection](plugins/backend/src/contract.ts). Never infer configuration, evaluation or permission to proceed from `Unknown`.
+**Human review and policy.** Give approval status, deadline and reason a separate section from policy evaluation. Attribute the request to a manual gate or a policy recommendation only when the contract identifies the source for the current execution. A pending approval alone does not identify its origin. Show a verified policy decision and its reason independently. Use `Not configured` or `Not evaluated` only when explicitly supported by the contract. Preserve `Unknown` for missing, unrecognized or mismatched evidence, as in the [v0.1.0 projection](https://github.com/iacstack/backstage-plugin-iacstack/blob/v0.1.0/plugins/backend/src/contract.ts). Never infer configuration, evaluation or permission to proceed from `Unknown`.
 
 For a confirmed pending gate with unknown policy, explain on the card that human approval is pending and no policy result can be verified for this execution. Keep the same action eligibility and denial rules.
 
@@ -180,13 +184,13 @@ For a confirmed pending gate with unknown policy, explain on the card that human
 
 ## v0.2.0 · Qualify delegated manual retry
 
-**Scope.** Qualify the existing immutable request and readback against a compatible controller, CRD and CLI release. Keep retry disabled on v0.5.0. The [development contract](https://github.com/iacstack/iac-stack-controller/blob/af0d649836f501a9d2e931a20eec309da84dc689/docs/design/rfc-005-007-development.md) provides the starting point for verification.
+**Scope.** Qualify the existing immutable request and readback against a compatible controller, CRD and CLI release. Require the qualified controller v0.6.0 runtime. The [development contract](https://github.com/iacstack/iac-stack-controller/blob/af0d649836f501a9d2e931a20eec309da84dc689/docs/design/rfc-005-007-development.md) provides the starting point for verification.
 
 **Motivation and value.** Operators need to recover a known technical failure without replaying unverified effects, skipping a change window or replacing the original inputs.
 
 **Alternative today.** Inspect retained evidence and escalate to the platform owner. The portal does not set the administrative annotation or reinterpret a run as a retry.
 
-**Proposal, impact and compatibility.** Revalidate the existing resource, CLI, original attempt binding, Go snapshot encoding and closure diagnostics against the joint candidate. Keep the release allowlist unchanged until qualification. At this SHA the CLI status execution view exposes sequence, workflow UID and eligibility, while attempt and terminal reason come from Kubernetes. Recheck the final CLI shape before claiming full parity. No second retry API is needed.
+**Proposal, impact and compatibility.** Revalidate the existing resource, CLI, original attempt binding, Go snapshot encoding and closure diagnostics against the published controller. Require the verified registry digest. At this SHA the CLI status execution view exposes sequence, workflow UID and eligibility, while attempt and terminal reason come from Kubernetes. Recheck the final CLI shape before claiming full parity. No second retry API is needed.
 
 **Risk.** Duplicate effects after uncertain closure, stale approvals or policy bypass. Require the RFC's R01–R09 suite before exposing it.
 
@@ -194,7 +198,7 @@ For a confirmed pending gate with unknown policy, explain on the card that human
 
 **Dependency.** Verify the finalized RFC-008 contract before consuming additional attempt metadata. Preserve the existing history view when fields are absent. No persistent history service is planned here.
 
-**Problem and evidence.** [Execution status](https://github.com/iacstack/iac-stack-controller/blob/v0.5.0/docs/iacstack-execution-contract.md) describes the current attempt. On switching from the Day-2 request to the slot, the previous Workflow remained present but its controller-specific result, trigger, policy details and sequence were not universally available from Argo. A deleted automatic Workflow can leave no retained attempt.
+**Problem and evidence.** [Execution status](https://github.com/iacstack/iac-stack-controller/blob/af0d649836f501a9d2e931a20eec309da84dc689/docs/iacstack-execution-contract.md) describes the current attempt. On switching from the Day-2 request to the slot, the previous Workflow remained present but its controller-specific result, trigger, policy details and sequence were not universally available from Argo. A deleted automatic Workflow can leave no retained attempt.
 
 **Motivation and value.** An auditor should be able to tell executor success from verified convergence and identify retries after retention changes.
 
@@ -208,21 +212,21 @@ For a confirmed pending gate with unknown policy, explain on the card that human
 
 **Dependency.** Recheck the controller's capability and uncertainty projections at the agreed SHA. The test profile only trusts the explicit image attestation plus live deployment, discovery and execution fields.
 
-**Problem and evidence.** The [run contract](https://github.com/iacstack/iac-stack-controller/blob/v0.5.0/docs/run-request-api.md) requires a compatible authorization-enabled runner. The [managed gate](https://github.com/iacstack/iac-stack-controller/blob/v0.5.0/internal/execution/approval.go) identifies an artifact and plan ID. It does not publish a separate digest of the sanitized preview. CRD discovery cannot prove runner behavior or the initial fidelity of review bytes.
+**Problem and evidence.** The [run contract](https://github.com/iacstack/iac-stack-controller/blob/af0d649836f501a9d2e931a20eec309da84dc689/docs/run-request-api.md) requires a compatible authorization-enabled runner. The [managed gate](https://github.com/iacstack/iac-stack-controller/blob/af0d649836f501a9d2e931a20eec309da84dc689/internal/execution/approval.go) identifies an artifact and plan ID. Controller v0.6.0 exposes review metadata and runtime capabilities. The plugin checks the review file's exact digest, size and media type against the current gate. CRD discovery alone cannot prove runner behavior or the initial fidelity of review bytes.
 
 **Motivation and value.** Safer upgrades and fewer per-alias assumptions. A reviewer should be able to verify that the originally published summary corresponds to the approved saved plan.
 
 **Alternative today.** Fail closed on runtime mismatch. Require operator attestations, immutable private publication and a second artifact read before submission. The workflow still verifies the saved plan.
 
-**Proposal, impact and compatibility.** Evaluate an additive capabilities report by integration alias and optional type, size and digest metadata from the trusted producer. Keep existing envelopes valid. Extend the CLI and runner before relying on new fields in the portal. Policy Gate stays optional.
+**Proposal, impact and compatibility.** Reconfirm the capabilities by alias and the review digest contract across the final controller, CLI and runner. Retain the mismatch and stale review tests. Policy Gate stays optional.
 
 **Risk.** Stale declarations, rollout skew and unverifiable integrity if the producer is not trusted. Bind the declaration to the active revision and test rolling upgrades.
 
 ## v0.2.0 · Qualification and distribution readiness
 
-Validate the host Scaffolder task queue, protected review and explicit commit publication with two independent real users. Verify existing operations and GitOps proposals against the final controller SHA before extending the release mapping. Keep v0.5.0 compatibility and the separate development retry gate.
+Validate the host Scaffolder task queue, protected review and explicit commit publication with two independent real users. Verify existing operations and GitOps proposals against the final controller SHA before extending the release mapping. Keep one controller v0.6.0 runtime contract for all operations.
 
-Complete dual human approval and rejection trials, external onboarding, enterprise identity and host-portal upgrade checks, review dependency findings and validate package names with David. See [qualification](docs/qualification.md). The [existing GitHub release workflow](.github/workflows/release.yml) targets v0.1.0. Publication requires separate authorization.
+Complete dual human approval and rejection trials, external onboarding, enterprise identity and host-portal upgrade checks, review dependency findings and validate package names with David. See [qualification](docs/release-0.2.0.md). The [GitHub release workflow](.github/workflows/release.yml) is gated on controller v0.6.0 and an explicitly qualified deployment image. GitHub archives and npm publication have independent approval paths.
 
 After both npm packages are actually public, verify install from a clean supported app, Apache-2.0 attribution, repository links, screenshots and frontend/backend documentation. With separate maintainer authorization, follow [Backstage Add to Directory](https://backstage.io/docs/plugins/add-to-directory/). Prepare one entry under `microsite/data/plugins/iacstack.yaml` in an upstream contribution. Include title, author, URL, one category, concise description, documentation, frontend npm name, date and only licensed icons. Run the upstream verification script and request review. No upstream submission is part of this integration.
 

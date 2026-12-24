@@ -1,3 +1,4 @@
+import { checkedJson } from './offering';
 import { coreServices, createBackendModule } from '@backstage/backend-plugin-api';
 import {
   createTemplateAction,
@@ -20,7 +21,7 @@ export function goldenAction(
     schema: {
       input: (z) =>
         z
-          .object({ payload: z.string().max(16384), stamp: z.string().regex(/^[a-f0-9]{64}$/) })
+          .object({ payload: z.string().max(49152), stamp: z.string().regex(/^[a-f0-9]{64}$/) })
           .strict(),
       output: { url: (z) => z.string(), expected: (z) => z.string() },
     },
@@ -30,7 +31,7 @@ export function goldenAction(
         const scopes = await resolve(await ctx.getInitiatorCredentials());
         const result = await proposeGolden(
           scopes,
-          { payload: JSON.parse(ctx.input.payload), stamp: ctx.input.stamp },
+          { payload: checkedJson(ctx.input.payload), stamp: ctx.input.stamp },
           ctx.task.id,
           (s) => repo(s, ctx),
         );

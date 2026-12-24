@@ -12,7 +12,9 @@ import {
   Trash2,
 } from 'lucide-react';
 import type { Call, Group } from './model.js';
+import { versionDiff } from './model.js';
 import { useRead } from './Portal.js';
+import { OfferingCatalog } from './OfferingCatalog.js';
 
 type Value = string | number | boolean;
 type Field = {
@@ -32,11 +34,14 @@ type Node = Part & { parameters: Record<string, { fixed: Value } | { expose: tru
 type Type = { type: Kind; fields: Field[] };
 type Form = { stacks: Part[]; fields: Field[] };
 type Preview = {
+  digest?: string;
+  previous?: { path: string; content: string };
   files: { name: string; path: string; content: string }[];
   destination: string;
   stamp: string;
 };
 export type Offer = {
+  registry?: boolean;
   unavailable?: string;
   mode: 'design' | 'consume';
   repository: string;
@@ -137,7 +142,7 @@ function Choice({
     </label>
   );
 }
-function Review({
+export function Review({
   call,
   payload,
   enabled,
@@ -175,7 +180,18 @@ function Review({
     fail('');
     try {
       if (!submit) {
-        set({ key, preview: (await call('golden/preview', payload)) as Preview });
+        set({
+          key,
+          preview: (await call(
+            ('definition' in payload &&
+              (payload.definition as { apiVersion: string }).apiVersion ===
+                'portal.iacstack.io/v1alpha2') ||
+              'ref' in payload
+              ? 'catalog/preview'
+              : 'golden/preview',
+            payload,
+          )) as Preview,
+        });
       } else if (preview) {
         const result = (await call('golden/task', {
           templateRef: 'template:default/iacstack-golden',
@@ -209,8 +225,12 @@ function Review({
         <>
           <div className="ia-line gp-review-heading">
             <h3>
-              {payload.mode === 'design' ? 'Review blueprint' : 'Review infrastructure request'} ·{' '}
-              {preview.files.length} {preview.files.length === 1 ? 'file' : 'files'}
+              {payload.mode === 'design'
+                ? (payload.definition as { kind: string }).kind === 'Offering'
+                  ? 'Review offering'
+                  : 'Review blueprint'
+                : 'Review infrastructure request'}{' '}
+              · {preview.files.length} {preview.files.length === 1 ? 'file' : 'files'}
             </h3>
             {!submitted && (
               <button disabled={busy} onClick={() => run(false)}>
@@ -219,6 +239,20 @@ function Review({
             )}
           </div>
           <p>{preview.destination} · Git review required · No direct apply</p>
+          {preview.digest && (
+            <p>
+              Definition SHA-256 <code>{preview.digest}</code>
+            </p>
+          )}
+          {preview.previous && (
+            <details>
+              <summary>Compare with {preview.previous.path}</summary>
+              <h4>Changed lines</h4>
+              <pre>{versionDiff(preview.previous.content, preview.files[0].content)}</pre>
+              <h4>Published definition</h4>
+              <pre>{preview.previous.content}</pre>
+            </details>
+          )}
           <div className="gp-files">
             {preview.files.map((f) => (
               <details key={f.path} open>
@@ -537,6 +571,7 @@ export function GoldenPaths({
   close: () => void;
 }) {
   const [destination, select] = useState('');
+  const [legacy, setLegacy] = useState(false);
   const key = (g: Group) => g.cluster + '/' + g.namespace;
   const g = (destination ? groups.find((item) => key(item) === destination) : groups[0]) as
     Destination | undefined;
@@ -548,7 +583,13 @@ export function GoldenPaths({
       <div className="gp-target">
         <label>
           Destination
-          <select value={g ? key(g) : ''} onChange={(e) => select(e.target.value)}>
+          <select
+            value={g ? key(g) : ''}
+            onChange={(e) => {
+              select(e.target.value);
+              setLegacy(false);
+            }}
+          >
             <option value="" disabled>
               Choose…
             </option>
@@ -565,10 +606,22 @@ export function GoldenPaths({
           </strong>
         )}
       </div>
+      {g?.golden.registry && (g.golden.types || g.golden.published?.length) ? (
+        <button onClick={() => setLegacy(!legacy)}>
+          {legacy ? 'Versioned catalog' : 'Legacy blueprints'}
+        </button>
+      ) : null}
       {!g ? (
         <p role="alert">No connected destination selected.</p>
       ) : g.golden.unavailable ? (
         <p role="alert">{g.golden.unavailable}</p>
+      ) : g.golden.registry && !legacy ? (
+        <OfferingCatalog
+          key={key(g) + g.golden.mode}
+          group={g}
+          call={call}
+          design={g.golden.mode === 'design'}
+        />
       ) : g.golden.mode === 'design' ? (
         <Builder key={key(g)} g={g} call={call} />
       ) : (

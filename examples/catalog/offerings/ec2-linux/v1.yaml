@@ -1,0 +1,41 @@
+title: Linux EC2
+description: Linux compute with an approved disk size
+category: compute
+technology: opentofu
+domain: payments
+owner: platform
+tags:
+  - linux
+id: ec2-linux
+version: v1
+apiVersion: portal.iacstack.io/v1alpha2
+kind: Offering
+source:
+  repository: https://github.com/example/modules
+  path: modules/ec2-linux
+  revision: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  workflow: linux-plan
+  release: 1.0.0
+schema:
+  type: object
+  properties:
+    instance_type:
+      type: string
+      enum:
+        - small
+        - medium
+      default: small
+    disk_size:
+      type: integer
+      default: 16
+      minimum: 8
+      maximum: 128
+    hostname:
+      type: string
+      pattern: ^[a-z][a-z0-9-]+$
+    backups:
+      type: boolean
+      default: false
+  required:
+    - hostname
+  additionalProperties: false

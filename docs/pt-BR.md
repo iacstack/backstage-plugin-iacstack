@@ -1,69 +1,39 @@
 # IaC Stack no Backstage
 
-O portal reúne o catálogo de serviços, a frota Kubernetes e as operações permitidas por identidade. A primeira entrega combina o frontend, o backend e o módulo Scaffolder. A [versão v0.1.0](https://github.com/iacstack/backstage-plugin-iacstack/releases/tag/v0.1.0) traz dois pacotes para avaliação. A distribuição é feita no GitHub. npm e diretório oficial ficam para outra etapa.
+A v0.2.0 exige o **[IaC Stack Controller v0.6.0](https://github.com/iacstack/iac-stack-controller/releases/tag/v0.6.0)**. A homologação usou os sete CRDs, o chart OCI e a imagem oficial fixada por digest nos dois contextos. Confira a [qualificação e os limites](release-0.2.0.md) e a [instalação do controller](install.md#controller-and-runner). A [v0.1.0 publicada](release-0.1.0.md) permanece separada.
 
-## Instalação
-
-Em uma pasta nova, baixe os dois arquivos .tgz e o SHA256SUMS da release. Verifique as somas antes de adicionar os pacotes ao Backstage existente.
+Configure `IACSTACK_CONTROLLER_IMAGE` no backend e a mesma referência na implantação do controller. Uma tag mutável ou outro digest não habilita as ações.
 
 ```sh
-gh release download v0.1.0 --repo iacstack/backstage-plugin-iacstack --dir /tmp/plugins
-(cd /tmp/plugins && sha256sum --strict -c SHA256SUMS)
-yarn --cwd packages/app add file:/tmp/plugins/iacstack-backstage-plugin-iacstack-0.1.0.tgz
-yarn --cwd packages/backend add file:/tmp/plugins/iacstack-backstage-plugin-iacstack-backend-0.1.0.tgz
+export IACSTACK_CONTROLLER_IMAGE='ghcr.io/iacstack/iacstack-controller@sha256:d0845b7e6b74953954b714611e6e289a2362ce2a56c3a8525283ac49687cc802'
 ```
 
-Registre o frontend uma única vez em `createApp`. No novo backend, adicione os exports padrão do pacote backend e de `/scaffolder`. Confira [registro e permissões mínimas](install.md) e os [limites da release](release-0.1.0.md). Use identidade verificada, política de permissões e tokens curtos por usuário. Conceda só os verbos necessários por namespace e alvo. Para reverter, restaure o build anterior do portal e retire registros e concessões do plugin sem alterar stacks ou state.
+## Instalar e autorizar
 
-O retry é indisponível na v0.5.0. A avaliação isolada do perfil experimental exige o controller `af0d649836f501a9d2e931a20eec309da84dc689`, CRDs e CLI correspondentes, imagem fixada por digest e encerramento confirmado. A homologação do GitHub.com usou [uma proposta fechada sem merge](https://github.com/iacstack/backstage-plugin-iacstack/pull/6). GitHub Enterprise e GitLab foram simulados. Bitbucket e Azure continuam indisponíveis.
+Use o Backstage com os sistemas novos de frontend e backend. Com Node 24.15 ou superior na linha 24, siga a [instalação completa](install.md). No checkout revisado, execute os comandos abaixo.
 
-## Verificação de desenvolvimento
-
-Consulte a [matriz de versões, capturas e limites](development-checks.md). O símbolo oficial acompanha o pacote. O tema segue o atributo `data-theme-mode` do Backstage. A frota distingue um OnDemand sem monitoramento contínuo de uma observação desconhecida. Horários usam o formato inglês e o fuso local.
-
-A identidade que decide fica separada de autores, solicitantes e operadores em todos os escopos. O backend valida o usuário Kubernetes efetivo e usa o auditor do Backstage. Para investigar uma solicitação, correlacione `X-Request-Id`, ator e UID com o registro Kubernetes. Uma resposta incerta exige consulta ao registro antes de qualquer nova ação. A v0.5.0 mantém retry indisponível. O ensaio com o controller de desenvolvimento usa uma revisão e imagem fixas.
-
-Os logs exibem até 160 linhas e 48 KiB, com aviso de corte. Artefatos acima de 256 KiB são recusados por inteiro. O runner precisa remover segredos e dados de state antes da publicação. Restrinja o acesso aos registros e evite armazenar cabeçalhos, corpos e dados de aprovação em proxies. Antes do merge, confira novamente o diff completo e a base protegida com revisão independente.
-
-## Golden Paths
-
-1. Registre o [template do Scaffolder](../examples/golden.yaml) e incorpore o [fragmento de configuração](../examples/golden-config.yaml) ao escopo do backend. A plataforma escolhe os tipos, aliases, origem, revisão imutável dos módulos, destinos e valores autorizados. Comece com `published: []`. O perfil de propostas usa a v0.5.0. No perfil experimental do controller, somente a mutação de retry foi liberada para teste.
-2. Conceda `iacstack.design` ao autor e `iacstack.consume` à squad em contas separadas. Ambos precisam de acesso à frota e credenciais Kubernetes individuais de leitura. As credenciais do SCM ficam no backend. Proteja a branch, os templates, os diretórios de definições e os manifests com revisão humana independente.
-3. Em **Golden Paths**, o autor escolhe o destino e cria `commerce` na versão `v1`. Adiciona Network, EC2, RDS e Ansible, define nomes, marca dependências e escolhe os campos que a squad pode preencher com **Squad chooses**. Valores fixos e referências de segredo vêm de listas autorizadas. O plugin não lê nem resolve Secrets.
-4. **Preview files** mostra a [definição portátil](../blueprints/commerce/v1.yaml). **Review blueprint** identifica a definição e **Review infrastructure request** identifica os manifests da squad. **Regenerate preview** atualiza a prévia. Editar o formulário exige nova prévia. **Submit for review** solicita revisão pelo Scaffolder. Após a revisão humana e o merge autorizado, a plataforma cadastra o SHA completo do commit revisado em `catalog.golden.published`. O plugin não aprova nem mescla PRs.
-5. A squad seleciona a versão, informa `orders`, tamanho médio, duas réplicas e backup ativo. Confere os [quatro YAMLs](../examples/golden/infra/golden/day2-operations) e solicita outro PR. O destino é `infra/<cluster>/<namespace>/`. O Argo CD sincroniza os manifests aprovados. O controller interpreta `dependsOn` e aplica sua governança. Um conflito exige consultar a tarefa, a branch e o PR existentes antes de reenviar.
-
-O [registro de desenvolvimento](golden-paths.md#development-verification) distingue o teste de interface e ação com fila e escrita GitHub simuladas da leitura real do commit e da sincronização no Kind. A revisão humana e a publicação efetiva do catálogo continuam pendentes. As prévias foram locais, sem provisionar AWS.
-
-## Instalação em um portal existente
-
-1. Use Node 24.15 ou superior na linha 24.x. No checkout revisado, execute `npm ci --ignore-scripts`, `npm run build`, `npm run lint`, `npm test` e `npm pack --workspaces`.
-2. Adicione o arquivo .tgz do frontend a packages/app e o do backend a packages/backend usando `yarn --cwd packages/app add file:/caminho/frontend.tgz` e o equivalente para o backend. Substitua os nomes pelos arquivos gerados. No novo frontend, inclua o export default de `@iacstack/backstage-plugin-iacstack` em features se o app não o descobrir automaticamente.
-3. No backend, antes da inicialização, execute os dois registros abaixo. Mantenha os plugins de autenticação, permissões, catálogo e Scaffolder do portal.
-
-```ts
-backend.add(import('@iacstack/backstage-plugin-iacstack-backend'));
-backend.add(import('@iacstack/backstage-plugin-iacstack-backend/scaffolder'));
+```sh
+npm ci --ignore-scripts
+npm run build
+npm run lint
+npm test
+npm pack --workspaces
 ```
 
-4. Adapte [a configuração de exemplo](../examples/app-config.yaml) no backend. Use um namespace por domínio de autorização, referências canônicas de entidades, endereços HTTPS confiáveis e arquivos montados com tokens rotativos. Cada usuário precisa de identidade Kubernetes exclusiva. O backend confere o subject efetivo. O administrador atesta a versão do runner e o suporte à autorização técnica antes de cadastrar cada alvo. A tabela de [permissões e RBAC](install.md#authorization) especifica os verbos por recurso. Não entregue tokens de Kubernetes às squads. Bloqueie contas de automação e exija autenticação humana forte para decisões.
-5. Registre [a instância](../examples/instance.yaml) e [o ambiente](../examples/environment.yaml) como Software Templates confiáveis no namespace default do catálogo. Configure a [integração do SCM](scm.md), a revisão obrigatória, os aliases, o módulo fixado por commit e o caminho GitOps. Restrinja quem pode criar templates ou usar ações genéricas do SCM. Proteja a branch de destino. Habilite a integração do Argo Server apenas em modo client com TLS e saídas sanitizadas.
+Instale os dois arquivos locais nos pacotes app e backend do host. Registre a página uma vez e os módulos do backend e do Scaffolder. Em um upgrade, mantenha os pacotes e a configuração anteriores para rollback. Confirme a compatibilidade do controller, da imagem, dos CRDs e dos runners antes de liberar as ações. Deixe o overlay com tokens individuais de curta duração e autoridades certificadoras exclusivamente no servidor.
 
-## Jornada de exemplo
+Use login verificável, política de permissões e [RBAC mínimo](install.md#authorization). O servidor confirma a identidade efetiva com SelfSubjectReview e a autorização com SelfSubjectAccessReview. A ausência de credencial ou a troca de identidade impede a operação. Separe projetista, solicitante, operador e revisor. Correlacione ator, UID e `X-Request-Id` no auditor do host. Evite registrar corpos, credenciais, planos ou valores de entrada. Exija que o runner higienize todo conteúdo antes da publicação.
 
-- A squad Alpha abre **Request infrastructure**, escolhe o ambiente, preenche `atlas`, `sandbox` e `small` e revisa os parâmetros. A ação cria um PR com quatro manifests. A equipe revisa a mudança em Git. Após a sincronização, **Fleet** mostra as stacks observadas. O término da tarefa Scaffolder não comprova provisionamento.
-- Em **Infrastructure** na entidade cadastrada ou na página `/iacstack`, filtre por serviço e abra **Topology**. Network precede EC2 e Database. Ansible depende de ambas. Cada nó tem resultado independente. Transferência de outputs exige um contrato explícito do workflow.
-- Em **History**, consulte tentativas retidas, filtros, etapas e evidências permitidas. Uma execução antiga pode perder logs ou artefatos. Campos desconhecidos permanecem sem confirmação. Em OnDemand, **N/A** indica que o monitoramento contínuo não se aplica quando a condição é atual, o estado é reconhecido e não há sinal de drift. **Unknown** permanece quando faltam evidências e **Detected** continua visível quando informado. Os horários usam inglês e o fuso local. Consulte as [capturas e os testes de interface](ux-verification.md).
-- Em **Requests**, escolha `local-day2`, `local-a` e `install`. O pedido individual fixa UID, geração, revisão e overrides. Acompanhe o aceite e o resultado. Uma reconciliação usa o slot pré-criado, sem parâmetros. Se houver conflito ou timeout, consulte o registro antes de realizar nova operação. O retry manual não está disponível na v0.5.0.
-- Em **Requests → Manual retry**, o [candidato em desenvolvimento](retry.md) mostra a elegibilidade observada pelo controller, o motivo de bloqueio ou a ausência de evidência. O acesso exige a permissão `iacstack.retry`, o alvo autorizado e RBAC individual. Confira o cluster, a stack, a sequência, a tentativa, o UID da execução e o hash da intenção. Confirme uma vez. O pedido reaproveita os inputs congelados. Acompanhe o recibo pelo próprio UID até a reserva e o resultado. Uma falha anterior do pedido individual permanece registrada mesmo após um retry bem-sucedido. O aviso de bloqueio para outro retry se refere à tentativa atual.
-- Em **Governance**, apenas o aprovador humano pode conferir o resumo permitido, a tentativa, o ID do plano, o prazo e os campos exigidos. Rejeitar dispensa CHG. A autorização técnica e o claim são posteriores à aprovação. Uma suspensão nativa não libera esse fluxo.
+## Criar e solicitar um Linux Web Server
 
-O [laboratório](lab.md) usa apenas Kind e exemplos locais. Confira as [evidências e lacunas](qualification.md) e o [roadmap](../ROADMAP.md) antes de habilitar escrita. Para remover, retire os registros, pacotes e permissões da integração. Preserve stacks, workflows, CRDs e vínculos de state.
+1. Cadastre o [template protegido](../examples/golden.yaml) e configure o [catálogo de ofertas](catalog.md). Use o conteúdo de [registry.yaml](../examples/catalog/registry.yaml) em `catalog.registry` no destino. Troque os repositórios e SHAs de exemplo pelos aprovados. Valide o SHA-256 de cada arquivo no commit revisado. Restrinja versões por usuário em `catalogVersions`. Uma lista vazia não autoriza versões. Sem a lista, o papel acessa o catálogo registrado no escopo.
+2. Em **IaC Stack → Golden Paths**, pesquise as ofertas e monte o grafo. No exemplo, a VM antecede os agentes, que antecedem o NGINX. Os dois playbooks têm campos diferentes. Fixe o disco e exponha a porta. O hostname compartilhado aparece uma única vez. Equipe e ambiente vêm do servidor. Valores inteiros e booleanos viram strings em `spec.inputs`. Use apenas referências opacas autorizadas para segredos.
+3. Para editar, selecione a versão exata. **Preview as squad** simula a solicitação com o mesmo renderizador e as permissões de quem projeta. Somente o fluxo normal de **Preview files → Submit for review** envia uma tarefa. Compare as linhas alteradas e revise o arquivo da nova versão. A versão anterior fica intacta. Após revisão e merge independentes, registre o commit e o digest aprovados. O catálogo antigo continua disponível mediante configuração explícita. Compare os YAMLs antes de migrar.
+4. Como solicitante, selecione uma oferta ou Golden Path e informe apenas os campos liberados. Revise os arquivos em `infra/<cluster>/<namespace>/`. O Scaffolder abre uma proposta de Git. Qualquer mudança de base ou conteúdo exige nova revisão. O sincronizador da plataforma entrega a revisão aprovada ao cluster. O controller executa as dependências. O portal não faz apply nem merge.
+5. Em **My Squad**, confira o grupo autenticado e expanda o cluster para ver os namespaces. **All authorized** respeita os limites do backend. Em uma entidade do Catalog, abra **Infrastructure**. A topologia distingue dependência declarada de bloqueio observado. A aba **Execution** apresenta etapas, logs e evidências permitidas. O histórico respeita a retenção e a primeira tentativa é 0.
 
-## GitHub e GitLab
+## Operações e limites
 
-No backend, associe cada destino a uma integração Backstage autorizada. Em `catalog`, configure `provider: gitlab` e `host: gitlab.example.org` ou `provider: github` e o host do GitHub. Omitir os dois preserva github.com. O administrador define dono, repositório, branch protegida, módulo e revisão. Para um módulo no host alternativo inclua também o domínio em `sourceHosts`. Consulte [os exemplos e as restrições](scm.md).
+Em **Requests**, confira a identidade do alvo e o registro depois de reconciliar, executar OnDemand ou confirmar [retry](retry.md). Um timeout exige consultar o resultado antes de tentar novamente. Em **Governance**, o revisor verifica o plano exato, o prazo e os campos exigidos, inclusive o CHG quando aplicável. A origem da aprovação e o resultado de policy podem permanecer desconhecidos. Acesse [a configuração de rastreabilidade](install.md#views-provenance-and-optional-evidence) para habilitar links verificados e resumos de artefatos estruturados.
 
-Registre somente os templates confiáveis. A plataforma propõe uma versão pelo Builder. Depois da revisão independente e do merge, o administrador fixa o SHA aprovado. A squad preenche os campos expostos e revisa cada YAML antes de enviar uma nova proposta. Acesse a tarefa do Scaffolder para obter o link do PR ou MR. Em caso de interrupção, confira a branch e a tarefa antes de reenviar. Mantenha a aprovação humana e a validação da revisão final no servidor Git.
-
-A escrita Git foi exercitada com transporte simulado. A leitura pública fixada no GitHub e a sincronização no Kind são verificações separadas. Bitbucket Cloud, Bitbucket Server e Azure DevOps ficam indisponíveis nas versões examinadas.
+Foi aberta e fechada [uma proposta de teste no GitHub](https://github.com/iacstack/backstage-plugin-iacstack/pull/9) sem merge. GitLab e GitHub Enterprise usaram transporte simulado. Bitbucket e Azure permanecem indisponíveis. O ensaio inicial usou uma API EC2 emulada. Na homologação oficial, o Argo CD sincronizou uma revisão de laboratório autorizada. A fila do Scaffolder executou de fato em SQLite com identidades de teste, catálogo de exemplo e transporte Git simulado. A revisão humana independente, o IdP corporativo e o upgrade de um portal corporativo não foram demonstrados. Consulte [as capturas e os resultados](release-0.2.0.md).

@@ -1,0 +1,38 @@
+title: Security agents
+description: Install the selected Linux security agent
+category: compute
+technology: ansible
+domain: payments
+owner: platform
+tags:
+  - linux
+id: security-agents
+version: v1
+apiVersion: portal.iacstack.io/v1alpha2
+kind: Offering
+source:
+  repository: https://github.com/example/modules
+  path: modules/security-agents
+  revision: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  workflow: install-agent
+  release: 1.0.0
+schema:
+  type: object
+  properties:
+    agent_type:
+      type: string
+      enum:
+        - audit
+        - inventory
+    version:
+      type: integer
+      default: 0
+      minimum: 0
+      maximum: 9
+    credentials_ref:
+      type: string
+      enum:
+        - linux-agent#config
+  required:
+    - agent_type
+  additionalProperties: false

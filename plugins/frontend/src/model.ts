@@ -1,4 +1,5 @@
 export interface Group {
+  mine?: boolean;
   golden?: import('./GoldenPaths.js').Offer;
   cluster: string;
   namespace: string;
@@ -41,6 +42,8 @@ export type Attempt = {
   result?: string;
   reason?: string;
   executor?: string;
+  closure?: string;
+  observationEnded?: string;
   trigger?: string;
   started?: string;
   scheduled?: string;
@@ -81,11 +84,20 @@ export type Retry = {
   record?: RetryRecord;
 };
 export type Detail = {
-  retryPreview?: boolean;
+  trace?: boolean;
+  policyReport?: boolean;
   retry?: Retry;
   snapshot: string;
   row: Row;
   runtime: boolean;
+  capabilities?: {
+    alias: string;
+    claim: string;
+    managed?: boolean;
+    reviewDigest: boolean;
+    check: boolean;
+    retry: boolean;
+  };
   choices?: Record<string, string[]>;
   canReconcile: boolean;
   canDecide: boolean;
@@ -114,6 +126,7 @@ export type Step = {
   artifacts?: string[];
 };
 export type Review = {
+  verified?: boolean;
   content: string;
   planID: string;
   gate: string;
@@ -184,17 +197,33 @@ export function driftLabel(row: Pick<Row, 'mode' | 'drift' | 'current' | 'state'
     return 'N/A';
   return row.drift || 'Unknown';
 }
-const timestamp = new Intl.DateTimeFormat('en-US', {
-  month: 'short',
-  day: 'numeric',
-  hour: '2-digit',
-  minute: '2-digit',
-  second: '2-digit',
-  hourCycle: 'h23',
-});
-export function time(s?: string) {
+const formatters = new Map<string, Intl.DateTimeFormat>();
+function formatter(language: string) {
+  const format = formatters.get(language);
+  if (format) return format;
+  let locale;
+  try {
+    locale = Intl.getCanonicalLocales(language)[0];
+  } catch {
+    locale = 'en-US';
+  }
+  const next = new Intl.DateTimeFormat(locale, {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  });
+  formatters.set(language, next);
+  return next;
+}
+export function time(
+  s?: string,
+  language = typeof document === 'undefined' ? 'en-US' : document.documentElement.lang || 'en-US',
+) {
   const value = s ? Date.parse(s) : NaN;
-  return Number.isFinite(value) ? timestamp.format(value) : '—';
+  return Number.isFinite(value) ? formatter(language).format(value) : '—';
 }
 export function span(a?: string, b?: string) {
   return a && b && Date.parse(b) >= Date.parse(a)
@@ -233,4 +262,90 @@ export function topology(rows: Row[], selected: Row) {
     for (const item of layer) rest.splice(rest.indexOf(item), 1);
   }
   return { layers, cycle };
+}
+export function scopeView(groups: Fleet['groups'], entity?: string, all = false) {
+  const authorized = groups.filter((g) => !entity || g.entities.includes(entity));
+  const own = authorized.filter((g) => g.mine);
+  return { groups: all || !own.length ? authorized : own, mapped: own.length > 0 };
+}
+export function health(groups: Fleet['groups']) {
+  const map = new Map<string, Fleet['groups']>();
+  for (const g of groups) {
+    const bucket = map.get(g.cluster) ?? [];
+    bucket.push(g);
+    map.set(g.cluster, bucket);
+  }
+  return Array.from(map, ([cluster, scopes]) => ({
+    cluster,
+    scopes,
+    status: scopes.every((s) => s.status === scopes[0].status) ? scopes[0].status : 'Partial',
+  }));
+}
+export function diagnosis(row: Row) {
+  const drift = 'Drift ' + driftLabel(row);
+  const normalize = (s: string) => s.replace(/[ _-]/g, '').toLowerCase();
+  return !row.reason || normalize(row.reason) === normalize(drift)
+    ? drift
+    : row.reason + ' · ' + drift;
+}
+export function downstream(rows: Row[], selected: Row, partial = false) {
+  const scope = rows.filter(
+    (r) => r.cluster === selected.cluster && r.namespace === selected.namespace,
+  );
+  const visible = new Set(scope.map((r) => r.name));
+  const reverse = new Map<string, Row[]>();
+  for (const r of scope) {
+    if (!r.dependencies || r.unresolved) partial = true;
+    for (const parent of r.dependencies ?? []) {
+      if (!visible.has(parent)) {
+        partial = true;
+        continue;
+      }
+      const children = reverse.get(parent) ?? [];
+      children.push(r);
+      reverse.set(parent, children);
+    }
+  }
+  const seen = new Set([selected.name]),
+    result = [];
+  for (const name of seen)
+    for (const r of reverse.get(name) ?? []) {
+      if (seen.has(r.name)) continue;
+      seen.add(r.name);
+      const known = r.current === true && r.state !== 'unknown';
+      const blocked =
+        known && ['pending', 'blocked'].includes(r.state) && r.reason === 'DependencyBlocked';
+      // The reason is not an attribution to a specific parent.
+      result.push({ row: r, direct: name === selected.name, blocked, known });
+    }
+  return { result, partial, cycle: topology(scope, selected).cycle };
+}
+export function technical(s: Step) {
+  return (
+    ['Steps', 'StepGroup', 'TaskGroup', 'DAG', 'Retry'].includes(s.type) &&
+    !['Failed', 'Error'].includes(s.phase)
+  );
+}
+// A single hunk stays linear even for two unrelated, maximum-size definitions.
+export function versionDiff(before: string, after: string) {
+  const lines = (text: string) => text.replace(/\r\n/g, '\n').replace(/\n$/, '').split('\n');
+  const oldLines = lines(before);
+  const newLines = lines(after);
+  const limit = Math.min(oldLines.length, newLines.length);
+  let start = 0;
+  while (start < limit && oldLines[start] === newLines[start]) start++;
+  if (start === oldLines.length && start === newLines.length) return 'No line changes';
+  let end = 0;
+  while (
+    start + end < limit &&
+    oldLines[oldLines.length - end - 1] === newLines[newLines.length - end - 1]
+  )
+    end++;
+  const removed = oldLines.slice(start, oldLines.length - end);
+  const added = newLines.slice(start, newLines.length - end);
+  return [
+    `@@ -${start + Number(removed.length > 0)},${removed.length} +${start + Number(added.length > 0)},${added.length} @@`,
+    ...removed.map((line) => '-' + line),
+    ...added.map((line) => '+' + line),
+  ].join('\n');
 }

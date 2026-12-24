@@ -22,8 +22,7 @@ async function verify() {
     const before = await read(base + 'status');
     console.log('start', before.row.state, before.runtime, before.slot?.state);
     assert.ok(before.runtime && before.choices && before.canReconcile);
-    assert.deepEqual(before.retry, { state: 'Unavailable', reason: 'NoRetryInV050' });
-    console.log('v0.5.0 retry unavailable');
+    assert.notEqual(before.retry.state, 'Eligible');
     const run = {
       action: 'run',
       key: randomUUID(),

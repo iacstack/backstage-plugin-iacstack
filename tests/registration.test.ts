@@ -48,7 +48,7 @@ test('installed modules register the reviewed PR and MR IDs in a Backstage exten
                 entities: [],
                 api: 'https://cluster.example.org',
                 grants: [],
-                deployment: { namespace: 'platform', name: 'portal', version: 'v0.5.0' },
+                deployment: { namespace: 'platform', name: 'portal', version: 'v0.6.0' },
               },
             ],
           },

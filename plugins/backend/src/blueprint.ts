@@ -174,7 +174,8 @@ export function renderGolden(
 ) {
   const { fields } = inspectBlueprint(s, b);
   const g = s.catalog;
-  check(g && order.name === b.name && order.version === b.version);
+  check(g && g.revision && g.aliases && order.name === b.name && order.version === b.version);
+  const aliases = g.aliases;
   check(
     Object.keys(order.values).length === fields.length &&
       fields.every(
@@ -206,7 +207,7 @@ export function renderGolden(
       },
       spec: {
         sourceRef: { repository: g.module, path: 'modules/' + n.type, version: g.revision },
-        workflowRef: { name: g.aliases[n.type] },
+        workflowRef: { name: aliases[n.type] },
         lifecycle: { deletionPolicy: 'Retain' },
         inputs: { service: order.service, owner: s.team, environment: s.environment, ...inputs },
         ...(n.dependsOn.length

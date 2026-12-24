@@ -16,7 +16,7 @@ import {
 import { authorized, Client, permit, retryKind, retryResource } from './access';
 
 // Mirror encoding/json.Marshal on the unstructured data used by execution.RetrySpec
-// at af0d649. Sort UTF-8 bytes (even integer-like map keys), keep nulls and
+// at ec20cee. Sort UTF-8 bytes (even integer-like map keys), keep nulls and
 // escape HTML separators. Refuse lossy integers or malformed Unicode.
 function wire(v: unknown): string {
   if (Array.isArray(v)) return '[' + v.map(wire).join(',') + ']';

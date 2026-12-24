@@ -1,0 +1,32 @@
+title: NGINX
+description: Configure a named virtual host
+category: compute
+technology: ansible
+domain: payments
+owner: platform
+tags:
+  - linux
+id: nginx
+version: v1
+apiVersion: portal.iacstack.io/v1alpha2
+kind: Offering
+source:
+  repository: https://github.com/example/modules
+  path: modules/nginx
+  revision: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  workflow: configure-web
+  release: 1.0.0
+schema:
+  type: object
+  properties:
+    port:
+      type: integer
+      default: 8080
+      minimum: 80
+      maximum: 65535
+    server_name:
+      type: string
+      pattern: ^[a-z][a-z0-9-]+$
+  required:
+    - server_name
+  additionalProperties: false

@@ -1,6 +1,6 @@
 {
   "name": "@iacstack/backstage-plugin-iacstack",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "IaC Stack fleet, operations and Golden Paths for the new Backstage frontend",
   "license": "Apache-2.0",
   "repository": {

@@ -3,7 +3,15 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { parse } from 'yaml';
 import { manifests, propose } from '../plugins/backend/src/gitops';
-import { Call, Client, resources, settings } from '../plugins/backend/src/access';
+import {
+  Call,
+  Client,
+  resources,
+  settings,
+  candidateImage,
+  retryKind,
+  retryResource,
+} from '../plugins/backend/src/access';
 import { Failure, stackSchema } from '../plugins/backend/src/contract';
 const sha = 'a'.repeat(40);
 const scope = settings.parse([
@@ -14,7 +22,7 @@ const scope = settings.parse([
     team: 'alpha',
     entities: [],
     api: 'https://kube.example.org',
-    deployment: { namespace: 'system', name: 'portal', version: 'v0.5.0' },
+    deployment: { namespace: 'system', name: 'portal', version: 'v0.6.0', image: candidateImage },
     grants: [],
     catalog: {
       branch: 'main',
@@ -64,7 +72,13 @@ const absent = () => {
 };
 const call: Call = async (path) => {
   if (path === '/apis/iacstack.io/v1alpha1')
-    return { resources: Object.values(resources).map((name) => ({ name })) };
+    return {
+      groupVersion: 'iacstack.io/v1alpha1',
+      resources: [
+        ...Object.values(resources).map((name) => ({ name })),
+        { name: retryResource, kind: retryKind, namespaced: true, verbs: ['get', 'create'] },
+      ],
+    };
   if (path.includes('/deployments/'))
     return {
       metadata: { generation: 2 },
@@ -73,9 +87,7 @@ const call: Call = async (path) => {
         replicas: 1,
         template: {
           spec: {
-            containers: [
-              { name: 'controller', image: 'ghcr.io/iacstack/iacstack-controller:v0.5.0' },
-            ],
+            containers: [{ name: 'controller', image: candidateImage }],
           },
         },
       },

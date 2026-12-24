@@ -47,7 +47,12 @@ export async function startGolden() {
       team: 'alpha',
       environment: 'sandbox',
       entities: ['system:default/alpha'],
-      deployment: { namespace: 'platform', name: 'portal', version: 'v0.5.0' },
+      deployment: {
+        namespace: 'platform',
+        name: 'portal',
+        version: 'v0.6.0',
+        image: readFileSync(join(dir, 'golden.image'), 'utf8').trim(),
+      },
     },
   ]);
   const authorized = (user: string) =>

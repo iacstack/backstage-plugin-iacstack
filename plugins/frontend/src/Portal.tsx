@@ -22,7 +22,19 @@ import {
   Terminal,
   GitPullRequest,
 } from 'lucide-react';
-import { Call, Row, Fleet, driftLabel, key, time, topology } from './model.js';
+import {
+  Call,
+  Row,
+  Fleet,
+  driftLabel,
+  key,
+  time,
+  topology,
+  diagnosis,
+  health,
+  scopeView,
+  downstream,
+} from './model.js';
 import { Operations } from './Operations.js';
 import { GoldenPaths } from './GoldenPaths.js';
 
@@ -182,9 +194,7 @@ function Topology({ rows, row, select }: { rows: Row[]; row: Row; select: (r: Ro
                 {r.mode} · {r.namespace}
               </small>
               <Badge value={r.state} />
-              <small>
-                {r.reason} · Drift {driftLabel(r)}
-              </small>
+              <small>{diagnosis(r)}</small>
             </button>
           ))}
         </div>
@@ -235,7 +245,9 @@ export function Portal({ call, entity }: { call: Call; entity?: string }) {
     }
   }, [auto]);
   const { data, error } = useRead<Fleet>(call, 'fleet', tick);
-  const groups = data?.groups.filter((g) => !entity || g.entities.includes(entity)) ?? [];
+  const [all, switchScope] = useState(false);
+  const { groups, mapped } = scopeView(data?.groups ?? [], entity, all);
+  const partial = groups.some((g) => g.status !== 'Connected');
   const rows = groups.flatMap((g) => g.rows ?? []);
   const visible = rows.filter(
     (r) =>
@@ -244,7 +256,12 @@ export function Portal({ call, entity }: { call: Call; entity?: string }) {
   );
   const subset = visible
     .filter(metrics[metric][2])
-    .sort((a, b) => Number(!!b.service) - Number(!!a.service) || a.name.localeCompare(b.name));
+    .sort(
+      (a, b) =>
+        Number(!!b.service) - Number(!!a.service) ||
+        a.name.localeCompare(b.name) ||
+        key(a).localeCompare(key(b)),
+    );
   const p = Math.min(page, Math.max(0, Math.ceil(subset.length / 10) - 1));
   const row = rows.find((r) => key(r) === selected);
   const available = groups.some((g) => g.rows);
@@ -261,10 +278,15 @@ export function Portal({ call, entity }: { call: Call; entity?: string }) {
       <header className="ia-line">
         <div className="ia-logo" aria-hidden="true" />
         <div>
+          <h1>{builder ? 'Golden Paths' : (row?.name ?? 'IaC Stack')}</h1>
           <div className="ia-brand">
-            IaC Stack <span>/</span> {entity ?? 'Infrastructure'}
+            {(row || builder) && (
+              <>
+                IaC Stack <span>/</span>
+              </>
+            )}
+            Infrastructure Operations{entity && ' · ' + entity}
           </div>
-          <h1>{builder ? 'Golden Paths' : (row?.name ?? 'Fleet overview')}</h1>
         </div>
         <div className="ia-line ia-tools">
           <label>
@@ -320,12 +342,41 @@ export function Portal({ call, entity }: { call: Call; entity?: string }) {
       ) : (
         <>
           <div className="ia-line ia-health">
-            {groups.map((g) => (
-              <span key={g.cluster + g.namespace}>
-                <Server />
-                {g.cluster} <Badge value={g.status} />
-              </span>
+            {health(groups).map(({ cluster, status, scopes }) => (
+              <details key={cluster}>
+                <summary>
+                  <Server /> {cluster} <Badge value={status} />
+                </summary>
+                {scopes.map((g) => (
+                  <div className="ia-line" key={g.namespace}>
+                    {g.namespace} <Badge value={g.status} />
+                  </div>
+                ))}
+              </details>
             ))}
+            {!selected &&
+              (mapped ? (
+                <div className="ia-line" role="group" aria-label="Fleet scope">
+                  {['My Squad', 'All authorized'].map((label, i) => (
+                    <button
+                      key={label}
+                      aria-pressed={Boolean(i) === all}
+                      className={Boolean(i) === all ? 'selected' : ''}
+                      onClick={() => {
+                        switchScope(Boolean(i));
+                        filter({});
+                        change(0);
+                        focus(0);
+                        find('');
+                      }}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <small>All authorized · No matching squad</small>
+              ))}
             <small>Observed {time(data.observedAt)}</small>
           </div>
           {groups.some((g) => g.status !== 'Connected') && (
@@ -370,6 +421,9 @@ export function Portal({ call, entity }: { call: Call; entity?: string }) {
                       tab={tab}
                       refresh={refresh}
                     />
+                  )}
+                  {['Topology', 'Governance'].includes(tab) && row.dependencies && (
+                    <Dependents row={row} rows={rows} partial={partial} select={select} />
                   )}
                 </>
               )}
@@ -523,5 +577,41 @@ export function Portal({ call, entity }: { call: Call; entity?: string }) {
         </>
       )}
     </div>
+  );
+}
+export function Dependents({
+  row,
+  rows,
+  partial,
+  select,
+}: {
+  row: Row;
+  rows: Row[];
+  partial: boolean;
+  select: (r: Row) => void;
+}) {
+  const view = downstream(rows, row, partial);
+  return (
+    <section className="ia-card">
+      <h3>Declared dependents</h3>
+      <p>Visible dependencies in this namespace. A block may involve another prerequisite.</p>
+      {view.cycle && <p role="alert">Cycle detected. Check the declared dependencies.</p>}
+      {view.partial ? (
+        <p role="status">Incomplete scope. Only observed links are shown.</p>
+      ) : !view.result.length ? (
+        <p>No declared dependents in this scope.</p>
+      ) : null}
+      {view.result.map(({ row: r, direct, blocked, known }) => (
+        <div key={r.uid} className="ia-line ia-step">
+          <button onClick={() => select(r)}>{r.name}</button>
+          {direct ? 'Direct' : 'Transitive'} <Badge value={r.state} />
+          {blocked
+            ? 'Blocked by a prerequisite'
+            : known
+              ? 'No dependency block reported'
+              : 'Status unknown or stale'}
+        </div>
+      ))}
+    </section>
   );
 }

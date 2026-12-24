@@ -7,7 +7,7 @@ import { apiVersion, Failure, stackSchema } from '../plugins/backend/src/contrac
 import {
   Client,
   retryResource,
-  retryRevision,
+  controllerVersion,
   retryKind,
   resources,
   runtime,
@@ -65,14 +65,30 @@ const raw = {
     inputs: { instance_id: 'b' },
     allowedOverrides: { instance_id: { enum: ['a', 'b'] } },
   },
-  status: { execution: run },
+  status: {
+    capabilities: {
+      version: 'v1',
+      generation: 3,
+      alias: 'alias',
+      engine: 'argo',
+      intentHash: run.intentHash,
+      integrationHash: run.intentHash,
+      claimProtocol: 'ControllerClaimV1',
+      managedApproval: false,
+      retry: true,
+      reviewDigest: false,
+      check: false,
+    },
+    execution: run,
+  },
 };
 const s = stackSchema.parse(raw);
 const values = { instance_id: ['a'] };
 const spec = retrySpec(s, run, values);
 const previous = retryIdentity(spec);
 const command = { action: 'retry', snapshot: snapshot(s), confirmed: true, previous };
-const image = 'localhost/dev@sha256:' + 'a'.repeat(64);
+const image =
+  'ghcr.io/iacstack/iacstack-controller@sha256:d0845b7e6b74953954b714611e6e289a2362ce2a56c3a8525283ac49687cc802';
 const name = 'retry-' + run.workflow;
 const saved = {
   apiVersion,
@@ -101,12 +117,12 @@ function fixture(
       deployment: {
         namespace: 'platform',
         name: 'controller',
-        version: retryRevision,
-        retryImage: image,
+        version: controllerVersion,
+        image: image,
       },
     },
     grant: {
-      targets: [{ name: 'worker', workflow: 'alias', authorizedRunner: retryRevision, values }],
+      targets: [{ name: 'worker', workflow: 'alias', authorizedRunner: controllerVersion, values }],
     },
     allowed: (v: string) => opts.denied !== v,
     call: async (path: string, method = 'GET', body?: unknown) => {
@@ -195,7 +211,7 @@ test('RetrySpec golden wire preserves unprojected keys, nulls, HTML and numeric 
     baseIntent: intent,
   };
   const actual = retrySpec(
-    stackSchema.parse({ ...raw, status: { execution: retry } }),
+    stackSchema.parse({ ...raw, status: { ...raw.status, execution: retry } }),
     retry,
     values,
   );
@@ -203,13 +219,13 @@ test('RetrySpec golden wire preserves unprojected keys, nulls, HTML and numeric 
   assert.equal(actual.runRequestUID, 'prior');
   assert.notEqual(actual.snapshotHash, spec.snapshotHash);
 });
-test('empty stack execution remains readable; v0.5.0, rollout, discovery and digest mismatches never authorize retry', async () => {
+test('empty stack execution remains readable; unverified, rollout, discovery and digest mismatches never authorize retry', async () => {
   const idle = await readStack(fixture({ noExecution: true }).c, 'worker');
   assert.equal(idle.execution, undefined);
-  const { c } = fixture({ image: 'ghcr.io/iacstack/iacstack-controller:v0.5.0' });
-  c.scope.deployment.version = 'v0.5.0';
-  assert.equal(await compatible(c), true);
-  assert.equal((await retryView(c, s, run, await runtime(c))).reason, 'NoRetryInV050');
+  const { c } = fixture({ image: 'ghcr.io/iacstack/iacstack-controller:unverified' });
+  c.scope.deployment.version = 'unverified';
+  assert.equal(await compatible(c), false);
+  assert.equal((await retryView(c, s, run, await runtime(c))).reason, 'IncompatibleRuntime');
   await assert.rejects(execute(c, 'worker', command), /Unsupported/);
   for (const o of [{ discovery: false }, { ready: 1 }, { image: image + 'b' }]) {
     const f = fixture(o);
@@ -217,7 +233,7 @@ test('empty stack execution remains readable; v0.5.0, rollout, discovery and dig
     await assert.rejects(execute(f.c, 'worker', command), /Unsupported/);
     assert.equal(f.creates.length, 0);
   }
-  assert.equal(await compatible(fixture().c), false);
+  assert.equal(await compatible(fixture().c), true);
 });
 test('projection preserves false, missing and diagnostics without inferring business eligibility', async () => {
   for (const reason of [
@@ -233,8 +249,8 @@ test('projection preserves false, missing and diagnostics without inferring busi
   ]) {
     const eligible = reason && reason !== 'EvidenceUnavailable' ? false : undefined;
     const r = { ...run, retryEligible: eligible, retryBlockedReason: reason };
-    const st = stackSchema.parse({ ...raw, status: { execution: r } });
-    const view = await retryView(fixture().c, st, r, 'retry-preview');
+    const st = stackSchema.parse({ ...raw, status: { ...raw.status, execution: r } });
+    const view = await retryView(fixture().c, st, r, controllerVersion);
     assert.equal(view.state, eligible === false ? 'Blocked' : 'Unknown');
     assert.equal(view.reason, reason ?? 'EvidenceUnavailable');
     assert.ok(!view.previous);
@@ -244,7 +260,7 @@ test('projection preserves false, missing and diagnostics without inferring busi
 test('each user, frozen target and exact confirmation are checked again before CREATE', async () => {
   for (const denied of ['get', 'create', 'execution', 'requests', 'retry']) {
     const { c, creates } = fixture({ denied });
-    assert.equal((await retryView(c, s, run, 'retry-preview')).reason, 'Forbidden');
+    assert.equal((await retryView(c, s, run, controllerVersion)).reason, 'Forbidden');
     await assert.rejects(execute(c, 'worker', command), /Forbidden/);
     assert.equal(creates.length, 0);
   }
@@ -317,13 +333,13 @@ test('indeterminate delivery never creates twice, unknown or stale readback cann
   }
 });
 test('Requests panel shows the precise failed attempt or the controller reason; no retry inputs', async () => {
-  const retry = await retryView(fixture().c, s, run, 'retry-preview');
+  const retry = await retryView(fixture().c, s, run, controllerVersion);
   const show = (r: typeof retry) =>
     renderToStaticMarkup(createElement(RetryPanel, { retry: r, busy: false, submit: () => {} }));
   assert.match(show(retry), /Request retry/);
   assert.match(show(retry), /old-uid/);
   assert.doesNotMatch(show(retry), /instance_id|resolvedSource|<input/);
-  for (const v of ['v0.5.0', undefined] as const)
+  for (const v of [undefined] as const)
     assert.doesNotMatch(show(await retryView(fixture().c, s, run, v)), /button/);
 });
 test('the pinned retry profile refuses missing, active or uncertain closure even if a stale eligible flag remains', async () => {
@@ -336,10 +352,10 @@ test('the pinned retry profile refuses missing, active or uncertain closure even
     { observationEndedAt: run.finishedAt },
   ]) {
     const x = { ...run, ...changes };
-    const candidate = stackSchema.parse({ ...raw, status: { execution: x } });
+    const candidate = stackSchema.parse({ ...raw, status: { ...raw.status, execution: x } });
     assert.throws(() => retrySpec(candidate, x, values));
     const { c, creates } = fixture();
-    assert.notEqual((await retryView(c, candidate, x, 'retry-preview')).state, 'Eligible');
+    assert.notEqual((await retryView(c, candidate, x, controllerVersion)).state, 'Eligible');
     assert.equal(creates.length, 0);
   }
 });

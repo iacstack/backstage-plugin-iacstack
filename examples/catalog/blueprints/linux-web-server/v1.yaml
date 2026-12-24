@@ -1,0 +1,67 @@
+title: Linux Web Server
+description: Provision Linux, install security agents and configure NGINX
+category: compute
+technology: composite
+domain: payments
+owner: platform
+tags:
+  - linux
+id: linux-web-server
+version: v1
+apiVersion: portal.iacstack.io/v1alpha2
+kind: GoldenPath
+shared:
+  type: object
+  properties:
+    hostname:
+      type: string
+      title: Server name
+      pattern: ^[a-z][a-z0-9-]+$
+  required:
+    - hostname
+  additionalProperties: false
+stacks:
+  - name: compute
+    offering:
+      kind: Offering
+      id: ec2-linux
+      version: v1
+      digest: ecf3f01988788333ed74c7243b44d0599080bf28a5079d4ac279e17b1089d6bf
+    dependsOn: []
+    parameters:
+      instance_type:
+        expose: true
+      disk_size:
+        fixed: 32
+      hostname:
+        shared: hostname
+      backups:
+        useDefault: true
+  - name: agents
+    offering:
+      kind: Offering
+      id: security-agents
+      version: v1
+      digest: 3f2538656cfd0fb261957ccda3d235d251c66070b88ae2df397a2ffb6de5bb86
+    dependsOn:
+      - compute
+    parameters:
+      agent_type:
+        fixed: audit
+      version:
+        expose: true
+      credentials_ref:
+        fixed: linux-agent#config
+  - name: nginx
+    offering:
+      kind: Offering
+      id: nginx
+      version: v1
+      digest: 9b96ba05337b909df1b99bfcddb21d900302eb245c8350d7ce330f18e7f3487c
+    dependsOn:
+      - agents
+    parameters:
+      port:
+        expose: true
+      server_name:
+        shared: hostname

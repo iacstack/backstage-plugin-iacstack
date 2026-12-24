@@ -1,17 +1,27 @@
 # Install in an existing Backstage app
 
-Use an isolated development portal first. See the [current development matrix](development-checks.md) and [earlier qualification](qualification.md). This workspace targets the new frontend and backend systems. The entity blueprint comes from the Catalog React alpha entry point. Match the package versions before upgrading that dependency.
+**Plugin v0.2.0.** Requires controller v0.6.0, matching CRDs, a pinned image, a compatible runner and an existing Backstage host using the new frontend and backend systems. Start in an isolated portal with the build instructions below. See the [qualification limits](release-0.2.0.md). The entity extension uses the Catalog React alpha entry point.
+
+## Controller and runner
+
+Use [controller v0.6.0](https://github.com/iacstack/iac-stack-controller/releases/tag/v0.6.0), commit `ec20cee51f28b1d1ff482939f8c433f3ed59cad6`. Follow its upgrade guide for all seven CRDs. Configure the controller Helm release to use the verified registry digest. The observed Deployment container image must exactly match the backend setting, including the repository. A tag, a different local build, a mirror path or a partial rollout will not authorize operations. Do not relax this check to enable unqualified runtimes.
+
+```sh
+export IACSTACK_CONTROLLER_IMAGE='ghcr.io/iacstack/iacstack-controller@sha256:d0845b7e6b74953954b714611e6e289a2362ce2a56c3a8525283ac49687cc802'
+```
+
+Pin the runner in each trusted WorkflowTemplate and verify its provenance and execution contract. The broker checks the controller Deployment, registered target, capabilities and submitted request. It cannot attest to a runner binary using the version label alone. Use [the tested image references](release-0.2.0.md#official-artifacts). The execution and evidence integration in this plugin uses Argo Workflows.
 
 ## Install the GitHub archives
 
-Use the [v0.1.0 release](https://github.com/iacstack/backstage-plugin-iacstack/releases/tag/v0.1.0). Download both .tgz files and SHA256SUMS into a clean directory and check them before installation.
+After the official release exists, download both archives and SHA256SUMS from its GitHub release. Check that the tag is published and the release is complete before installing.
 
 ```sh
-gh release download v0.1.0 --repo iacstack/backstage-plugin-iacstack --dir /tmp/plugins
+gh release download v0.2.0 --repo iacstack/backstage-plugin-iacstack --dir /tmp/plugins
 (cd /tmp/plugins && sha256sum --strict -c SHA256SUMS)
 ```
 
-Follow [the version and deployment limits](release-0.1.0.md) before registering the plugins. Keep the previous host build and configuration for rollback. Remove both plugin registrations, the module and grants to disable this version. Existing Git proposals and Kubernetes requests remain under their owners' control.
+Follow [the version and deployment limits](release-0.2.0.md) before registering the plugins. Keep the previous host build and configuration for rollback. Remove both plugin registrations, the module and grants to disable this version. Existing Git proposals and Kubernetes requests remain under their owners' control.
 
 ## Alternative build from the reviewed checkout
 
@@ -23,11 +33,11 @@ npm test
 npm pack --workspaces
 ```
 
-The two archives are named `iacstack-backstage-plugin-iacstack-0.1.0.tgz` and `iacstack-backstage-plugin-iacstack-backend-0.1.0.tgz`. Copy them into a private local folder accessible to the app's package manager. In the example below replace /tmp/plugins with the absolute path. Install React 18, React DOM 18 and React Router 6 as supplied by the app.
+The two archives are named `iacstack-backstage-plugin-iacstack-0.2.0.tgz` and `iacstack-backstage-plugin-iacstack-backend-0.2.0.tgz`. Copy them into a private local folder accessible to the app's package manager. In the example below replace /tmp/plugins with the absolute path. Install React 18, React DOM 18 and React Router 6 as supplied by the app.
 
 ```sh
-yarn --cwd packages/app add file:/tmp/plugins/iacstack-backstage-plugin-iacstack-0.1.0.tgz
-yarn --cwd packages/backend add file:/tmp/plugins/iacstack-backstage-plugin-iacstack-backend-0.1.0.tgz
+yarn --cwd packages/app add file:/tmp/plugins/iacstack-backstage-plugin-iacstack-0.2.0.tgz
+yarn --cwd packages/backend add file:/tmp/plugins/iacstack-backstage-plugin-iacstack-backend-0.2.0.tgz
 ```
 
 Register the default frontend export once. If your app discovers installed plugins automatically, verify the page is already present before adding it explicitly. Keep the existing Catalog and Scaffolder features.
@@ -54,7 +64,7 @@ Merge [the example overlay](../examples/app-config.yaml) into **backend-only** c
 2. The backend exports the basic permissions listed below. Match their names in your permission policy. A framework allow alone cannot grant namespace or target access. Grant each canonical user a distinct, low-privilege Kubernetes subject with a short-lived token. Verify the exact username using SelfSubjectReview. The sample uses one service account per person and cluster. This is a trusted broker mapping. Kubernetes audit attribution requires retaining that mapping. Never distribute the service account tokens to end users.
 3. Partition teams by namespace. A fleet reader can list the entire mapped namespace. Team, service labels, ownership and Catalog refs are presentation context. The endpoint serves only configured cluster/namespace pairs. K8s `create` does not constrain embedded references. The broker checks stack name, workflow alias and allowed values. Where direct Kubernetes access also exists, enforce isolated targets or a separately tested admission policy. A pre-seeded slot can execute current defaults, so keep that stack and its defaults under protected Git review.
 4. Inspect [the lab RBAC](../lab/access.sh) and create only the roles each principal needs. Never grant the plugin stack mutation, Workflow mutation, Secrets, state, impersonation or cluster-admin. Use a separate approval group. Configuration rejects a canonical user with `decide` plus any of `design`, `consume`, `template`, `run`, `reconcile` or `retry`, even in different scopes. An author cannot also consume or run the legacy template. Give operators a distinct group and assign their command verbs explicitly. A design or consume grant does not imply an operator grant. Enforce organizational separation across aliases, accounts and namespaces in the identity provider and permission policy.
-5. The deployment check supports the release tag and optional matching published digest, all replicas ready on the observed generation, and all four discovered resources. Pin image integrity through cluster admission. A target's `authorizedRunner: v0.5.0` is a platform attestation that the alias uses the compatible runner, technical authorization and Workflow UID claim. The plugin cannot discover the contents of arbitrary images. Remove the attestation before changing a template or authorization contract. New versions default to unavailable.
+5. Set `deployment.version` and every operation target's `authorizedRunner` to `v0.6.0`. Set `deployment.image` to the exact qualified digest reference. Verify rollout, API discovery, identity, claim protocol, generation, alias and capabilities before granting actions. Protect image and template integrity with admission and remove grants before changes. Keep local builds and demonstration credentials out of this configuration.
 
 | Permission suffix after `iacstack.` | Effective access |
 | --- | --- |
@@ -65,39 +75,66 @@ Merge [the example overlay](../examples/app-config.yaml) into **backend-only** c
 | artifact, review | execution plus Workflow read and Argo Server in client auth mode, trusted TLS and approved output names |
 | reconcile | detail plus get and patch the existing same-name slot using resourceNames |
 | run | detail and requests plus get/create RunRequests. Require target inventory for every overridable input |
-| retry | [Development only](retry.md). Detail, execution, requests, per-target runner attestation, get stack and get/create IaCStackRetryRequests. Keep separate from decide |
+| retry | [Manual retry](retry.md). Detail, execution, requests, per-target runner attestation, get stack and get/create IaCStackRetryRequests. Keep separate from decide |
 | decide | detail, execution, artifact, review and get/create approvals. Human sign-in and fresh review required |
 | template | authorized template and environment, collision reads and a scoped SCM integration |
-| design | [Golden Path author](golden-paths.md), allowed types and destination, reviewed Git publishing path |
-| consume | [Golden Path requester](golden-paths.md), approved Git commit, allowed fields, stack collision reads and GitOps proposal |
+| design | [Catalog author](catalog.md), approved registry or legacy types and destination, reviewed Git publishing path |
+| consume | [Catalog requester](catalog.md), approved Git commit, allowed fields, stack collision reads and GitOps proposal |
 
 All interactive users also need fleet. Runtime diagnostics require get on the named controller Deployment. Kubernetes self-review APIs and discovery must be available. Never bind a privileged account as fallback.
 
 ## Catalog and GitOps
 
-For Golden Paths also register [golden.yaml](../examples/golden.yaml), add the [scope fragment](../examples/golden-config.yaml) and follow the [publication procedure](golden-paths.md#author-review-and-publish). Keep author and requester identities separate. The selected SCM integration needs read access to each explicitly approved definition. Golden Path proposals use the same released v0.5.0 profile as legacy templates. The controller development profile is limited to retry until the joint compatibility check.
+Follow the [versioned offering guide](catalog.md) for new destinations. Existing destinations can still use their earlier allowlists. For those Golden Paths also register [golden.yaml](../examples/golden.yaml), add the [scope fragment](../examples/golden-config.yaml) and follow the [publication procedure](golden-paths.md#author-review-and-publish). Keep author and requester identities separate. The selected SCM integration needs read access to each explicitly approved definition.
 
-Register [instance.yaml](../examples/instance.yaml) and [environment.yaml](../examples/environment.yaml) as trusted Catalog locations in the default namespace. Example after copying both files to the backend working directory under examples:
+For the older individual and environment templates, register [instance.yaml](../examples/instance.yaml) and [environment.yaml](../examples/environment.yaml) as trusted Catalog locations in the default namespace. Copy the selected files under examples in the backend working directory. Register only the templates required by that destination.
 
 ```yaml
 catalog:
   locations:
+    - {type: file, target: ./examples/golden.yaml, rules: [{allow: [Template]}]}
     - {type: file, target: ./examples/instance.yaml, rules: [{allow: [Template]}]}
     - {type: file, target: ./examples/environment.yaml, rules: [{allow: [Template]}]}
 ```
 
-Configure the [Backstage SCM integration and trusted publisher](scm.md) for the approved host with repository-limited contents and PR or MR permissions. Require branch protection, review and directory ownership. Deny bypass and auto-merge for the bot. Bind each user and environment to one destination. The form accepts service name, environment and size. The action checks the authenticated initiator, trusted template ref, scope and collisions. It writes JSON Kubernetes manifests under `infra/<cluster>/<namespace>/` on a new deterministic branch. A pre-existing branch, path or stack stops the action. Inspect existing refs and review requests after uncertain delivery. Record the returned review link, expected stacks and task ID. For durable changes use normal Git review.
+Configure the [Backstage SCM integration and trusted publisher](scm.md) for the approved host with repository-limited contents and PR or MR permissions. Require branch protection, review and directory ownership. Deny bypass and auto-merge for the bot. Bind each user and environment to one destination. The legacy form accepts service name, environment and size. The action checks the authenticated initiator, trusted template ref, scope and collisions. It writes JSON Kubernetes manifests under `infra/<cluster>/<namespace>/` on a new deterministic branch. A pre-existing branch, path or stack stops the action. Inspect existing refs and review requests after uncertain delivery. Record the returned review link, expected stacks and task ID. For durable changes use normal Git review.
 
-Pre-register each workflow alias and corresponding modules under `modules/{network,ec2,database,ansible}`. Supply explicit input mappings and a separate, authorized output exchange in your workflows as needed. No output passes implicitly across a dependency. Configure CD for reviewed commits only. Tasks, PRs, sync, controller acceptance and infrastructure outcomes are separate events. No SCM polling or automatic rollback is implied.
+For the legacy templates, pre-register each workflow alias and corresponding modules under `modules/{network,ec2,database,ansible}`. Supply explicit input mappings and a separate, authorized output exchange in your workflows as needed. No output passes implicitly across a dependency. Configure CD for reviewed commits only. Tasks, PRs, sync, controller acceptance and infrastructure outcomes are separate events. No SCM polling or automatic rollback is implied.
 
 ## Operations and retention
 
-The internal API is rooted at `/api/iacstack/v1`. GET `fleet` aggregates up to four scopes concurrently, ten Kubernetes pages of 100 objects per list. Detail routes are `/<cluster>/<namespace>/<stack>/<uid>/{status,history,requests,steps,logs,artifact,review}`. Evidence uses the bound Workflow UID, node ID and an approved artifact name. No user-supplied hosts, Pod paths or commands. The UI paginates observed rows, polls visible pages every 20 seconds and marks truncated or unavailable scopes. No operational database or shared response cache.
+The internal API is rooted at `/api/iacstack/v1`. GET `fleet` aggregates up to four scopes concurrently, ten Kubernetes pages of 100 objects per list. Detail routes are `/<cluster>/<namespace>/<stack>/<uid>/{status,history,requests,steps,logs,artifact,review,trace,policy,retry}`. Evidence uses the bound Workflow UID, node ID and an approved artifact name. No user-supplied hosts, Pod paths or commands. The UI paginates observed rows, polls visible pages every 20 seconds and marks truncated or unavailable scopes. No operational database or shared response cache.
 
-POST `commands` accepts strict run, reconcile, decide or [preview-only retry](retry.md) envelopes and requires a fresh snapshot plus a JSON request with the confirmation header. A successful response is submission only. A slot patch tests UID, resourceVersion, target UID and sequence. Never blindly advance a slot after a timeout. A run uses a stable user-scoped UUID key, exact revision including empty, generation and UID, and an immutable spec comparison. Deduplication lasts only while records are retained. Choose a new key only for a new operation. Refresh on conflict. Check Requests and Execution before any further action.
+POST `commands` accepts strict run, reconcile, decide or [manual retry](retry.md) envelopes and requires a fresh snapshot plus a JSON request with the confirmation header. A successful response is submission only. A slot patch tests UID, resourceVersion, target UID and sequence. Never blindly advance a slot after a timeout. A run uses a stable user-scoped UUID key, exact revision including empty, generation and UID, and an immutable spec comparison. Deduplication lasts only while records are retained. Choose a new key only for a new operation. Refresh on conflict. Check Requests and Execution before any further action.
 
 Mount Backstage's core auditor in the backend. Enable collection of high-severity `stack-command` events and protect access to the sink. The event records the authenticated Backstage actor, target, stack UID, action and correlation ID returned in `X-Request-Id`. A verified Kubernetes username is recorded only after SelfSubjectReview succeeds. Successful submissions include the request or slot UID. Denials have a bounded error code. Do not log request bodies, bearer headers, plan contents, approval fields, query strings or upstream errors in host middleware. A failure to record the result after a write returns an unknown outcome. Inspect the existing record before recovery. Requests rejected before the command handler, including authentication failures, need host auditing.
+
+When a managed integration requires preview integrity, the portal verifies the unmodified artifact against the envelope and the gate before showing any text. A mismatch, wrong byte count, wrong media type or workflow UID prevents a decision. Approval includes the producer digest. The saved plan ID stays independent.
 
 Managed review resolves the exact pending Suspend node and global envelope, compares the execution, plan ID, deadline, required fields, Workflow UID and reviewed bytes again, and uses the CLI's deterministic approval name. Reviewers confirm the plan ID. Rejection needs no CHG. The workflow still owns saved-plan integrity, technical authorization, claim and apply. Native suspension and Deny have no bypass. Require strong human authentication, block automation accounts and restrict programmatic token issuance. The portal cannot independently prove a person read the plan.
 
 Logs are capped at 160 lines and 48 KiB, published text artifacts at 256 KiB. The UI flags truncated logs. A larger artifact is refused in full with HTTP 413. Each upstream HTTPS request has a 5.5 s deadline. Closing an evidence panel cancels its read and clears the previous text. No HTML execution. Only designate sanitized outputs and log templates. Marker checks are defense in depth, never a general secret scanner. The runner must sanitize before publication, including secrets spanning lines, unmarked values, private URLs, encoded data and state. Keep raw logs and state outside this channel. Keep immutable private artifacts beyond the approval TTL. History joins current status, retained Workflow UIDs, RunRequests and visible decisions. Deleted, compressed or offloaded nodes may be unavailable. A prior executor success does not prove infrastructure convergence. For uninstall remove registrations, grants, mounted credentials and packages. Do not delete CRs or change state bindings.
+## Views, provenance and optional evidence
+
+Set `groups` per scope to canonical Backstage group refs from authenticated ownership. My Squad filters the already authorized set. Missing membership never grants access. Expand a cluster to inspect partial namespace failures. The browser uses the document's UI language and local time zone, with English fallback. Set the document language when changing locales. History keeps zero-based attempts distinct from sequence and unavailable fields.
+
+Grant `provenance: true` to selected users with detail and requests access. The backend may then expose links relative to the trusted SCM and these scope settings. Example identifiers are fictitious.
+
+```yaml
+links:
+  workflow: https://workflows.example.org
+  gitops: https://cd.example.org
+  receipts:
+    - uid: 28bb5c37-e1aa-49b8-bdad-f0e2bd382bcc
+      name: payment-web-compute
+      generation: 1
+      revision: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      review: {number: 42, head: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb, task: approved-task-42}
+      sync: {namespace: argocd, application: payment}
+```
+
+Only import reviewed receipts from a protected host process. Use the exact merged revision for the manifest, the original proposal's head and task ID for review, and the actual Stack UID and generation. A sole matching receipt, immutable Git file and the live manifest must agree. PR/MR attribution requires verification by the provider. The task link uses the corresponding task marker and relies on Scaffolder's own access controls. Task existence and enterprise user permissions are not independently queried. Require trusted receipt issuance and align per-user SCM visibility with these grants. Missing, conflicting, denied or rewritten evidence can suppress individual links. Keep a missing link unknown.
+
+The optional workflow link requires execution access to the bound Workflow. The optional GitOps link requires user-level get on the **named** Argo CD Application and exact source, destination, revision and synchronized resource checks. Configure an application in the same cluster and use canonical HTTPS URLs. Leave these integrations unset if unsupported. No data is persisted by the plugin.
+
+To show structured results, explicitly allow a sanitized artifact in `artifacts` and configure its name under `reports.plan` or `reports.policy`. A trusted producer must emit a bounded JSON object with `version: v1`, `kind`, `stackUID` and `workflowUID`. Plan reports require counts for `add`, `change`, `replace` and `destroy`. Policy requires the matching decision and at most 48 rules with an ID and severity. See the [exact contract](../plugins/backend/src/evidence.ts). These optional host artifacts do not authorize an operation. Text logs, absent rules and unknown policy outcomes cannot prove evaluation or approval origin.

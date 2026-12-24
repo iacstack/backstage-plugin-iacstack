@@ -9,7 +9,6 @@ async function check() {
   try {
     const groups = (await api('operator', 'fleet')).data.groups;
     const west = groups.find((g: { cluster: string }) => g.cluster === 'west');
-    const east = groups.find((g: { cluster: string }) => g.cluster === 'east');
     const path = (name: string) =>
       'west/day2-operations/' +
       name +
@@ -25,7 +24,7 @@ async function check() {
     const before = await get(base + 'status');
     console.log(
       'Candidate',
-      before.retryPreview,
+      before.runtime,
       before.retry?.state,
       before.retry?.reason,
       before.attempt?.uid,
@@ -42,12 +41,6 @@ async function check() {
     };
     const post = (patch = {}, user = 'operator') =>
       api(user, base + 'commands', { ...retry, ...patch });
-    const legacy =
-      'east/day2-operations/local-day2/' +
-      east.rows.find((r: { name: string }) => r.name === 'local-day2').uid +
-      '/';
-    assert.equal((await get(legacy + 'status')).retry.reason, 'NoRetryInV050');
-    assert.equal((await api('operator', legacy + 'commands', retry)).status, 403);
     assert.equal((await get(base + 'status', 'beta')).retry.reason, 'Forbidden');
     assert.equal((await post({}, 'beta')).status, 403);
     assert.equal((await post({}, 'alpha')).status, 403);
@@ -63,7 +56,7 @@ async function check() {
       ['create', 'iacstackapprovals'],
     ])
       assert.equal(await authorized(c, verb, res), false);
-    console.log('PASS legacy / unknown / RBAC / cross-scope / stale / injection / confirmation');
+    console.log('PASS unknown / RBAC / cross-scope / stale / injection / confirmation');
     const results = await Promise.all([post(), post()]);
     console.log(
       'Concurrent HTTP',

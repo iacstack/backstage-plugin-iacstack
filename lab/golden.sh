@@ -14,7 +14,7 @@ case ${2:?install, sync or cleanup} in
  install)
   test ! -e "$KUBECONFIG"
   if kind get clusters 2>/dev/null | grep -Fx "$cluster"; then exit 1; fi
-  src=$(realpath "${3:?v0.5.0 source}")
+  src=$(realpath "${3:?v0.6.0 source}")
   kind create cluster --name "$cluster" --image kindest/node:v1.35.0 --kubeconfig "$KUBECONFIG"
   check_cluster
   helm install argo argo-workflows --repo https://argoproj.github.io/argo-helm --version 2.0.20 --namespace argo --create-namespace --set server.enabled=false
@@ -22,14 +22,18 @@ case ${2:?install, sync or cleanup} in
   kubectl -n "$ns" create sa day2-runner
   kubectl -n "$ns" create role preview-results --verb=create,patch --resource=workflowtaskresults.argoproj.io
   kubectl -n "$ns" create rolebinding preview-results --role=preview-results --serviceaccount="$ns:day2-runner"
-  runner=ghcr.io/iacstack/iacstack-runner-opentofu:v0.5.0
+  runner="${IACSTACK_LAB_RUNNER:?pinned runner required}"
   kind load docker-image "$runner" --name "$cluster"
   sed "s|iacstack-backstage-v1-day2:local|$runner|" lab/preview.yaml | kubectl create -f -
   printf 'workflows:\n' > "$lab/aliases.yaml"
   for alias in network ec2 database ansible; do
    sed -n '/^- name:/,$p' "$src/examples/day2-ondemand/controller-values.yaml" | sed -e "s/^- name: local-day2/- name: preview-$alias/" -e 's/templateRef: {name: local-day2}/templateRef: {name: offline-preview}/' >> "$lab/aliases.yaml"
   done
-  helm install portal "$src/charts/iacstack-controller" -n platform --create-namespace -f "$lab/aliases.yaml" --set defaultWorkflow=preview-network --wait
+  image="${IACSTACK_LAB_CONTROLLER:?pinned controller required}"
+  [[ "$image" =~ ^[a-z0-9.:-]+/[a-z0-9._/-]+@sha256:[a-f0-9]{64}$ ]]
+  printf '%s' "$image" > "$lab/golden.image"
+  kubectl apply -f "$src/config/crd"
+  helm install portal "$src/charts/iacstack-controller" -n platform --create-namespace -f "$lab/aliases.yaml" --set defaultWorkflow=preview-network --wait --set image.digest="${image#*@}" --set image.repository="${image%@*}"
   kubectl config view --raw --minify -o jsonpath='{.clusters[0].cluster.certificate-authority-data}' | base64 -d > "$lab/golden.ca"
   kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}' > "$lab/golden.url"
   kubectl -n "$ns" create role portal-read --verb=get,list --resource=iacstacks.iacstack.io

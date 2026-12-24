@@ -1,0 +1,93 @@
+entries:
+  - title: Linux EC2
+    description: Linux compute with an approved disk size
+    category: compute
+    technology: opentofu
+    domain: payments
+    owner: platform
+    tags:
+      - linux
+    id: ec2-linux
+    version: v1
+    kind: Offering
+    digest: ecf3f01988788333ed74c7243b44d0599080bf28a5079d4ac279e17b1089d6bf
+    commit: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+    deprecated: false
+  - title: Security agents
+    description: Install the selected Linux security agent
+    category: compute
+    technology: ansible
+    domain: payments
+    owner: platform
+    tags:
+      - linux
+    id: security-agents
+    version: v1
+    kind: Offering
+    digest: 3f2538656cfd0fb261957ccda3d235d251c66070b88ae2df397a2ffb6de5bb86
+    commit: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+    deprecated: false
+  - title: NGINX
+    description: Configure a named virtual host
+    category: compute
+    technology: ansible
+    domain: payments
+    owner: platform
+    tags:
+      - linux
+    id: nginx
+    version: v1
+    kind: Offering
+    digest: 9b96ba05337b909df1b99bfcddb21d900302eb245c8350d7ce330f18e7f3487c
+    commit: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+    deprecated: false
+  - title: Linux Web Server
+    description: Provision Linux, install security agents and configure NGINX
+    category: compute
+    technology: composite
+    domain: payments
+    owner: platform
+    tags:
+      - linux
+    id: linux-web-server
+    version: v1
+    kind: GoldenPath
+    digest: e74d15ce1ac6d776faed8c8bbc338006fb91fa8c6c2428c961c072e95320eab4
+    commit: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+    deprecated: false
+    requires:
+      - kind: Offering
+        id: ec2-linux
+        version: v1
+        digest: ecf3f01988788333ed74c7243b44d0599080bf28a5079d4ac279e17b1089d6bf
+      - kind: Offering
+        id: security-agents
+        version: v1
+        digest: 3f2538656cfd0fb261957ccda3d235d251c66070b88ae2df397a2ffb6de5bb86
+      - kind: Offering
+        id: nginx
+        version: v1
+        digest: 9b96ba05337b909df1b99bfcddb21d900302eb245c8350d7ce330f18e7f3487c
+bindings:
+  - repository: https://github.com/example/modules
+    path: modules/ec2-linux
+    revision: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    workflow: linux-plan
+    release: 1.0.0
+  - repository: https://github.com/example/modules
+    path: modules/security-agents
+    revision: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    workflow: install-agent
+    release: 1.0.0
+  - repository: https://github.com/example/modules
+    path: modules/nginx
+    revision: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    workflow: configure-web
+    release: 1.0.0
+secretRefs:
+  - offering: security-agents
+    version: v1
+    workflow: install-agent
+    field: credentials_ref
+    references:
+      - linux-agent#config

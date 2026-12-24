@@ -33,7 +33,12 @@ async function check() {
       team: 'alpha',
       environment: 'sandbox',
       entities: [],
-      deployment: { namespace: 'platform', name: 'portal', version: 'v0.5.0' },
+      deployment: {
+        namespace: 'platform',
+        name: 'portal',
+        version: 'v0.6.0',
+        image: readFileSync(join(dir, 'golden.image'), 'utf8').trim(),
+      },
     },
   ]);
   const [a] = access(scopes, 'user:default/squad', new Set(['fleet', 'consume', 'topology']));
@@ -92,10 +97,10 @@ async function check() {
       'squad',
       'golden/day2-operations/orders-ansible/' + item.uid + '/status',
     );
-    assert.equal(status.data.retry.reason, 'NoRetryInV050');
+    assert.equal(status.data.runtime, true);
     assert.equal((await host.api('designer', 'fleet')).data.groups[0].golden.mode, 'design');
     assert.equal((await host.api('other', 'fleet')).status, 403);
-    console.log('PASS packaged Backstage plugin, scope restrictions, v0.5.0 status');
+    console.log('PASS packaged Backstage plugin, scope restrictions, v0.6.0 status');
   } finally {
     await host.stop();
   }

@@ -119,3 +119,63 @@ test('scope, node, workflow, artifact ambiguity, pod replacement and owner races
   w.metadata.namespace = 'other';
   await assert.rejects(read(published('OK', pod, w)), /Stale/);
 });
+import { createHash } from 'node:crypto';
+import { decisionSpec } from '../plugins/backend/src/commands';
+import { stackSchema, capabilities } from '../plugins/backend/src/contract';
+test('reviewDigest binds native node, status, sanitized UTF-8 bytes and approve only', async () => {
+  const s = structuredClone(stack),
+    wf = structuredClone(workflow);
+  const content = 'Plan · +1\n',
+    preview = {
+      sha256: createHash('sha256').update(content).digest('hex'),
+      size: Buffer.byteLength(content),
+      workflowUID: 'w',
+      mediaType: 'text/plain' as const,
+    };
+  s.status.capabilities!.reviewDigest = true;
+  assert.throws(() => currentGate(s));
+  s.status.execution!.approval!.preview = preview;
+  const gate = currentGate(s);
+  const c = { ...client, call: async () => wf, argo: async () => content };
+  await assert.rejects(review(c, s, gate));
+  const value = JSON.stringify({ ...JSON.parse(wf.status.outputs.parameters[0].value), preview });
+  wf.status.outputs.parameters[0].value = value;
+  wf.status.nodes.wait.inputs.parameters[0].value = value;
+  const checked = await review(c, s, gate);
+  assert.equal(checked.verified, true);
+  assert.equal(decisionSpec(s, planID, 'Approve', {}).reviewDigest, preview.sha256);
+  assert.equal(decisionSpec(s, planID, 'Reject', {}).reviewDigest, undefined);
+  for (const bad of [content.trim(), content.replace('1', '2'), content + '\n'])
+    await assert.rejects(review({ ...c, argo: async () => bad }, s, gate), /ReviewChanged/);
+  for (const bad of [
+    { size: 0 },
+    { workflowUID: 'other' },
+    { mediaType: 'text/html' },
+    { sha256: planID },
+  ]) {
+    const t = structuredClone(s);
+    Object.assign(t.status.execution!.approval!.preview!, bad);
+    assert.throws(() => currentGate(stackSchema.parse(t)));
+  }
+});
+test('missing, stale and incompatible capability reports never authorize a managed decision', () => {
+  for (const patch of [
+    undefined,
+    { generation: 2 },
+    { alias: 'another' },
+    { engine: 'tekton' },
+    { version: 'v2' },
+    { claimProtocol: 'Disabled' },
+    { intentHash: 'bad' },
+  ]) {
+    const s = stackSchema.parse({
+      ...stack,
+      status: {
+        ...stack.status,
+        capabilities: patch && { ...stack.status.capabilities, ...patch },
+      },
+    });
+    assert.equal(capabilities(s), undefined);
+    assert.throws(() => currentGate(s));
+  }
+});

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 lab=$(realpath "${1:?lab directory}")
-docker run --rm --entrypoint cat ghcr.io/iacstack/iacstack-runner-opentofu:v0.5.0 /usr/local/bin/iacstack > "$lab/iacstack"
+docker run --rm --entrypoint cat "${IACSTACK_LAB_RUNNER:?pinned runner required}" /usr/local/bin/iacstack > "$lab/iacstack"
 chmod 700 "$lab/iacstack"
 for c in east west; do
  export KUBECONFIG="$lab/$c.yaml"

@@ -1,9 +1,13 @@
+import { checkedJson } from './offering';
+import { trace } from './trace';
+import { policyReport } from './evidence';
 import express, { Request } from 'express';
 import type { AuditorService } from '@backstage/backend-plugin-api';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import {
   Access,
+  controllerVersion,
   Client,
   authorized,
   client,
@@ -16,6 +20,7 @@ import {
   valid,
 } from './access';
 import {
+  capabilities,
   Failure,
   Stack,
   code,
@@ -40,6 +45,7 @@ import {
 } from './commands';
 import { readRetry, receipt } from './retry';
 import { goldenInput } from './blueprint';
+import { authorizeCatalog, catalogPreview, details, search, simulate } from './catalog';
 import { offer, preview, form, destination } from './golden';
 import type { Repository } from './scm';
 import { unavailable } from './scm';
@@ -48,6 +54,7 @@ import { current, evidence, history, review, steps } from './evidence';
 export async function inventory(a: Access) {
   const { cluster, namespace, team, entities, environment } = a.scope;
   const scope = {
+    mine: a.mine,
     cluster,
     namespace,
     team,
@@ -62,6 +69,10 @@ export async function inventory(a: Access) {
   try {
     const c = await client(a);
     const page = await list(c.call, c.base + resources.stack);
+    if ((scope.golden || scope.templates?.length) && !(await compatible(c))) {
+      scope.golden = undefined;
+      scope.templates = undefined;
+    }
     const rows = page.items.flatMap((item) => {
       const parsed = stackSchema.safeParse(item);
       if (!parsed.success || parsed.data.metadata.namespace !== namespace) {
@@ -92,6 +103,8 @@ export async function inventory(a: Access) {
   } catch (e) {
     return {
       ...scope,
+      golden: undefined,
+      templates: undefined,
       status: e instanceof Failure && e.status === 403 ? 'Forbidden' : 'Unavailable',
     };
   }
@@ -110,12 +123,13 @@ export async function retryView(
   execution: unknown,
   version: Awaited<ReturnType<typeof discover>>,
 ) {
-  if (version !== 'retry-preview')
+  if (version !== controllerVersion)
     return {
       state: 'Unavailable',
-      reason: version === 'v0.5.0' ? 'NoRetryInV050' : 'IncompatibleRuntime',
+      reason: 'IncompatibleRuntime',
     };
   if (!c.allowed('execution')) return { state: 'Unavailable', reason: 'Forbidden' };
+  if (!capabilities(s)?.retry) return { state: 'Unavailable', reason: 'CapabilityNotVerified' };
   const x = s.status.execution;
   const eligible = x?.retryEligible;
   const reason = code(x?.retryBlockedReason) ?? 'EvidenceUnavailable';
@@ -159,9 +173,10 @@ export async function retryView(
 async function detail(c: Client, s: Stack, execution: unknown) {
   const name = s.metadata.name;
   const version = await discover(c);
-  const runtime = version === 'v0.5.0';
+  const runtime = version === controllerVersion;
+  const caps = runtime ? capabilities(s) : undefined;
   const enabled =
-    runtime &&
+    !!caps &&
     !s.metadata.deletionTimestamp &&
     !s.spec.lifecycle?.destroy &&
     !s.spec.suspend &&
@@ -228,16 +243,25 @@ async function detail(c: Client, s: Stack, execution: unknown) {
     row: summary(s),
     snapshot: snapshot(s),
     runtime,
+    capabilities: caps && {
+      alias: caps.alias,
+      claim: caps.claimProtocol,
+      reviewDigest: caps.reviewDigest,
+      managed: caps.managedApproval,
+      retry: caps.retry,
+      check: caps.check,
+    },
     source,
     lifecycle: s.spec.lifecycle?.deletionPolicy,
     suspended: s.spec.suspend,
     slot,
     attempt: c.allowed('execution') ? current(s) : undefined,
+    trace: !!(c.scope.links && c.grant.provenance && c.allowed('requests')),
+    policyReport: !!(c.scope.reports?.policy && c.allowed('execution') && c.allowed('artifact')),
     requests: c.allowed('requests'),
     history: c.allowed('history') && c.allowed('execution'),
     choices,
     canReconcile,
-    retryPreview: version === 'retry-preview',
     retry: await retryView(c, s, execution, version),
     managed,
     canDecide:
@@ -300,6 +324,8 @@ const params = z.object({
   uid: z.string().regex(/^[a-zA-Z0-9_.-]{1,128}$/),
   operation: z.enum([
     'status',
+    'trace',
+    'policy',
     'retry',
     'requests',
     'history',
@@ -326,7 +352,15 @@ export function router(
     });
     next();
   });
-  r.use(express.json({ limit: '16kb', strict: true }));
+  r.use(
+    express.json({
+      limit: '64kb',
+      strict: true,
+      verify: (_req, _res, body) => {
+        checkedJson(body.toString('utf8'));
+      },
+    }),
+  );
   function route(fn: (p: Principal, req: Request) => Promise<unknown>): express.RequestHandler {
     return async (req, res) => {
       try {
@@ -361,6 +395,40 @@ export function router(
   r.get(
     '/v1/fleet',
     route((p) => fleet(p.access)),
+  );
+  r.get(
+    '/v1/catalog/:cluster/:ns/:view',
+    route(async (p, req) => {
+      const a = p.access.find(
+        (v) => v.scope.cluster === req.params.cluster && v.scope.namespace === req.params.ns,
+      );
+      permit(a);
+      const c = await client(a);
+      await authorizeCatalog(c);
+      if (req.params.view === 'search') return search(a, req.query);
+      if (req.params.view === 'bindings') {
+        permit(a.allowed('design'));
+        return { bindings: a.scope.catalog?.registry?.bindings };
+      }
+      valid(req.params.view === 'details');
+      return details(a, req.query, await repo(a.scope));
+    }),
+  );
+  r.post(
+    '/v1/catalog/:action',
+    route(async (p, req) => {
+      valid(req.is('application/json') && req.get('x-iacstack-action') === 'confirm');
+      const a = p.access.find(
+        (v) => v.scope.cluster === req.body.cluster && v.scope.namespace === req.body.namespace,
+      );
+      permit(a);
+      const c = await client(a);
+      await authorizeCatalog(c);
+      const scm = await repo(a.scope);
+      if (req.params.action === 'simulate') return simulate(a, req.body, scm);
+      valid(req.params.action === 'preview');
+      return catalogPreview(a, req.body, scm);
+    }),
   );
   r.get(
     '/v1/golden/:cluster/:ns',
@@ -452,13 +520,18 @@ export function router(
       const abort = new AbortController();
       req.res?.once('close', () => abort.abort());
       const c = await client(a, abort.signal);
-      const { stack: s, execution } = await readStack(c, stack);
+      const { stack: s, execution, rawSpec } = await readStack(c, stack);
       requireThat(s.metadata.uid === uid);
       switch (operation) {
+        case 'trace':
+          return trace(c, s, rawSpec, repo);
+        case 'policy':
+          permit(c.allowed('execution') && c.allowed('artifact'));
+          return { rules: await policyReport(c, s) };
         case 'status':
           return detail(c, s, execution);
         case 'retry':
-          supported((await discover(c)) === 'retry-preview');
+          supported((await discover(c)) === controllerVersion);
           return readRetry(c, s, receipt.parse(req.query));
         case 'requests':
           return records(c, s);

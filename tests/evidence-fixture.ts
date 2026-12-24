@@ -30,6 +30,19 @@ export const stack = stackSchema.parse({
   metadata,
   spec: { workflowRef: { name: 'manual' }, sourceRef: { repository: 'demo', path: 'test' } },
   status: {
+    capabilities: {
+      version: 'v1',
+      generation: 1,
+      alias: 'manual',
+      engine: 'argo',
+      intentHash,
+      integrationHash: intentHash,
+      claimProtocol: 'ControllerClaimV1',
+      managedApproval: true,
+      retry: true,
+      reviewDigest: false,
+      check: false,
+    },
     execution: {
       intent,
       intentHash,
