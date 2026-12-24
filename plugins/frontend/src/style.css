@@ -211,7 +211,7 @@
 }
 .ia-metrics {
   display: grid;
-  grid-template-columns: repeat(9, minmax(0, 1fr));
+  grid-template-columns: repeat(10, minmax(0, 1fr));
   gap: 10px;
   margin-bottom: 22px;
 }
@@ -411,7 +411,7 @@
 .ia-graph b {
   font-size: 15px;
 }
-@media (max-width: 1100px) {
+@media (max-width: 1300px) {
   .ia-metrics {
     grid-template-columns: repeat(5, 1fr);
   }
@@ -427,7 +427,7 @@
     padding: 14px;
   }
   .ia-metrics {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 6px;
   }
   .ia-metrics button {
@@ -459,5 +459,64 @@
   }
   .ia-logo {
     padding: 8px;
+  }
+}
+@media (max-width: 640px) {
+  .ia-metrics button {
+    display: grid;
+    grid-template-columns: 17px 1fr auto;
+    align-items: center;
+    text-align: left;
+    column-gap: 8px;
+  }
+  .ia-metrics button strong {
+    grid-column: 3;
+    grid-row: 1;
+    font-size: 18px;
+  }
+  .ia-metrics button svg {
+    margin: 0;
+  }
+  .ia-table table,
+  .ia-table tbody {
+    display: block;
+  }
+  .ia-table thead {
+    position: absolute;
+    clip: rect(0, 0, 0, 0);
+  }
+  .ia-table tr {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 4px 10px;
+    padding: 16px;
+    border-top: 1px solid var(--line);
+  }
+  .ia-table td {
+    border: 0;
+    white-space: normal;
+    padding: 0;
+    font-size: 12px;
+    align-self: center;
+  }
+  .ia-table td:nth-child(5) {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .ia-table td:nth-child(3) {
+    grid-column: 2;
+    grid-row: 2;
+  }
+  .ia-table td:nth-child(6)::before {
+    content: 'Drift · ';
+  }
+  .ia-table td:nth-child(7)::before {
+    content: 'Approval · ';
+  }
+  .ia-table td:nth-child(8)::before {
+    content: 'Checked · ';
+  }
+  .ia-table td:last-child {
+    display: none;
   }
 }

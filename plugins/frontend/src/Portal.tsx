@@ -67,6 +67,7 @@ const metrics = [
   ['Failed', OctagonAlert, (r: Row) => r.state === 'failed'],
   ['Drift', GitCompare, (r: Row) => r.drift === 'Detected'],
   ['Idle', PauseCircle, (r: Row) => r.state === 'idle'],
+  ['Suspended', PauseCircle, (r: Row) => r.state === 'suspended'],
 ] as const;
 export function Pager({
   page,
@@ -442,7 +443,11 @@ export function Portal({ call, entity }: { call: Call; entity?: string }) {
                         return (
                           <tr key={key(r)}>
                             <td>
-                              <button className="ia-link" onClick={() => select(r)}>
+                              <button
+                                disabled={!r.detail}
+                                className="ia-link"
+                                onClick={() => select(r)}
+                              >
                                 <Icon />
                                 {r.name}
                               </button>
@@ -465,10 +470,21 @@ export function Portal({ call, entity }: { call: Call; entity?: string }) {
                               </small>
                             </td>
                             <td>{r.drift}</td>
-                            <td>{r.approval ?? '—'}</td>
+                            <td>
+                              {r.approval ?? '—'}
+                              {r.state === 'approval' && (
+                                <small>
+                                  {r.policy} · Due {time(r.deadline)}
+                                </small>
+                              )}
+                            </td>
                             <td>{time(r.lastCheck)}</td>
                             <td>
-                              <button aria-label={'Open ' + r.name} onClick={() => select(r)}>
+                              <button
+                                disabled={!r.detail}
+                                aria-label={'Open ' + r.name}
+                                onClick={() => select(r)}
+                              >
                                 <ChevronRight />
                               </button>
                             </td>

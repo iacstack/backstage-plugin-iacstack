@@ -286,6 +286,13 @@ export function router(authenticate: (req: Request) => Promise<Principal>) {
       const a = p.access.find((v) => v.scope.cluster === cluster && v.scope.namespace === ns);
       permit(a?.allowed('detail') && a);
       valid(req.method === (operation === 'commands' ? 'POST' : 'GET'));
+      if (operation === 'review')
+        permit(a.allowed('review') && a.allowed('artifact') && a.allowed('execution'));
+      if (operation === 'logs' || operation === 'artifact')
+        permit(a.allowed(operation) && a.allowed('execution'));
+      if (operation === 'steps') permit(a.allowed('execution'));
+      if (operation === 'history') permit(a.allowed('history') && a.allowed('execution'));
+      if (operation === 'requests') permit(a.allowed('requests'));
       const c = await client(a);
       const s = await readStack(c, stack);
       requireThat(s.metadata.uid === uid);
@@ -297,7 +304,8 @@ export function router(authenticate: (req: Request) => Promise<Principal>) {
         case 'history':
           return history(c, s);
         case 'review':
-          supported((await compatible(c)) && target(c, s));
+          permit(target(c, s));
+          supported(await compatible(c));
           return review(c, s, currentGate(s));
         case 'steps':
           return steps(c, s, dns.parse(req.query.workflow));

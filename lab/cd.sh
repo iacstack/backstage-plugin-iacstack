@@ -12,7 +12,12 @@ if [[ ${2:-} == install ]];then
 fi
 revision=${2:?reviewed integration repository commit}
 [[ $revision =~ ^[a-f0-9]{40}$ ]]
-git diff --exit-code "$revision" -- lab/sync
+case "$revision" in
+  fb0aeeae07c927a66f3c948d83dcf71e348a285d) app=offline-stack; path=lab/sync; last=orbit-ec2;;
+  8619e41738861164527b0d5088e64ada03653e54) app=solo; path=infra/east/day2-operations; last=lab-solo-ec2;;
+  7c777f2f48a09fd9738db461a6afd7ae9bb99383) app=composite; path=infra/east/day2-operations; last=lab-composite-ansible;;
+  *) echo 'Only reviewed offline fixtures can be synced by this lab.' >&2; exit 1;;
+esac
 kubectl -n backstage-cd apply -f - <<EOF
 apiVersion: argoproj.io/v1alpha1
 kind: AppProject
@@ -24,18 +29,18 @@ spec:
 ---
 apiVersion: argoproj.io/v1alpha1
 kind: Application
-metadata: {name: offline-stack}
+metadata: {name: $app}
 spec:
   project: sandbox
   source:
     repoURL: https://github.com/iacstack/backstage-plugin-iacstack.git
     targetRevision: $revision
-    path: lab/sync
+    path: $path
   destination:
     server: https://kubernetes.default.svc
     namespace: day2-operations
   syncPolicy:
     automated: {prune: false, selfHeal: false}
 EOF
-kubectl -n backstage-cd wait application/offline-stack --for=jsonpath='{.status.sync.status}'=Synced --timeout=150s
-kubectl -n day2-operations wait iacstack/orbit-ec2 --for=condition=Ready --timeout=120s
+kubectl -n backstage-cd wait application/"$app" --for=jsonpath='{.status.sync.status}'=Synced --timeout=150s
+kubectl -n day2-operations wait iacstack/"$last" --for=condition=Ready --timeout=120s

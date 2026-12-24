@@ -41,6 +41,7 @@ function Steps({ call, base, uid, tick }: { call: Call; base: string; uid: strin
     </section>
   );
 }
+import { retained } from './model.js';
 function History({ call, base, tick }: { call: Call; base: string; tick: number }) {
   const { data, error } = useRead<{ partial: boolean; attempts: Attempt[] }>(
     call,
@@ -53,24 +54,7 @@ function History({ call, base, tick }: { call: Call; base: string; tick: number 
     [page, change] = useState(0),
     [uid, open] = useState('');
   const attempts =
-    data?.attempts
-      .map((a) => {
-        const r = records.data?.requests.find(
-          (x) =>
-            a.uid &&
-            x.workflow?.uid === a.uid &&
-            x.workflow?.namespace === a.namespace &&
-            x.workflow?.name === a.name,
-        );
-        return {
-          ...a,
-          sequence: a.sequence ?? r?.sequence,
-          attempt: a.attempt ?? r?.attempt,
-          request: a.request ?? r?.name,
-          approval:
-            a.approval ?? records.data?.decisions?.find((d) => d.workflow === a.uid)?.decision,
-        };
-      })
+    retained(data?.attempts ?? [], records.data)
       .filter(
         (a) =>
           (!date || (!!a.started && Date.parse(a.started) >= Date.parse(date))) &&
@@ -115,6 +99,7 @@ function History({ call, base, tick }: { call: Call; base: string; tick: number 
             >
               {a.name ?? 'Unknown attempt'}
             </button>{' '}
+            {a.unavailable && 'Workflow unavailable · '}
             <Badge value={a.executor ?? a.phase} /> {a.trigger ?? 'Unknown trigger'} ·{' '}
             {a.sequence ?? '—'} / {a.attempt ?? '—'} · {a.result ?? 'No retained result'} {a.reason}
             <p>
@@ -139,7 +124,7 @@ function Requests({ call, base, tick }: { call: Call; base: string; tick: number
         (data?.requests.length
           ? data.requests
               .slice()
-              .reverse()
+              .sort((a, b) => (b.created ?? '').localeCompare(a.created ?? ''))
               .map((r) => (
                 <section key={r.uid} className="ia-step">
                   <Badge value={r.phase} /> <b>{r.name}</b> · {r.reason ?? 'Awaiting observation'}

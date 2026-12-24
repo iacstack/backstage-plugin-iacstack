@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createSpecializedBackend } from '@backstage/backend-app-api';
 import { mockCredentials, mockServices } from '@backstage/backend-test-utils';
-import plugin from '../plugins/backend/src';
+import plugin from '@iacstack/backstage-plugin-iacstack-backend';
 import { settings } from '../plugins/backend/src/access';
 export function labConfig() {
   const lab = process.env.IACSTACK_LAB;
@@ -26,6 +26,15 @@ export function labConfig() {
         environment: cluster === 'east' ? 'sandbox' : 'dev',
         entities: ['system:default/' + team],
         api,
+        ...(cluster === 'east' &&
+        process.env.REVIEW_PORT &&
+        /^\d{4,5}$/.test(process.env.REVIEW_PORT)
+          ? {
+              argo: 'https://127.0.0.1:' + process.env.REVIEW_PORT,
+              argoCaFile: resolve(lab, 'argo.crt'),
+              artifacts: ['review-summary'],
+            }
+          : {}),
         caFile: file('.ca'),
         workflowNamespaces: [namespace],
         publishedLogs: ['verify', 'preview'],
@@ -57,6 +66,16 @@ export function labConfig() {
             ...(id === 'reviewer' ? ['review', 'artifact', 'decide'] : ['run', 'reconcile']),
           ],
           targets: [
+            ...(id === 'reviewer'
+              ? [
+                  {
+                    name: 'lab-review',
+                    workflow: 'preview-review',
+                    authorizedRunner: 'v0.5.0',
+                    values: {},
+                  },
+                ]
+              : []),
             {
               name: 'local-day2',
               workflow: 'local-day2',

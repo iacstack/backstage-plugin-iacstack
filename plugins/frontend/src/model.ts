@@ -7,6 +7,7 @@ export interface Group {
   templates?: string[];
 }
 export interface Row extends Group {
+  detail?: boolean;
   name: string;
   uid: string;
   mode: string;
@@ -110,6 +111,39 @@ export type Records = {
   }[];
   decisions?: { name: string; decision: string; submitted: string; workflow: string }[];
 };
+export function retained(attempts: Attempt[], records?: Records) {
+  const matches = (a: Attempt, r: Records['requests'][number]) =>
+    !!a.uid &&
+    a.uid === r.workflow?.uid &&
+    a.namespace === r.workflow.namespace &&
+    a.name === r.workflow.name;
+  const history = attempts.slice();
+  for (const r of records?.requests ?? []) {
+    if (
+      r.workflow?.uid &&
+      r.workflow.namespace &&
+      r.workflow.name &&
+      r.accepted &&
+      !history.some((a) => matches(a, r))
+    ) {
+      history.push({ ...r.workflow, unavailable: true });
+    }
+  }
+  return history.map((a) => {
+    const r = records?.requests.find((item) => matches(a, item));
+    return {
+      ...a,
+      sequence: a.sequence ?? r?.sequence,
+      attempt: a.attempt ?? r?.attempt,
+      request: a.request ?? r?.name,
+      started: a.started ?? r?.started,
+      finished: a.finished ?? r?.finished,
+      result: a.result ?? (r?.finished ? r.phase : undefined),
+      reason: a.reason ?? r?.reason,
+      approval: a.approval ?? records?.decisions?.find((d) => d.workflow === a.uid)?.decision,
+    };
+  });
+}
 export const key = (s: Row) => [s.cluster, s.namespace, s.name, s.uid].join('/');
 export const time = (s?: string) =>
   s

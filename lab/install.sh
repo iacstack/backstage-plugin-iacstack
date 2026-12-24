@@ -27,6 +27,7 @@ mkdir -p "$lab/build"
 cp "$(command -v kubectl)" "$lab/build/kubectl"
 printf 'FROM %s\nCOPY --chmod=755 kubectl /usr/local/bin/kubectl\n' "$runner" > "$lab/build/Dockerfile"
 docker build -t iacstack-backstage-v1-day2:local "$lab/build"
+docker image inspect --format '{{.Id}}' iacstack-backstage-v1-day2:local > "$lab/day2.image"
 for c in east west; do
  export KUBECONFIG="$lab/$c.yaml"
  kind load docker-image iacstack-backstage-v1-day2:local --name iacstack-backstage-v1-$c

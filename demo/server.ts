@@ -11,6 +11,8 @@ async function main() {
     entryPoints: ['demo/app.tsx'],
     bundle: true,
     platform: 'browser',
+    alias: { stream: 'stream-browserify' },
+    inject: ['demo/shims.ts'],
     write: false,
     define: {
       'process.env.NODE_ENV': '"production"',
@@ -41,7 +43,16 @@ async function main() {
     app.get('/' + file.path.split(/[\\/]/).pop(), (_req, res) =>
       res.type(file.path.endsWith('.css') ? 'css' : 'js').send(Buffer.from(file.contents)),
     );
-  app.get('/iacstack', (_req, res) =>
+  const entity = {
+    apiVersion: 'backstage.io/v1alpha1',
+    kind: 'System',
+    metadata: { name: 'alpha', namespace: 'default', title: 'Alpha sandbox' },
+    spec: { owner: 'group:default/alpha' },
+    relations: [],
+  };
+  app.get('/api/catalog/entities/by-name/system/default/alpha', (_req, res) => res.json(entity));
+  app.post('/api/catalog/entities/by-refs', (_req, res) => res.json({ items: [entity] }));
+  app.get(['/iacstack', '/catalog/default/system/alpha/infrastructure'], (_req, res) =>
     res
       .type('html')
       .send(
@@ -53,6 +64,11 @@ async function main() {
       'operator',
       req.originalUrl.slice('/api/iacstack/v1/'.length),
     );
+    if (data?.snapshot) {
+      delete data.choices;
+      data.canReconcile = false;
+      data.canDecide = false;
+    }
     res.set('Cache-Control', 'no-store').status(status).json(data);
   });
   const url = 'http://' + host + '/iacstack';
@@ -98,9 +114,16 @@ async function main() {
         await page.getByText('Offline OpenTofu preview', { exact: false }).waitFor();
         await page.screenshot({ path: resolve(dir, 'evidence.png') });
         await page.getByRole('button', { name: 'Fleet', exact: true }).click();
-        await page.setViewportSize({ width: 390, height: 844 });
+        await page.setViewportSize({ width: 390, height: 920 });
         await page.getByLabel('Search stacks').fill('atlas');
-        await page.screenshot({ path: resolve(dir, 'mobile.png'), fullPage: true });
+        await page.getByLabel('Search stacks').blur();
+        await page.screenshot({ path: resolve(dir, 'mobile.png') });
+        await page.setViewportSize({ width: 1536, height: 985 });
+        await page.goto('http://' + host + '/catalog/default/system/alpha/infrastructure');
+        await page.getByRole('button', { name: 'atlas-network', exact: true }).waitFor();
+        if (await page.locator('.ia-health').getByText('west').count())
+          throw Error('Wrong catalog scope');
+        await page.screenshot({ path: resolve(dir, 'entity.png') });
         console.log('Browser checks passed');
       } catch (e) {
         console.log((await page.locator('body').innerText()).slice(0, 500));

@@ -1,0 +1,44 @@
+# Backend-only overlay. Give every mapped user a distinct Kubernetes identity.
+permission:
+  enabled: true
+iacstack:
+  scopes:
+    - cluster: east
+      namespace: day2-operations
+      team: alpha
+      environment: sandbox
+      entities: [system:default/alpha, component:default/orders, group:default/alpha]
+      api: https://kube.example.org
+      caFile: /var/run/portal/east.ca
+      deployment: {namespace: platform, name: portal, version: v0.5.0}
+      workflowNamespaces: [day2-operations]
+      sourceHosts: [github.com]
+      publishedLogs: [preview]
+      artifacts: [review-summary]
+      argo: https://argo.example.org
+      argoCaFile: /var/run/portal/argo.ca
+      catalog:
+        owner: example
+        repository: platform-gitops
+        branch: main
+        module: https://github.com/example/modules
+        # A reviewed 40-character source commit configured by the platform.
+        revision: ${IACSTACK_MODULE_REVISION}
+        aliases: {network: network, ec2: compute, database: database, ansible: configure}
+        templates: [instance, environment]
+      grants:
+        - user: user:default/requester
+          identity: system:serviceaccount:day2-operations:portal-alpha
+          tokenFile: /var/run/portal/requester.token
+          actions: [fleet, detail, topology, requests, reconcile, run, template]
+          targets:
+            - name: local-day2
+              workflow: local-day2
+              authorizedRunner: v0.5.0
+              values: {instance_id: [local-a], operation: [install, verify]}
+        - user: user:default/reviewer
+          identity: system:serviceaccount:day2-operations:portal-reviewer
+          tokenFile: /var/run/portal/reviewer.token
+          actions: [fleet, detail, execution, history, topology, requests, artifact, review, decide]
+          targets:
+            - {name: lab-review, workflow: preview-review, authorizedRunner: v0.5.0}

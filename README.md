@@ -1,26 +1,26 @@
 # IaC Stack for Backstage
 
-An optional [Backstage](https://backstage.io/) plugin for IaC Stack Controller, focused on infrastructure self-service and governed operations.
+[Installation](docs/install.md) · [Português](docs/pt-BR.md) · [Kind lab](docs/lab.md) · [Evidence](docs/qualification.md) · [Roadmap](ROADMAP.md)
 
-**Status: planned / pre-implementation.** This repository has been initialized for development. The plugin is not yet available on NPM or listed in the Backstage plugin directory.
+Bring existing IaC Stack environments into Backstage. Request a single service or a four-stack environment through a reviewed GitHub pull request. Follow dependencies, inspect retained workflow records and submit narrowly scoped operations through the Kubernetes API.
 
-## Planned scope
+**V1 integration candidate · not released.** The frontend, backend and Scaffolder extension ship together from this workspace. Use the local tarballs with an existing Backstage app. There is no npm publication or directory entry yet. Do not enable decisions in production until your human-review and authorization checks pass.
 
-- Infrastructure catalog and self-service through Backstage Software Templates and GitOps.
-- Fleet and stack detail views, drift, failures, approvals, execution history, steps and authorized evidence.
-- Interactive dependency topology derived from the IaCStack API.
-- Explicitly authorized reconciliation, OnDemand requests, supported retries and human approval workflows.
+![Fleet observed by the Backstage test app in two Kind clusters](docs/media/fleet.png)
 
-The plugin will be installed into an existing Backstage application and use the Kubernetes API to connect to clusters running IaC Stack Controller. No additional controller API or mandatory portal dependency is planned. GitOps remains the source of truth for durable intent.
+## What the portal does
 
-## Design and documentation
+- **Fleet** aggregates the namespaces granted to the authenticated user. Filter by team, cluster, service, environment and operational state. Missing observations, failed connections and stale conditions remain visible.
+- **Infrastructure** attaches the same view to a configured Catalog entity. Select an allowed Software Template for a single EC2 request or a Network → EC2 and Database → Ansible blueprint. The Scaffolder action creates a new Git branch and PR. Git review and CD synchronization remain separate.
+- **Stack details** show status, workflow, source when publishable, governance, dependencies, individual requests and available history. Resolve steps and bounded text evidence on demand. Graph edges represent same-namespace `spec.dependsOn` only.
+- **Operations** can advance a pre-seeded reconcile slot, create a version-bound individual run, or submit a human decision for a reviewed managed gate. Only the controller and executor progress the operation. Approval does not grant or claim technical authorization.
 
-- [RFC-004 — Backstage integration](https://github.com/iacstack/iac-stack-controller/blob/main/docs/design/rfc-004-backstage-integration.md)
-- [IaC Stack Controller](https://github.com/iacstack/iac-stack-controller) · [Documentation](https://iacstack.io)
-- [IaC Policy Gate](https://policygate.iacstack.io)
+![Dependencies from a running Kind blueprint](docs/media/topology.png)
 
-Installation, package names, compatibility and published examples will be provided after implementation and qualification.
+## Compatibility
 
-## License
+Tested with the [published controller v0.5.0](https://github.com/iacstack/iac-stack-controller/releases/tag/v0.5.0) and matching CRDs and runner CLI. The design follows [RFC-004](https://github.com/iacstack/iac-stack-controller/blob/main/docs/design/rfc-004-backstage-integration.md). Manual retry remains unavailable until the controller publishes a delegable contract. No Workflow mutation, spec/status writes, state, Kubernetes credentials in the browser, Grafana or Policy Gate dependency.
 
-[Apache License 2.0](LICENSE).
+Use Node 24.15 or later in the 24.x line. Run `npm ci --ignore-scripts`, `npm run build`, `npm test`, `npm run lint` and `npm pack --workspaces`. The lab is separate from installation. See [security and permissions](docs/install.md#authorization) before configuring a target.
+
+[Apache-2.0](LICENSE) · [IaC Stack documentation](https://iacstack.io/)
