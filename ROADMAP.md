@@ -10,6 +10,22 @@ These observations distinguish the [v0.5.0 release](https://github.com/iacstack/
 
 **Acceptance checks for implementation.** Add a unit test for the equivalent pair, a distinct reason and unknown drift. Verify a rendered map with those cases at desktop and narrow widths. Check that the equivalent text occurs once and that no distinct diagnostic is hidden. This item is planned for a future version and leaves v0.1.0 unchanged.
 
+## Next plugin version · Fleet connection status
+
+[Portal.tsx](plugins/frontend/src/Portal.tsx) renders one status chip per cluster and namespace while showing only the cluster name. Two accessible namespaces can look like two connections. A failure in just one namespace is difficult to locate.
+
+Group chips by cluster and expose the namespace list with each scope's status and any partial results. Show a mixed or incomplete state whenever some scopes fail or return partial data. Keep `Forbidden` and `Unavailable` distinguishable and preserve successful rows. Until then, use the per-scope details to investigate access and connection failures.
+
+Test two healthy namespaces, mixed success and denial, partial responses, an unavailable cluster, multiple clusters and recovery after refresh. Verify that one healthy namespace cannot make the entire cluster appear healthy. Keep existing authorization boundaries, API data and namespace filters.
+
+## Next plugin version · Execution steps and evidence
+
+[Operations.tsx](plugins/frontend/src/Operations.tsx) lists the nodes returned by [evidence.ts](plugins/backend/src/evidence.ts), including structural Argo `Steps` and `StepGroup` nodes. These rows make it harder to find actionable steps or associate logs with their source.
+
+Show executable steps and approval checkpoints by default. Keep the complete node tree available in an accessible expandable view, including structural failures and unknown node types. Surface failures even when details are collapsed. Place authorized logs and artifacts directly under the selected step. Retain all existing redaction, truncation, authorization and attempt checks.
+
+Test nested groups, suspended approvals, repeated names across attempts, denied evidence, keyboard navigation and narrow layouts. Switching steps or attempts must clear stale evidence and ignore late responses. Preserve the controller's zero-based attempt numbers, including the initial attempt `0`. Both refinements are presentation work for a future version.
+
 ## 1. Delegated manual retry
 
 **Status and evidence.** The original v0.5.0 gap is addressed in [controller development](https://github.com/iacstack/iac-stack-controller/blob/af0d649836f501a9d2e931a20eec309da84dc689/docs/design/rfc-005-007-development.md). The portal now implements its immutable request and readback in a [pinned test profile](docs/retry.md). The published baseline still lacks this API.
