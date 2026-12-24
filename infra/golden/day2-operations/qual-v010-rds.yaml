@@ -1,0 +1,29 @@
+apiVersion: iacstack.io/v1alpha1
+kind: IaCStack
+metadata:
+  name: qual-v010-rds
+  namespace: day2-operations
+  labels:
+    iacstack.io/service: qual-v010
+    iacstack.io/team: alpha
+    iacstack.io/environment: sandbox
+    iacstack.io/golden-path: commerce
+    iacstack.io/golden-version: v1
+spec:
+  sourceRef:
+    repository: https://github.com/iacstack/backstage-plugin-iacstack
+    path: modules/database
+    version: fb0aeeae07c927a66f3c948d83dcf71e348a285d
+  workflowRef:
+    name: preview-database
+  lifecycle:
+    deletionPolicy: Retain
+  inputs:
+    service: qual-v010
+    owner: alpha
+    environment: sandbox
+    size: small
+    backup: "true"
+    credentials_ref: sandbox-app#db
+  dependsOn:
+    - name: qual-v010-network
