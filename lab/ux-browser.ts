@@ -30,7 +30,7 @@ export function startUx() {
       ...config,
       ...group,
       api: 'https://example.invalid',
-      deployment: { namespace: 'platform', name: 'portal', version: 'v0.5.0' },
+      deployment: { namespace: 'platform', name: 'portal', version: 'v0.6.0' },
     },
   ]);
   const definition = parseBlueprint(readFileSync('blueprints/commerce/v1.yaml', 'utf8'));

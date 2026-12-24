@@ -25,7 +25,7 @@ cat >> "$lab/review-values.yaml" <<'EOF'
       approvalRequest: approval-request
       executionResult: execution-result
 EOF
-helm upgrade portal "$lab/iac-stack-controller-0.5.0/charts/iacstack-controller" -n platform -f "$lab/review-values.yaml" --set defaultWorkflow=local-day2 --wait
+helm upgrade portal "$lab/iac-stack-controller-0.6.0/charts/iacstack-controller" -n platform -f "$lab/review-values.yaml" --set defaultWorkflow=local-day2 --wait --set image.digest="$(cut -d@ -f2 "$lab/east.image")" --set image.repository="$(cut -d@ -f1 "$lab/east.image")"
 kubectl -n platform rollout status deployment/portal
 kubectl apply -f lab/review.yaml
 kubectl -n argo get deploy

@@ -1,8 +1,8 @@
 name: GitHub release
 on:
   push:
-    tags: ['v0.1.0']
-    branches: ['test/backstage-v0.1.0']
+    tags: ['v0.2.0']
+    branches: ['test/backstage-v0.2.0']
 permissions:
   contents: read
 concurrency:
@@ -25,10 +25,21 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm audit --omit=dev --audit-level=high
       - run: npm run lint && npm test && npm run build
+      - name: Verify controller release and binding
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/iacstack/iac-stack-controller/releases/tags/v0.6.0 --jq '(.draft == false and .prerelease == false)')" = true
+          test "$(gh api repos/iacstack/iac-stack-controller/commits/v0.6.0 --jq .sha)" = "$(node -p "require('./plugins/backend/dist/access.js').candidateRevision")"
+          image=$(node -p "require('./plugins/backend/dist/access.js').candidateImage")
+          [[ "$image" =~ ^ghcr\.io/iacstack/iacstack-controller@sha256:[a-f0-9]{64}$ ]]
+          digest=$(docker buildx imagetools inspect ghcr.io/iacstack/iacstack-controller:v0.6.0 | awk '$1 == "Digest:" {print $2}')
+          test "$image" = "ghcr.io/iacstack/iacstack-controller@$digest"
       - id: check
         run: |
           set -euo pipefail
-          npm run release:pack -- v0.1.0 release
+          npm run release:pack -- v0.2.0 release
           cd release
           sha256sum --strict -c SHA256SUMS
           echo "manifest=$(sha256sum SHA256SUMS | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
@@ -40,7 +51,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   publish:
-    if: github.repository == 'iacstack/backstage-plugin-iacstack' && github.ref == 'refs/tags/v0.1.0'
+    if: github.repository == 'iacstack/backstage-plugin-iacstack' && github.ref == 'refs/tags/v0.2.0'
     needs: package
     permissions:
       contents: write
@@ -74,8 +85,8 @@ jobs:
           verify
           check_refs
           gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
-            --title 'IaC Stack for Backstage v0.1.0' \
-            --notes "First integration release for evaluation on an existing Backstage host. Install both local archives after verifying SHA256SUMS. The supported controller baseline is v0.5.0 without retry. The pinned development retry profile is experimental. See [installation and limits](https://github.com/$GH_REPO/blob/$GITHUB_SHA/docs/release-0.1.0.md). No npm or directory publication." \
+            --title 'IaC Stack for Backstage v0.2.0' \
+            --notes "Versioned stack offerings, scoped operations and managed review for existing Backstage hosts. Requires controller v0.6.0. Verify SHA256SUMS before installation. See [qualification and limits](https://github.com/$GH_REPO/blob/$GITHUB_SHA/docs/release-0.2.0.md). GitHub archives only." \
             SHA256SUMS ./*.tgz
           id=$(gh release view "$GITHUB_REF_NAME" --json databaseId,isDraft --jq 'select(.isDraft) | .databaseId')
           test -n "$id"
@@ -85,7 +96,7 @@ jobs:
           test "$(wc -l < ../assets.tsv)" = 3
           while read -r asset file; do
             case "$file" in
-              SHA256SUMS|iacstack-backstage-plugin-iacstack-0.1.0.tgz|iacstack-backstage-plugin-iacstack-backend-0.1.0.tgz) ;;
+              SHA256SUMS|iacstack-backstage-plugin-iacstack-0.2.0.tgz|iacstack-backstage-plugin-iacstack-backend-0.2.0.tgz) ;;
               *) exit 1 ;;
             esac
             gh api -H 'Accept: application/octet-stream' "repos/$GH_REPO/releases/assets/$asset" > "$file"

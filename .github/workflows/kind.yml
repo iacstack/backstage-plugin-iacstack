@@ -7,6 +7,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
+      IACSTACK_LAB_CONTROLLER: ${{ vars.IACSTACK_LAB_CONTROLLER_060 }}
+      IACSTACK_LAB_RUNNER: ${{ vars.IACSTACK_LAB_RUNNER_060 }}
       IACSTACK_LAB: ${{ github.workspace }}/.lab
     steps:
       - uses: actions/checkout@v4
@@ -17,6 +19,8 @@ jobs:
           node-version: 24
       - run: npm ci --ignore-scripts && npm run build
       - run: |
+          [[ "$IACSTACK_LAB_CONTROLLER" =~ ^ghcr\.io/iacstack/iacstack-controller@sha256:[a-f0-9]{64}$ ]]
+          [[ "$IACSTACK_LAB_RUNNER" =~ ^ghcr\.io/iacstack/iacstack-runner-opentofu@sha256:[a-f0-9]{64}$ ]]
           mkdir -m 700 "$IACSTACK_LAB"
           command -v docker helm kubectl
           curl -fsSL https://kind.sigs.k8s.io/dl/v0.31.0/kind-linux-amd64 -o "$IACSTACK_LAB/kind"
