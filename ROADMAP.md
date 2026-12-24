@@ -8,7 +8,7 @@ The [first integration release](docs/release-0.1.0.md) shipped installable GitHu
 
 ## v0.2.0 · Implementation and evidence
 
-[Qualification](docs/release-0.2.0.md) distinguishes implemented behavior, observations from the isolated controller candidate and outstanding release checks. [Installation](docs/install.md) requires controller v0.6.0. A production image binding must follow the published release and final validation.
+[Qualification](docs/release-0.2.0.md) distinguishes implemented behavior, the two-context qualification of the published controller and outstanding review checks. [Installation](docs/install.md) requires controller v0.6.0. Runtime checks require the exact digest of the official image.
 
 The sections below retain the original acceptance criteria. The [catalog guide](docs/catalog.md) covers the new versioned paths and the explicit legacy mapping. Verified links depend on host-provided receipts and permissions. Retention, policy details and structured evidence depend on trusted producers. The plugin cannot reconstruct missing data.
 
@@ -190,7 +190,7 @@ For a confirmed pending gate with unknown policy, explain on the card that human
 
 **Alternative today.** Inspect retained evidence and escalate to the platform owner. The portal does not set the administrative annotation or reinterpret a run as a retry.
 
-**Proposal, impact and compatibility.** Revalidate the existing resource, CLI, original attempt binding, Go snapshot encoding and closure diagnostics against the joint candidate. Keep the release allowlist unchanged until qualification. At this SHA the CLI status execution view exposes sequence, workflow UID and eligibility, while attempt and terminal reason come from Kubernetes. Recheck the final CLI shape before claiming full parity. No second retry API is needed.
+**Proposal, impact and compatibility.** Revalidate the existing resource, CLI, original attempt binding, Go snapshot encoding and closure diagnostics against the published controller. Require the verified registry digest. At this SHA the CLI status execution view exposes sequence, workflow UID and eligibility, while attempt and terminal reason come from Kubernetes. Recheck the final CLI shape before claiming full parity. No second retry API is needed.
 
 **Risk.** Duplicate effects after uncertain closure, stale approvals or policy bypass. Require the RFC's R01–R09 suite before exposing it.
 
@@ -212,7 +212,7 @@ For a confirmed pending gate with unknown policy, explain on the card that human
 
 **Dependency.** Recheck the controller's capability and uncertainty projections at the agreed SHA. The test profile only trusts the explicit image attestation plus live deployment, discovery and execution fields.
 
-**Problem and evidence.** The [run contract](https://github.com/iacstack/iac-stack-controller/blob/af0d649836f501a9d2e931a20eec309da84dc689/docs/run-request-api.md) requires a compatible authorization-enabled runner. The [managed gate](https://github.com/iacstack/iac-stack-controller/blob/af0d649836f501a9d2e931a20eec309da84dc689/internal/execution/approval.go) identifies an artifact and plan ID. The candidate exposes review metadata and runtime capabilities. The plugin checks the review file's exact digest, size and media type against the current gate. CRD discovery alone cannot prove runner behavior or the initial fidelity of review bytes.
+**Problem and evidence.** The [run contract](https://github.com/iacstack/iac-stack-controller/blob/af0d649836f501a9d2e931a20eec309da84dc689/docs/run-request-api.md) requires a compatible authorization-enabled runner. The [managed gate](https://github.com/iacstack/iac-stack-controller/blob/af0d649836f501a9d2e931a20eec309da84dc689/internal/execution/approval.go) identifies an artifact and plan ID. Controller v0.6.0 exposes review metadata and runtime capabilities. The plugin checks the review file's exact digest, size and media type against the current gate. CRD discovery alone cannot prove runner behavior or the initial fidelity of review bytes.
 
 **Motivation and value.** Safer upgrades and fewer per-alias assumptions. A reviewer should be able to verify that the originally published summary corresponds to the approved saved plan.
 

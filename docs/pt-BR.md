@@ -1,6 +1,12 @@
 # IaC Stack no Backstage
 
-A v0.2.0 está em desenvolvimento e exige **IaC Stack Controller v0.6.0**. O código de desenvolvimento reconhece somente a imagem de laboratório homologada localmente. A publicação depende da versão oficial do controller, de uma nova validação e das verificações de [qualificação](release-0.2.0.md). A [v0.1.0 publicada](release-0.1.0.md) permanece separada.
+A v0.2.0 exige o **[IaC Stack Controller v0.6.0](https://github.com/iacstack/iac-stack-controller/releases/tag/v0.6.0)**. A homologação usou os sete CRDs, o chart OCI e a imagem oficial fixada por digest nos dois contextos. Confira a [qualificação e os limites](release-0.2.0.md) e a [instalação do controller](install.md#controller-and-runner). A [v0.1.0 publicada](release-0.1.0.md) permanece separada.
+
+Configure `IACSTACK_CONTROLLER_IMAGE` no backend e a mesma referência na implantação do controller. Uma tag mutável ou outro digest não habilita as ações.
+
+```sh
+export IACSTACK_CONTROLLER_IMAGE='ghcr.io/iacstack/iacstack-controller@sha256:d0845b7e6b74953954b714611e6e289a2362ce2a56c3a8525283ac49687cc802'
+```
 
 ## Instalar e autorizar
 
@@ -30,4 +36,4 @@ Use login verificável, política de permissões e [RBAC mínimo](install.md#aut
 
 Em **Requests**, confira a identidade do alvo e o registro depois de reconciliar, executar OnDemand ou confirmar [retry](retry.md). Um timeout exige consultar o resultado antes de tentar novamente. Em **Governance**, o revisor verifica o plano exato, o prazo e os campos exigidos, inclusive o CHG quando aplicável. A origem da aprovação e o resultado de policy podem permanecer desconhecidos. Acesse [a configuração de rastreabilidade](install.md#views-provenance-and-optional-evidence) para habilitar links verificados e resumos de artefatos estruturados.
 
-Foi aberta e fechada [uma proposta de teste no GitHub](https://github.com/iacstack/backstage-plugin-iacstack/pull/9) sem merge. GitLab e GitHub Enterprise usaram transporte simulado. Bitbucket e Azure permanecem indisponíveis. O ensaio em Kind usou usuários sintéticos e uma API EC2 emulada. Ainda falta validar revisão humana independente, identidade corporativa e a combinação final de versões. Consulte [as capturas e os resultados](release-0.2.0.md).
+Foi aberta e fechada [uma proposta de teste no GitHub](https://github.com/iacstack/backstage-plugin-iacstack/pull/9) sem merge. GitLab e GitHub Enterprise usaram transporte simulado. Bitbucket e Azure permanecem indisponíveis. O ensaio inicial usou uma API EC2 emulada. Na homologação oficial, o Argo CD sincronizou uma revisão de laboratório autorizada. A fila do Scaffolder executou de fato em SQLite com identidades de teste, catálogo de exemplo e transporte Git simulado. A revisão humana independente, o IdP corporativo e o upgrade de um portal corporativo não foram demonstrados. Consulte [as capturas e os resultados](release-0.2.0.md).

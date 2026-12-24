@@ -1,10 +1,20 @@
 # Install in an existing Backstage app
 
-**v0.2.0 development build.** Requires controller v0.6.0, matching CRDs, a pinned image, a compatible runner and an existing Backstage host using the new frontend and backend systems. Start in an isolated portal with the build instructions below. See the [qualification limits](release-0.2.0.md). The entity extension uses the Catalog React alpha entry point.
+**Plugin v0.2.0.** Requires controller v0.6.0, matching CRDs, a pinned image, a compatible runner and an existing Backstage host using the new frontend and backend systems. Start in an isolated portal with the build instructions below. See the [qualification limits](release-0.2.0.md). The entity extension uses the Catalog React alpha entry point.
+
+## Controller and runner
+
+Use [controller v0.6.0](https://github.com/iacstack/iac-stack-controller/releases/tag/v0.6.0), commit `ec20cee51f28b1d1ff482939f8c433f3ed59cad6`. Follow its upgrade guide for all seven CRDs. Configure the controller Helm release to use the verified registry digest. The observed Deployment container image must exactly match the backend setting, including the repository. A tag, a different local build, a mirror path or a partial rollout will not authorize operations. Do not relax this check to enable unqualified runtimes.
+
+```sh
+export IACSTACK_CONTROLLER_IMAGE='ghcr.io/iacstack/iacstack-controller@sha256:d0845b7e6b74953954b714611e6e289a2362ce2a56c3a8525283ac49687cc802'
+```
+
+Pin the runner in each trusted WorkflowTemplate and verify its provenance and execution contract. The broker checks the controller Deployment, registered target, capabilities and submitted request. It cannot attest to a runner binary using the version label alone. Use [the tested image references](release-0.2.0.md#official-artifacts). The execution and evidence integration in this plugin uses Argo Workflows.
 
 ## Install the GitHub archives
 
-After the official release exists, download both archives and SHA256SUMS from its GitHub release. The commands below are for that future promotion.
+After the official release exists, download both archives and SHA256SUMS from its GitHub release. Check that the tag is published and the release is complete before installing.
 
 ```sh
 gh release download v0.2.0 --repo iacstack/backstage-plugin-iacstack --dir /tmp/plugins
@@ -54,7 +64,7 @@ Merge [the example overlay](../examples/app-config.yaml) into **backend-only** c
 2. The backend exports the basic permissions listed below. Match their names in your permission policy. A framework allow alone cannot grant namespace or target access. Grant each canonical user a distinct, low-privilege Kubernetes subject with a short-lived token. Verify the exact username using SelfSubjectReview. The sample uses one service account per person and cluster. This is a trusted broker mapping. Kubernetes audit attribution requires retaining that mapping. Never distribute the service account tokens to end users.
 3. Partition teams by namespace. A fleet reader can list the entire mapped namespace. Team, service labels, ownership and Catalog refs are presentation context. The endpoint serves only configured cluster/namespace pairs. K8s `create` does not constrain embedded references. The broker checks stack name, workflow alias and allowed values. Where direct Kubernetes access also exists, enforce isolated targets or a separately tested admission policy. A pre-seeded slot can execute current defaults, so keep that stack and its defaults under protected Git review.
 4. Inspect [the lab RBAC](../lab/access.sh) and create only the roles each principal needs. Never grant the plugin stack mutation, Workflow mutation, Secrets, state, impersonation or cluster-admin. Use a separate approval group. Configuration rejects a canonical user with `decide` plus any of `design`, `consume`, `template`, `run`, `reconcile` or `retry`, even in different scopes. An author cannot also consume or run the legacy template. Give operators a distinct group and assign their command verbs explicitly. A design or consume grant does not imply an operator grant. Enforce organizational separation across aliases, accounts and namespaces in the identity provider and permission policy.
-5. Set `deployment.version` and every operation target's `authorizedRunner` to `v0.6.0`. Set `deployment.image` to the exact qualified digest reference. Verify rollout, API discovery, identity, claim protocol, generation, alias and capabilities before granting actions. Protect image and template integrity with admission and remove grants before changes. The development image is restricted to the laboratory.
+5. Set `deployment.version` and every operation target's `authorizedRunner` to `v0.6.0`. Set `deployment.image` to the exact qualified digest reference. Verify rollout, API discovery, identity, claim protocol, generation, alias and capabilities before granting actions. Protect image and template integrity with admission and remove grants before changes. Keep local builds and demonstration credentials out of this configuration.
 
 | Permission suffix after `iacstack.` | Effective access |
 | --- | --- |

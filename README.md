@@ -2,7 +2,7 @@
 
 [Installation](docs/install.md) · [Português](docs/pt-BR.md) · [Offering catalog](docs/catalog.md) · [Qualification](docs/release-0.2.0.md) · [Roadmap](ROADMAP.md)
 
-**v0.2.0 in development · Requires IaC Stack Controller v0.6.0.** The development build accepts only the lab image described in [qualification](docs/release-0.2.0.md). Release and production mapping are pending. The published [v0.1.0 release](docs/release-0.1.0.md) remains separate.
+**v0.2.0 requires [IaC Stack Controller v0.6.0](https://github.com/iacstack/iac-stack-controller/releases/tag/v0.6.0).** Use the [exact controller image](docs/install.md#controller-and-runner) and verify [qualification and distribution status](docs/release-0.2.0.md) before deploying. The [v0.1.0 release](docs/release-0.1.0.md) remains separate.
 
 Open **IaC Stack** in Backstage or **Infrastructure** on a Catalog entity. My Squad uses authenticated group membership to narrow the authorized fleet. View cluster and namespace health, inspect dependency blocks and review retained execution evidence.
 
