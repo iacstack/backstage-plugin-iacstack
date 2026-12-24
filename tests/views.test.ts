@@ -12,8 +12,15 @@ import {
   health,
   downstream,
   technical,
+  versionDiff,
   time,
 } from '../plugins/frontend/src/model';
+test('version review keeps exact indentation, separates insertions and deletions and handles CRLF', () => {
+  assert.equal(versionDiff('a\r\n  v1\r\nb\r\n', 'a\n  v2\nb\n'), '@@ -2,1 +2,1 @@\n-  v1\n+  v2');
+  assert.equal(versionDiff('a', 'b\na'), '@@ -0,0 +1,1 @@\n+b');
+  assert.equal(versionDiff('a\nb', 'a'), '@@ -2,1 +1,0 @@\n-b');
+  assert.equal(versionDiff('a', 'a\n'), 'No line changes');
+});
 import { access, Scope } from '../plugins/backend/src/access';
 const row = (name: string, dependencies: string[] = [], patch: Partial<Row> = {}): Row => ({
   name,

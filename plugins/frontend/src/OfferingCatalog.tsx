@@ -43,14 +43,25 @@ type Meta = {
   tags: string[];
 };
 type Entry = Ref & Meta & { deprecated?: boolean };
-type Binding = { fixed: Value } | { shared: string } | { expose: true } | { useDefault: true };
+type Binding =
+  | { context: 'owner' | 'environment' | 'service' }
+  | { fixed: Value }
+  | { shared: string }
+  | { expose: true }
+  | { useDefault: true };
 type Stack = {
   name: string;
   offering: Ref;
   parameters: Record<string, Binding>;
   dependsOn: string[];
 };
-type Source = { path: string; workflow: string; revision: string; release?: string };
+type Source = {
+  repository: string;
+  path: string;
+  workflow: string;
+  revision: string;
+  release?: string;
+};
 type Base = Meta & { apiVersion: string; id: string; version: string };
 type Offering = Base & { kind: 'Offering'; source: Source; schema: Schema };
 type Path = Base & { kind: 'GoldenPath'; stacks: Stack[]; shared: Schema };
@@ -475,7 +486,7 @@ function Designer({
 }) {
   const [selected, select] = useState(0),
     [preview, simulate] = useState(false);
-  const [rename, text] = useState('');
+  const [edited, text] = useState<string>();
   const { data } = useRead<{ bindings: Source[] }>(
     call,
     d.kind === 'Offering' ? route(target) + 'bindings' : '',
@@ -483,6 +494,7 @@ function Designer({
   );
   const node = d.kind === 'GoldenPath' ? d.stacks[selected] : undefined;
   const module = node && modules[moduleKey(node.offering)];
+  const rename = edited ?? node?.name ?? '';
   const change = (patch: Partial<Stack>) => {
     if (d.kind === 'GoldenPath')
       set({ ...d, stacks: d.stacks.map((n, i) => (i === selected ? { ...n, ...patch } : n)) });
@@ -602,7 +614,7 @@ function Designer({
             </select>
           </label>
           <p>
-            <code>{d.source.revision}</code>
+            {d.source.repository} <code>{d.source.revision}</code>
           </p>
           <h4>Parameters</h4>
           <SchemaEditor schema={d.schema} update={(schema) => set({ ...d, schema })} />
@@ -622,7 +634,7 @@ function Designer({
                 className={selected === i ? 'selected' : ''}
                 onClick={() => {
                   select(i);
-                  text('');
+                  text(undefined);
                 }}
               >
                 <strong>{n.name}</strong>
@@ -642,15 +654,15 @@ function Designer({
               <h4>
                 {node.name} · {module.title} · {node.offering.version}
               </h4>
-              <small>SHA-256 {node.offering.digest}</small>
+              <small>Offering SHA-256 {node.offering.digest}</small>
+              <p>
+                {module.source.path} · {module.source.workflow} ·{' '}
+                {module.source.release ?? 'Pinned commit'} <code>{module.source.revision}</code>
+              </p>
               <div className="ia-line">
                 <label>
                   Stack name
-                  <input
-                    value={rename || node.name}
-                    onChange={(e) => text(e.target.value)}
-                    maxLength={26}
-                  />
+                  <input value={rename} onChange={(e) => text(e.target.value)} maxLength={26} />
                 </label>
                 <button
                   disabled={!valid(rename) || names.includes(rename)}
@@ -663,7 +675,7 @@ function Designer({
                         dependsOn: n.dependsOn.map((k) => (k === node.name ? rename : k)),
                       })),
                     });
-                    text('');
+                    text(undefined);
                   }}
                 >
                   Rename
@@ -672,7 +684,7 @@ function Designer({
                   onClick={() => {
                     set({ ...d, stacks: d.stacks.filter((n) => n !== node) });
                     select(0);
-                    text('');
+                    text(undefined);
                   }}
                 >
                   <Trash2 /> Remove stack
@@ -718,9 +730,11 @@ function Designer({
                           ? 'expose'
                           : 'fixed' in b
                             ? 'fixed'
-                            : 'shared' in b
-                              ? 'shared:' + b.shared
-                              : 'default'
+                            : 'context' in b
+                              ? 'context:' + b.context
+                              : 'shared' in b
+                                ? 'shared:' + b.shared
+                                : 'default'
                       }
                       onChange={(e) => {
                         const v = e.target.value;
@@ -740,7 +754,9 @@ function Designer({
                                 }
                               : v === 'default'
                                 ? { useDefault: true }
-                                : { shared: v.slice(7) },
+                                : v.startsWith('context:')
+                                  ? { context: v.slice(8) as 'owner' | 'environment' | 'service' }
+                                  : { shared: v.slice(7) },
                         );
                       }}
                     >
@@ -749,6 +765,13 @@ function Designer({
                       {(p.default !== undefined || !module.schema.required.includes(k)) && (
                         <option value="default">Default or omit</option>
                       )}
+                      {p.type === 'string' &&
+                        !k.endsWith('_ref') &&
+                        ['service', 'environment', 'owner'].map((c) => (
+                          <option key={c} value={'context:' + c}>
+                            Request · {c}
+                          </option>
+                        ))}
                       {Object.entries(d.shared.properties)
                         .filter(([, f]) => f.type === p.type && !k.endsWith('_ref'))
                         .map(([s]) => (
@@ -1110,7 +1133,7 @@ export function OfferingCatalog({
                   set({
                     ...blank,
                     kind: 'Offering',
-                    source: { workflow: '', path: '', revision: '' },
+                    source: { repository: '', workflow: '', path: '', revision: '' },
                     schema: empty(),
                   })
                 }

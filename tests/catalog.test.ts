@@ -309,3 +309,75 @@ test('search pages 320+ lightweight records after scope filtering and excludes u
   assert.throws(() => search(person, { page: '0' }));
   await assert.rejects(reopen(squad, { ...linux, digest: 'f'.repeat(64) }, scm));
 });
+test('request context maps once, owner and environment are bound on the server', async () => {
+  if (published.kind !== 'GoldenPath') throw Error();
+  const d = structuredClone(published);
+  d.stacks[0].parameters.hostname = { context: 'owner' };
+  d.stacks[2].parameters.server_name = { context: 'service' };
+  d.shared.properties = {};
+  d.shared.required = [];
+  const sample = { ...simulation, definition: d, values: {} };
+  const r = await simulate(designer, sample, scm);
+  assert.equal(parse(r.files[0].content).spec.inputs.hostname, scope.team);
+  assert.equal(parse(r.files[2].content).spec.inputs.server_name, simulation.service);
+  await assert.rejects(
+    simulate(designer, { ...sample, values: { 'compute.hostname': 'other' } }, scm),
+  );
+  d.stacks[0].parameters.hostname = { context: 'environment' };
+  const same = await simulate(designer, sample, scm);
+  assert.equal(parse(same.files[0].content).spec.inputs.hostname, scope.environment);
+  d.stacks[1].parameters.credentials_ref = { context: 'service' };
+  await assert.rejects(simulate(designer, sample, scm));
+});
+import { checkedJson } from '../plugins/backend/src/offering';
+test('duplicate keys at either JSON boundary, source substitution and secret grant escalation fail closed', async () => {
+  assert.deepEqual(checkedJson(JSON.stringify(simulation)), simulation);
+  for (const data of ['{"a":1,"a":2}', '{"x":{"a":0,"\\u0061":false}}', '{"constructor":"bad"}'])
+    assert.throws(() => checkedJson(data));
+  const o = checkedYaml(read(pathFor(pin(1))));
+  if (o.kind !== 'Offering') throw Error();
+  for (const patch of [
+    { id: 'different' },
+    { version: 'v2' },
+    { source: { ...o.source, repository: 'https://elsewhere.invalid/fake/source' } },
+  ])
+    await assert.rejects(
+      simulate(
+        designer,
+        {
+          ...simulation,
+          base: undefined,
+          definition: { ...o, ...patch },
+          values: { 'instance.agent_type': 'audit' },
+        },
+        scm,
+      ),
+    );
+});
+test('a newly registered source SHA cannot move an existing Golden Path', async () => {
+  const current = await catalogPreview(squad, consume, scm);
+  const s = structuredClone(scope),
+    reg = s.catalog!.registry!,
+    old = reg.entries[0];
+  const source = checkedYaml(read(pathFor(old)));
+  if (source.kind !== 'Offering') throw Error();
+  source.version = 'v2';
+  source.source.revision = 'd'.repeat(40);
+  const yaml = stringify(source, { lineWidth: 0 });
+  reg.bindings.push(source.source);
+  reg.entries.push({ ...old, version: 'v2', digest: sha256(yaml) });
+  const user = { ...squad, scope: s };
+  const next = await catalogPreview(user, consume, scm);
+  assert.deepEqual(next.files, current.files);
+  assert.equal(lifecycle(user, pin(0)).newer, true);
+  const order = await catalogPreview(
+    user,
+    {
+      ...consume,
+      ref: { ...pin(0), version: 'v2', digest: sha256(yaml) },
+      values: { 'instance.hostname': 'payment-edge' },
+    },
+    { ...scm, read: async () => yaml },
+  );
+  assert.equal(parse(order.files[0].content).spec.sourceRef.version, 'd'.repeat(40));
+});

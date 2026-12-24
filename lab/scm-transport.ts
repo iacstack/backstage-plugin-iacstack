@@ -31,6 +31,7 @@ export function transport(
   const refs = new Set<string>(),
     blobs = new Map<string, string>();
   const requests: string[] = [];
+  const merged: Record<string, unknown> = {};
   const files = new Map<string, string>();
   const writes: string[] = [];
   const faults = {
@@ -114,6 +115,7 @@ export function transport(
       ? [...pending, { path: '.ci/extra.yml', content: 'unexpected' }]
       : pending;
     if (faults.denied) return Response.json({ message: 'provider unavailable' }, { status: 403 });
+    if (get && suffix === (gh ? '/pulls/1' : '/merge_requests/1')) return Response.json(merged);
     if (get && suffix === (gh ? '/pulls' : '/merge_requests'))
       return Response.json(
         receipts.map(({ head, url }, i) =>
@@ -289,6 +291,7 @@ export function transport(
   };
   return {
     config,
+    merged,
     receipts,
     refs,
     files,

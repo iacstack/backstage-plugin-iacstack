@@ -10,7 +10,12 @@ iacstack:
       entities: [system:default/alpha, component:default/orders, group:default/alpha]
       api: https://kube.example.org
       caFile: /var/run/portal/east.ca
-      deployment: {namespace: platform, name: portal, version: v0.5.0}
+      deployment:
+        namespace: platform
+        name: portal
+        version: v0.6.0
+        image: ${IACSTACK_CONTROLLER_IMAGE}
+      groups: [group:default/alpha]
       workflowNamespaces: [day2-operations]
       sourceHosts: [github.com]
       publishedLogs: [preview]
@@ -34,11 +39,11 @@ iacstack:
           targets:
             - name: local-day2
               workflow: local-day2
-              authorizedRunner: v0.5.0
+              authorizedRunner: v0.6.0
               values: {instance_id: [local-a], operation: [install, verify]}
         - user: user:default/reviewer
           identity: system:serviceaccount:day2-operations:portal-reviewer
           tokenFile: /var/run/portal/reviewer.token
           actions: [fleet, detail, execution, history, topology, requests, artifact, review, decide]
           targets:
-            - {name: lab-review, workflow: preview-review, authorizedRunner: v0.5.0}
+            - {name: lab-review, workflow: preview-review, authorizedRunner: v0.6.0}

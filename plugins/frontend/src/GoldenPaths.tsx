@@ -12,6 +12,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import type { Call, Group } from './model.js';
+import { versionDiff } from './model.js';
 import { useRead } from './Portal.js';
 import { OfferingCatalog } from './OfferingCatalog.js';
 
@@ -246,6 +247,9 @@ export function Review({
           {preview.previous && (
             <details>
               <summary>Compare with {preview.previous.path}</summary>
+              <h4>Changed lines</h4>
+              <pre>{versionDiff(preview.previous.content, preview.files[0].content)}</pre>
+              <h4>Published definition</h4>
               <pre>{preview.previous.content}</pre>
             </details>
           )}

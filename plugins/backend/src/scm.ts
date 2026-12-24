@@ -400,6 +400,8 @@ export function repository(config: Config): Repository {
           mr.merge_commit_sha === merged &&
           mr.sha === r.head &&
           mr.target_branch === branch &&
+          Number.isSafeInteger(mr.target_project_id) &&
+          mr.target_project_id > 0 &&
           mr.target_project_id === mr.source_project_id &&
           mr.description?.includes('. Task ' + r.task + '. Review target') === true &&
           mr.web_url === root + '/-/merge_requests/' + r.number
@@ -472,6 +474,8 @@ export function repository(config: Config): Repository {
               mr.sha === existing &&
               mr.source_branch === change.head &&
               mr.target_branch === branch &&
+              Number.isSafeInteger(mr.target_project_id) &&
+              mr.target_project_id > 0 &&
               mr.source_project_id === mr.target_project_id &&
               mr.state === 'opened' &&
               !mr.merge_when_pipeline_succeeds &&

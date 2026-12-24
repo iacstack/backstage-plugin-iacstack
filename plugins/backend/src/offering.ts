@@ -26,6 +26,10 @@ export const pathFor = (p: Identity) =>
 export const sha256 = (s: string) => createHash('sha256').update(s, 'utf8').digest('hex');
 export const binding = z
   .object({
+    repository: z
+      .string()
+      .max(240)
+      .regex(/^https:\/\/[a-z0-9.-]+\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+$/),
     path: z
       .string()
       .max(160)
@@ -98,14 +102,27 @@ export const registry = z
   .object({
     entries: z.array(pin).max(5000),
     bindings: z.array(binding).max(5000),
-    secretRefs: z.record(name, z.array(opaque).min(1).max(32)).default({}),
+    secretRefs: z
+      .array(
+        z
+          .object({
+            offering: slug,
+            version,
+            workflow: label,
+            field: name.refine((k) => k.endsWith('_ref')),
+            references: z.array(opaque).min(1).max(32).refine(unique),
+          })
+          .strict(),
+      )
+      .max(2048)
+      .default([]),
   })
   .strict()
   .refine(
     (r) =>
       unique(r.entries.map(keyOf)) &&
       unique(r.bindings.map((b) => JSON.stringify(b))) &&
-      Object.keys(r.secretRefs).every((k) => k.endsWith('_ref')),
+      unique(r.secretRefs.map((p) => [p.offering, p.version, p.workflow, p.field].join('/'))),
   );
 export const entitlement = z
   .string()
@@ -214,6 +231,7 @@ const parameter = z.union([
   z.object({ fixed: literal }).strict(),
   z.object({ expose: z.literal(true) }).strict(),
   z.object({ shared: name }).strict(),
+  z.object({ context: z.enum(['owner', 'environment', 'service']) }).strict(),
   z.object({ useDefault: z.literal(true) }).strict(),
 ]);
 const node = z
@@ -244,6 +262,21 @@ export function checkKeys(value: unknown, depth = 0) {
     }
   }
 }
+// JSON.parse discards duplicate keys. Check a bounded syntax tree before accepting the result.
+export function checkedJson(raw: string) {
+  check(Buffer.byteLength(raw) <= 65536);
+  const data = JSON.parse(raw);
+  checkKeys(data);
+  const parsed = parseDocument(raw, {
+    schema: 'json',
+    uniqueKeys: true,
+    merge: false,
+    resolveKnownTags: false,
+    strict: true,
+  });
+  check(!parsed.errors.length && !parsed.warnings.length);
+  return data;
+}
 export function checkedYaml(raw: string) {
   check(Buffer.byteLength(raw) <= 32768);
   const doc = parseDocument(raw, {
@@ -263,7 +296,21 @@ export function checkBinding(source: Offering, policy: z.infer<typeof registry>)
   check(policy.bindings.some((v) => JSON.stringify(v) === JSON.stringify(source.source)));
   for (const [key, p] of Object.entries(source.schema.properties)) {
     if (key.endsWith('_ref'))
-      check(p.enum?.every((v) => typeof v === 'string' && policy.secretRefs[key]?.includes(v)));
+      check(
+        p.enum?.every(
+          (v) =>
+            typeof v === 'string' &&
+            policy.secretRefs
+              .find(
+                (p) =>
+                  p.offering === source.id &&
+                  p.version === source.version &&
+                  p.workflow === source.source.workflow &&
+                  p.field === key,
+              )
+              ?.references.includes(v),
+        ),
+      );
   }
 }
 function compatible(a: Property, b: Property) {
@@ -290,6 +337,7 @@ export function validateGraph(bp: Blueprint, modules: Map<string, Offering>) {
     for (const [k, p] of Object.entries(fields)) {
       const b = n.parameters[k];
       check(b && Object.hasOwn(n.parameters, k));
+      if ('context' in b) check(p.type === 'string' && !k.endsWith('_ref'));
       if ('fixed' in b) check(fits(p, b.fixed));
       if ('useDefault' in b) check(p.default !== undefined || !o.schema.required.includes(k));
       if ('shared' in b) {

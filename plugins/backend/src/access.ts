@@ -187,6 +187,11 @@ export const settings = z
             message: 'Legacy catalog requires its exact revision and aliases',
           });
         const { host, provider, module } = s.catalog;
+        if (s.catalog.registry?.bindings.some((b) => b.repository !== module))
+          ctx.addIssue({
+            code: 'custom',
+            message: 'The binding must pin the approved module repository',
+          });
         const source = module.split('/')[2];
         if (
           (host === undefined) !== (provider === undefined) ||

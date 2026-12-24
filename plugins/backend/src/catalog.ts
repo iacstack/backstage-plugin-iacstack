@@ -177,10 +177,14 @@ export type Resolution = {
 async function resolve(a: Access, def: Definition, scm: Read) {
   const catalog = a.scope.catalog?.registry;
   permit(catalog);
+  const checkSource = (o: Offering) => {
+    permit(o.source.repository === a.scope.catalog?.module);
+    checkBinding(o, catalog);
+  };
   const modules = new Map<string, Offering>(),
     pins: Pin[] = [];
   if (def.kind === 'Offering') {
-    checkBinding(def, catalog);
+    checkSource(def);
     modules.set(keyOf(def), def);
   } else {
     for (const n of def.stacks) {
@@ -191,11 +195,18 @@ async function resolve(a: Access, def: Definition, scm: Read) {
       }
       const child = await load(a, n.offering, scm);
       valid(child.def.kind === 'Offering');
-      checkBinding(child.def, catalog);
+      checkSource(child.def);
       modules.set(key, child.def);
       pins.push(child.pin);
     }
     validateGraph(def, modules);
+    for (const n of def.stacks)
+      for (const [k, b] of Object.entries(n.parameters)) {
+        if ('context' in b && b.context !== 'service') {
+          const property = modules.get(keyOf(n.offering))!.schema.properties[k];
+          valid(fits(property, b.context === 'owner' ? a.scope.team : a.scope.environment));
+        }
+      }
   }
   return { def, modules, pins };
 }
@@ -277,11 +288,13 @@ export function render(a: Access, r: Resolution, params: Order) {
       const v =
         'fixed' in b
           ? b.fixed
-          : 'shared' in b
-            ? shared[b.shared]
-            : 'expose' in b
-              ? (values[k] ?? p.default)
-              : p.default;
+          : 'context' in b
+            ? inputs[b.context]
+            : 'shared' in b
+              ? shared[b.shared]
+              : 'expose' in b
+                ? (values[k] ?? p.default)
+                : p.default;
       if (v === undefined) {
         valid(!schema.required.includes(key));
         continue;
@@ -291,7 +304,7 @@ export function render(a: Access, r: Resolution, params: Order) {
     }
     const source = n.module.source;
     const spec = {
-      sourceRef: { repository: g.module, path: source.path, version: source.revision },
+      sourceRef: { repository: source.repository, path: source.path, version: source.revision },
       workflowRef: { name: source.workflow },
       lifecycle: { deletionPolicy: 'Retain' },
       inputs,

@@ -26,6 +26,7 @@ const schema = (properties, required = []) => ({
 const entries = [],
   bindings = [];
 const binding = (id, workflow) => ({
+  repository: 'https://github.com/example/modules',
   path: 'modules/' + id,
   revision: 'a'.repeat(40),
   workflow,
@@ -134,7 +135,19 @@ add(
 writeFileSync(
   dir + '/registry.yaml',
   stringify(
-    { entries, bindings, secretRefs: { credentials_ref: ['linux-agent#config'] } },
+    {
+      entries,
+      bindings,
+      secretRefs: [
+        {
+          offering: 'security-agents',
+          version: 'v1',
+          workflow: 'install-agent',
+          field: 'credentials_ref',
+          references: ['linux-agent#config'],
+        },
+      ],
+    },
     { lineWidth: 0 },
   ),
 );

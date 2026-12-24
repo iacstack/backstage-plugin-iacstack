@@ -1,3 +1,4 @@
+import { checkedJson } from './offering';
 import { trace } from './trace';
 import { policyReport } from './evidence';
 import express, { Request } from 'express';
@@ -351,7 +352,15 @@ export function router(
     });
     next();
   });
-  r.use(express.json({ limit: '64kb', strict: true }));
+  r.use(
+    express.json({
+      limit: '64kb',
+      strict: true,
+      verify: (_req, _res, body) => {
+        checkedJson(body.toString('utf8'));
+      },
+    }),
+  );
   function route(fn: (p: Principal, req: Request) => Promise<unknown>): express.RequestHandler {
     return async (req, res) => {
       try {

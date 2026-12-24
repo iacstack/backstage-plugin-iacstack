@@ -326,3 +326,26 @@ export function technical(s: Step) {
     !['Failed', 'Error'].includes(s.phase)
   );
 }
+// A single hunk stays linear even for two unrelated, maximum-size definitions.
+export function versionDiff(before: string, after: string) {
+  const lines = (text: string) => text.replace(/\r\n/g, '\n').replace(/\n$/, '').split('\n');
+  const oldLines = lines(before);
+  const newLines = lines(after);
+  const limit = Math.min(oldLines.length, newLines.length);
+  let start = 0;
+  while (start < limit && oldLines[start] === newLines[start]) start++;
+  if (start === oldLines.length && start === newLines.length) return 'No line changes';
+  let end = 0;
+  while (
+    start + end < limit &&
+    oldLines[oldLines.length - end - 1] === newLines[newLines.length - end - 1]
+  )
+    end++;
+  const removed = oldLines.slice(start, oldLines.length - end);
+  const added = newLines.slice(start, newLines.length - end);
+  return [
+    `@@ -${start + Number(removed.length > 0)},${removed.length} +${start + Number(added.length > 0)},${added.length} @@`,
+    ...removed.map((line) => '-' + line),
+    ...added.map((line) => '+' + line),
+  ].join('\n');
+}

@@ -10,7 +10,7 @@ entries:
     id: ec2-linux
     version: v1
     kind: Offering
-    digest: 8b17c8c2c1c4acbc159b217226435e923dd6804e0bc710a0b7b168048061ae86
+    digest: ecf3f01988788333ed74c7243b44d0599080bf28a5079d4ac279e17b1089d6bf
     commit: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
     deprecated: false
   - title: Security agents
@@ -24,7 +24,7 @@ entries:
     id: security-agents
     version: v1
     kind: Offering
-    digest: 226ce3c9872e5c83b64c346060332c1fd9c48a2484734b7bf281c4a8720d8b26
+    digest: 3f2538656cfd0fb261957ccda3d235d251c66070b88ae2df397a2ffb6de5bb86
     commit: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
     deprecated: false
   - title: NGINX
@@ -38,7 +38,7 @@ entries:
     id: nginx
     version: v1
     kind: Offering
-    digest: c1fd259d2e56c75e27fd1e9b844bdb3745e985c5975f5e7809709c4ea0b565ce
+    digest: 9b96ba05337b909df1b99bfcddb21d900302eb245c8350d7ce330f18e7f3487c
     commit: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
     deprecated: false
   - title: Linux Web Server
@@ -52,35 +52,42 @@ entries:
     id: linux-web-server
     version: v1
     kind: GoldenPath
-    digest: 335cd635ef5bf76623ba0af23a711377824e1f60a3524e06d9f0ac3019fa570a
+    digest: e74d15ce1ac6d776faed8c8bbc338006fb91fa8c6c2428c961c072e95320eab4
     commit: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
     deprecated: false
     requires:
       - kind: Offering
         id: ec2-linux
         version: v1
-        digest: 8b17c8c2c1c4acbc159b217226435e923dd6804e0bc710a0b7b168048061ae86
+        digest: ecf3f01988788333ed74c7243b44d0599080bf28a5079d4ac279e17b1089d6bf
       - kind: Offering
         id: security-agents
         version: v1
-        digest: 226ce3c9872e5c83b64c346060332c1fd9c48a2484734b7bf281c4a8720d8b26
+        digest: 3f2538656cfd0fb261957ccda3d235d251c66070b88ae2df397a2ffb6de5bb86
       - kind: Offering
         id: nginx
         version: v1
-        digest: c1fd259d2e56c75e27fd1e9b844bdb3745e985c5975f5e7809709c4ea0b565ce
+        digest: 9b96ba05337b909df1b99bfcddb21d900302eb245c8350d7ce330f18e7f3487c
 bindings:
-  - path: modules/ec2-linux
+  - repository: https://github.com/example/modules
+    path: modules/ec2-linux
     revision: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     workflow: linux-plan
     release: 1.0.0
-  - path: modules/security-agents
+  - repository: https://github.com/example/modules
+    path: modules/security-agents
     revision: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     workflow: install-agent
     release: 1.0.0
-  - path: modules/nginx
+  - repository: https://github.com/example/modules
+    path: modules/nginx
     revision: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     workflow: configure-web
     release: 1.0.0
 secretRefs:
-  credentials_ref:
-    - linux-agent#config
+  - offering: security-agents
+    version: v1
+    workflow: install-agent
+    field: credentials_ref
+    references:
+      - linux-agent#config

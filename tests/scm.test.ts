@@ -75,6 +75,59 @@ async function setup(
 }
 for (const provider of ['github', 'gitlab'] as const) {
   test(
+    provider + ' verifies a reviewed head and merge independently of untrusted link metadata',
+    async (t) => {
+      const { net, repo } = await setup(t, provider);
+      const ref = { task: 'fixture', number: 1, head: 'b'.repeat(40) };
+      const body = 'Synthetic. Task fixture. Review target review';
+      const root = 'https://' + net.host + '/example/infra';
+      const target = { full_name: 'example/infra' };
+      Object.assign(
+        net.merged,
+        { merge_commit_sha: pin },
+        provider === 'github'
+          ? {
+              number: 1,
+              merged: true,
+              head: { repo: target, sha: ref.head },
+              base: { repo: target, ref: 'review' },
+              body,
+              html_url: root + '/pull/1',
+            }
+          : {
+              iid: 1,
+              state: 'merged',
+              target_project_id: 7,
+              source_project_id: 7,
+              sha: ref.head,
+              target_branch: 'review',
+              description: body,
+              web_url: root + '/-/merge_requests/1',
+            },
+      );
+      const api = await repo();
+      assert.equal(await api.verify!(ref, pin), true);
+      assert.equal(await api.verify!(ref, 'd'.repeat(40)), false);
+      assert.equal(await api.verify!({ ...ref, head: pin }, pin), false);
+      assert.equal(await api.verify!({ ...ref, task: 'different' }, pin), false);
+      const key = provider === 'github' ? 'html_url' : 'web_url';
+      const url = net.merged[key];
+      net.merged[key] = 'https://evil.invalid/example/infra/pull/1';
+      assert.equal(await api.verify!(ref, pin), false);
+      net.merged[key] = url;
+      if (provider === 'github')
+        net.merged.head = { repo: { full_name: 'fork/infra' }, sha: ref.head };
+      else {
+        delete net.merged.source_project_id;
+        delete net.merged.target_project_id;
+      }
+      assert.equal(await api.verify!(ref, pin), false);
+      net.faults.denied = true;
+      await assert.rejects(api.verify!(ref, pin));
+      assert.equal(net.writes.length, 0);
+    },
+  );
+  test(
     provider +
       ' official action sends only previewed bytes to an existing repo and immutable read uses the pin',
     async (t) => {

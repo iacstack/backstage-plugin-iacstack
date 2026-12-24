@@ -11,6 +11,7 @@ version: v1
 apiVersion: portal.iacstack.io/v1alpha2
 kind: Offering
 source:
+  repository: https://github.com/example/modules
   path: modules/nginx
   revision: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
   workflow: configure-web
