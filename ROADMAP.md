@@ -14,6 +14,14 @@ Store declarative definitions in reviewed Git. Each offering has a stable ID, im
 
 Resolve all references on the backend. A caller can select an authorized offering and destination. Reject caller-supplied repositories, paths, revisions, workflow names, actions and scripts. Do not scan repositories, inspect executable code to infer inputs or run a module to generate a form. Keep definitions outside Argo CD's manifest path.
 
+### Golden Path builder · Finding and selecting offerings
+
+Replace the fixed stack-type buttons with a searchable offering picker that scales to 300+ reusable offerings. The picker lists approved definitions for creating stacks. Fleet remains the inventory of provisioned IaCStack instances. Adding or removing an offering edits the draft graph only.
+
+- **Scope before search.** Apply the caller's RBAC and destination allowlist on the backend before searching, sorting, counting or paging. Restrict suggestions, filter values, totals, summaries and schema lookups to the same authorized set. Isolate cached results by identity and scope. Clear stale results and revalidate selections when the destination or permissions change.
+- **Discovery.** Search by name, ID or description. Combine filters for category, technology, domain and version, with tags and owner when available. Offer stable sorting and bounded server-side pagination. Fetch schemas on demand and virtualize visible rows when useful. Never download the entire catalog to populate the picker.
+- **Composition.** Inspect the summary, parameter schema and pinned version before adding an offering. Keep multiple selections across searches and pages. Let authors add or remove nodes, inspect their pins and configure fixed or exposed parameters and `dependsOn` in the graph. Flag broken dependencies after removal and block invalid previews.
+
 ### Example · Linux Web Server
 
 These illustrative registrations share a platform-approved module repository. Each row has its own reviewed definition and module SHA. The table describes the proposed model and is not installable v0.1.0 configuration.
@@ -42,6 +50,8 @@ Keep v0.1.0 blueprints and individual templates readable through an explicit com
 3. Request the same offering individually and within a Golden Path. For equivalent inputs and scope, compare the resolved source, alias, validated inputs and previewed bytes against each proposed Git file.
 4. Exercise the API and Scaffolder directly. Reject unauthorized parameters, modified fixed fields, raw secrets, invalid constraints, injected targets or workflows, revoked versions and stale digests before any SCM write. Verify a repeated submission cannot create a second proposal.
 5. Replay legacy examples and compare manifests byte for byte. Verify independent review, scope isolation and an explicit failure for an unavailable mapping.
+6. Test with 300+ authorized offerings plus restricted entries in another scope. Search, combine filters, sort and select several offerings across pages. Verify version pins, schema details, graph edits and removal. Confirm that restricted metadata never appears in results, counts, suggestions, direct lookups or cached responses.
+7. Complete the same selection flow by keyboard and with a screen reader. Verify focus retention and announcements for results and selections. Measure search latency and inspect network payloads and rendered row counts as the catalog grows. Opening and paging must keep transfers and rendered rows bounded by the page or viewport size.
 
 ## Next plugin version · Topology node labels
 
