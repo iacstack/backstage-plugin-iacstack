@@ -1,0 +1,42 @@
+apiVersion: scaffolder.backstage.io/v1beta3
+kind: Template
+metadata:
+  name: iacstack-instance
+  title: Governed EC2 · Instância governada
+  description: One reviewed instance request / Solicitação individual via PR
+  tags: [iacstack, gitops]
+spec:
+  owner: group:default/platform
+  type: infrastructure
+  parameters:
+    - title: Service request / Solicitação
+      required: [name, environment, size]
+      properties:
+        name:
+          type: string
+          title: Service / Serviço
+          pattern: '^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$'
+          maxLength: 43
+        environment:
+          type: string
+          title: Environment / Ambiente
+          enum: [sandbox, dev]
+        size:
+          type: string
+          title: Size / Tamanho
+          enum: [small, medium]
+  steps:
+    - id: propose
+      name: Open GitOps PR / Abrir PR
+      action: iacstack:propose
+      input:
+        name: ${{ parameters.name }}
+        size: ${{ parameters.size }}
+        environment: ${{ parameters.environment }}
+  output:
+    links:
+      - title: Review pull request / Revisar PR
+        url: ${{ steps.propose.output.url }}
+    text:
+      - title: Awaiting review and sync / Aguardando revisão e sincronização
+        content: ${{ steps.propose.output.expected }}

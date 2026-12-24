@@ -67,6 +67,18 @@ const scope = z
     namespace: label,
     environment: label,
     team: label,
+    catalog: z
+      .object({
+        owner: label,
+        repository: label,
+        branch: label,
+        module: z.string().regex(/^https:\/\/github\.com\/[a-zA-Z0-9_-]+\/[a-zA-Z0-9_-]+$/),
+        revision: z.string().regex(/^[a-f0-9]{40}$/),
+        aliases: z.object({ network: label, ec2: label, database: label, ansible: label }),
+        templates: z.array(z.enum(['instance', 'environment'])),
+      })
+      .strict()
+      .optional(),
     entities: z.array(z.string()),
     api: origin,
     caFile: z.string().optional(),
