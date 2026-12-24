@@ -10,6 +10,14 @@ These observations distinguish the [v0.5.0 release](https://github.com/iacstack/
 
 **Acceptance checks for implementation.** Add a unit test for the equivalent pair, a distinct reason and unknown drift. Verify a rendered map with those cases at desktop and narrow widths. Check that the equivalent text occurs once and that no distinct diagnostic is hidden. This item is planned for a future version and leaves v0.1.0 unchanged.
 
+## Next plugin version · Portal heading
+
+The v0.1.0 landing page gives `Fleet Overview` the most prominent position. This makes it harder to identify the plugin when opening the page from a deep link or seeing a cropped view.
+
+Pair the official logo with `IaC Stack` as the primary heading. Use a smaller `Infrastructure Operations` subtitle, shortened to `Operations` if space is limited. Reserve `Fleet Overview` for a secondary view or tab name if needed. Keep the change inside the plugin content area and retain Backstage navigation, theme and global branding.
+
+Check both light and dark themes at desktop and mobile widths, including zoom, contrast, heading hierarchy and accessible logo treatment. Ensure screen readers announce the product name once and the header leaves the fleet controls easy to reach.
+
 ## Next plugin version · Fleet connection status
 
 [Portal.tsx](plugins/frontend/src/Portal.tsx) renders one status chip per cluster and namespace while showing only the cluster name. Two accessible namespaces can look like two connections. A failure in just one namespace is difficult to locate.
