@@ -29,7 +29,14 @@ import { current, evidence, history, review, steps } from './evidence';
 
 export async function inventory(a: Access) {
   const { cluster, namespace, team, entities, environment } = a.scope;
-  const scope = { cluster, namespace, team, environment, entities };
+  const scope = {
+    cluster,
+    namespace,
+    team,
+    environment,
+    entities,
+    templates: a.allowed('template') ? a.scope.catalog?.templates : undefined,
+  };
   try {
     const c = await client(a);
     const page = await list(c.call, c.base + resources.stack);

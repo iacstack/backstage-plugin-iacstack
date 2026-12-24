@@ -28,7 +28,21 @@ export function labConfig() {
         api,
         caFile: file('.ca'),
         workflowNamespaces: [namespace],
-        publishedLogs: ['verify'],
+        publishedLogs: ['verify', 'preview'],
+        catalog: {
+          owner: 'example',
+          repository: 'sandbox',
+          branch: 'main',
+          module: 'https://github.com/example/sandbox',
+          revision: '441065d5efef9e6b9236f6c97954dec6258b4d0a',
+          aliases: {
+            network: 'preview-network',
+            ec2: 'preview-ec2',
+            database: 'preview-database',
+            ansible: 'preview-ansible',
+          },
+          templates: ['instance', 'environment'],
+        },
         deployment: { namespace: 'platform', name: 'portal', version: 'v0.5.0' },
         grants: [team, 'operator', ...(cluster === 'east' ? ['reviewer'] : [])].map((id) => ({
           user: 'user:default/' + id,

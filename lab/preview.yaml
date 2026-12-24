@@ -1,0 +1,37 @@
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata: {name: offline-preview, namespace: day2-operations}
+spec:
+  entrypoint: preview
+  serviceAccountName: day2-runner
+  arguments:
+    parameters: [{name: intent}]
+  templates:
+    - name: preview
+      outputs:
+        parameters:
+          - name: binding
+            globalName: execution-binding
+            valueFrom: {path: /tmp/resolved-source}
+          - name: result
+            globalName: execution-result
+            valueFrom: {path: /tmp/execution-result}
+      script:
+        image: iacstack-backstage-v1-day2:local
+        imagePullPolicy: Never
+        command: [bash]
+        env:
+          - {name: INTENT, value: "{{workflow.parameters.intent}}"}
+          - {name: WORKFLOW, value: "{{workflow.name}}"}
+          - {name: CHECKPOINT_DISABLE, value: "1"}
+        source: |
+          set -euo pipefail
+          iacstack intent read | jq -e '.intent.operation=="apply" and (.intent.inputs.size=="small" or .intent.inputs.size=="medium")' >/dev/null
+          mkdir /tmp/preview
+          cd /tmp/preview
+          printf '%s\n' 'terraform { required_version = ">= 1.0" }' > main.tf
+          tofu init -backend=false -input=false -no-color >/dev/null
+          tofu plan -lock=false -input=false -no-color -detailed-exitcode >/dev/null
+          echo 'Offline OpenTofu preview completed. No providers or resources.'
+          iacstack resolve --reference offline-preview-v1 --binding offline-preview
+          iacstack result --outcome NoChanges
