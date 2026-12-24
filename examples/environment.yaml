@@ -1,0 +1,42 @@
+apiVersion: scaffolder.backstage.io/v1beta3
+kind: Template
+metadata:
+  name: iacstack-environment
+  title: Application environment · Ambiente de aplicação
+  description: Network, EC2, database and Ansible / Rede, EC2, banco e Ansible em um PR/MR
+  tags: [iacstack, gitops]
+spec:
+  owner: group:default/platform
+  type: infrastructure
+  parameters:
+    - title: Service request / Solicitação
+      required: [name, environment, size]
+      properties:
+        name:
+          type: string
+          title: Service / Serviço
+          pattern: '^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$'
+          maxLength: 43
+        environment:
+          type: string
+          title: Environment / Ambiente
+          enum: [sandbox, dev]
+        size:
+          type: string
+          title: Size / Tamanho
+          enum: [small, medium]
+  steps:
+    - id: propose
+      name: Open GitOps proposal / Abrir proposta
+      action: iacstack:propose
+      input:
+        name: ${{ parameters.name }}
+        size: ${{ parameters.size }}
+        environment: ${{ parameters.environment }}
+  output:
+    links:
+      - title: Review proposal / Revisar proposta
+        url: ${{ steps.propose.output.url }}
+    text:
+      - title: Awaiting review and sync / Aguardando revisão e sincronização
+        content: ${{ steps.propose.output.expected }}

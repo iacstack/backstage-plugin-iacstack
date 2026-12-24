@@ -1,0 +1,39 @@
+# Backend-only fragment for a single scope. Keep API, deployment and CA from app-config.yaml.
+# Example aliases perform local previews. Bind production values only after review.
+catalog:
+  owner: example
+  repository: platform-gitops
+  branch: main
+  module: https://github.com/example/modules
+  revision: ${IACSTACK_MODULE_REVISION}
+  aliases: {network: preview-network, ec2: preview-ec2, database: preview-database, ansible: preview-ansible}
+  templates: []
+  golden:
+    types:
+      - type: network
+        fields:
+          - {key: size, type: choice, choices: [small, medium]}
+      - type: ec2
+        fields:
+          - {key: size, type: choice, choices: [small, medium]}
+          - {key: replicas, type: integer, choices: [1, 2, 3]}
+      - type: database
+        fields:
+          - {key: size, type: choice, choices: [small, medium]}
+          - {key: backup, type: boolean, choices: [true, false]}
+          - {key: credentials_ref, type: secretRef, choices: [ "sandbox-app#db" ]}
+      - type: ansible
+        fields:
+          - {key: size, type: choice, choices: [small, medium]}
+    # Start with [] and add each commit only after protected Git review.
+    published:
+      - {name: commerce, version: v1, commit: "${APPROVED_BLUEPRINT_SHA}"}
+grants:
+  - user: user:default/designer
+    identity: system:serviceaccount:day2-operations:portal-designer
+    tokenFile: /var/run/portal/designer.token
+    actions: [fleet, detail, design]
+  - user: user:default/squad
+    identity: system:serviceaccount:day2-operations:portal-squad
+    tokenFile: /var/run/portal/squad.token
+    actions: [fleet, detail, topology, consume]

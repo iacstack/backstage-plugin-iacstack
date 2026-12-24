@@ -1,0 +1,35 @@
+apiVersion: scaffolder.backstage.io/v1beta3
+kind: Template
+metadata:
+  name: iacstack-golden
+  title: IaC Stack Golden Paths
+  description: Submit a preview from the IaC Stack portal / Envie a prévia do portal IaC Stack
+  tags: [iacstack, gitops]
+spec:
+  owner: group:default/platform
+  type: infrastructure
+  parameters:
+    - title: Reviewed preview / Prévia conferida
+      required: [payload, stamp]
+      additionalProperties: false
+      properties:
+        payload:
+          type: string
+          maxLength: 16384
+        stamp:
+          type: string
+          pattern: '^[a-f0-9]{64}$'
+  steps:
+    - id: propose
+      name: Open proposal / Abrir proposta
+      action: iacstack:golden
+      input:
+        payload: ${{ parameters.payload }}
+        stamp: ${{ parameters.stamp }}
+  output:
+    links:
+      - title: Review proposal / Revisar proposta
+        url: ${{ steps.propose.output.url }}
+    text:
+      - title: Awaiting review / Aguardando revisão
+        content: ${{ steps.propose.output.expected }}

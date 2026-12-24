@@ -1,0 +1,78 @@
+# Local Kind only. Resolve first, then fail once before any authorization or write.
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata: {name: retry-preview, namespace: day2-operations}
+spec:
+  entrypoint: run
+  serviceAccountName: retry-preview
+  arguments:
+    parameters: [{name: intent}]
+  templates:
+    - name: run
+      steps:
+        - - name: bind
+            template: bind
+        - - name: preflight
+            template: preflight
+        - - name: preview
+            template: preview
+    - name: preflight
+      container:
+        image: localhost/iacstack-backstage-v1-retry-cli:af0d649
+        imagePullPolicy: Never
+        command: [bash, -ec, '[[ "$WORKFLOW" != *-1 ]]']
+        env:
+          - {name: WORKFLOW, value: "{{workflow.name}}"}
+    - name: bind
+      outputs:
+        parameters:
+          - name: binding
+            globalName: execution-binding
+            valueFrom: {path: /tmp/resolved-source}
+      script:
+        image: localhost/iacstack-backstage-v1-retry-cli:af0d649
+        imagePullPolicy: Never
+        command: [bash]
+        env:
+          - {name: INTENT, value: "{{workflow.parameters.intent}}"}
+          - {name: WORKFLOW, value: "{{workflow.name}}"}
+        source: |
+          set -euo pipefail
+          iacstack resolve --reference offline-retry-v1 --binding offline-retry
+    - name: preview
+      outputs:
+        parameters:
+          - name: result
+            globalName: execution-result
+            valueFrom: {path: /tmp/execution-result}
+      script:
+        image: localhost/iacstack-backstage-v1-retry-cli:af0d649
+        imagePullPolicy: Never
+        command: [bash]
+        env:
+          - {name: INTENT, value: "{{workflow.parameters.intent}}"}
+          - {name: WORKFLOW, value: "{{workflow.name}}"}
+        source: |
+          set -euo pipefail
+          iacstack intent read | jq -e '.intent.operation=="apply" and .intent.inputs.instance_id=="local-a"' >/dev/null
+          iacstack result --outcome NoChanges
+---
+apiVersion: iacstack.io/v1alpha1
+kind: IaCStack
+metadata: {name: retry-ui, namespace: day2-operations}
+spec:
+  workflowRef: {name: retry-preview}
+  sourceRef: {repository: offline, path: retry, version: offline-retry-v1}
+  reconciliation: {mode: OnDemand, retryPolicy: {maxRetries: 0}}
+  inputs: {instance_id: local-b}
+  allowedOverrides: {instance_id: {enum: [local-a, local-b]}}
+---
+apiVersion: iacstack.io/v1alpha1
+kind: IaCStack
+metadata: {name: retry-race, namespace: day2-operations}
+spec:
+  workflowRef: {name: retry-preview}
+  sourceRef: {repository: offline, path: retry, version: offline-retry-v1}
+  reconciliation: {retryPolicy: {maxRetries: 0}}
+  inputs: {instance_id: local-a}
+  allowedOverrides: {instance_id: {enum: [local-a, local-b]}}

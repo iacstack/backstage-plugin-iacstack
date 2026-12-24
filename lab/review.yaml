@@ -1,0 +1,113 @@
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata: {name: preview-review, namespace: day2-operations}
+spec:
+  entrypoint: run
+  serviceAccountName: day2-runner
+  arguments:
+    parameters: [{name: intent}]
+  templates:
+    - name: run
+      steps:
+        - - name: prepare
+            template: plan
+        - - name: publish
+            template: publish
+            arguments:
+              artifacts:
+                - name: text
+                  raw:
+                    data: '{{steps.prepare.outputs.parameters.summary}}'
+        - - name: decision
+            template: decision
+            arguments:
+              parameters:
+                - name: iacstack-approval-request
+                  value: '{{steps.prepare.outputs.parameters.envelope}}'
+        - - name: finish
+            template: review-only
+    # This exercise ends at delivery. Even an approved plan cannot be applied.
+    - name: review-only
+      outputs:
+        parameters:
+          - name: result
+            globalName: execution-result
+            valueFrom: {path: /tmp/execution-result}
+      script:
+        image: iacstack-backstage-v1-day2:local
+        imagePullPolicy: Never
+        command: [bash]
+        env:
+          - {name: INTENT, value: "{{workflow.parameters.intent}}"}
+          - {name: WORKFLOW, value: "{{workflow.name}}"}
+        source: |
+          set -euo pipefail
+          iacstack result --outcome Blocked --reason ReviewOnly --message "This lab has no apply stage."
+    - name: plan
+      outputs:
+        parameters:
+          - name: summary
+            valueFrom: {path: /tmp/summary}
+          - name: envelope
+            globalName: approval-request
+            valueFrom: {path: /tmp/iacstack-approval-request}
+          - name: binding
+            globalName: execution-binding
+            valueFrom: {path: /tmp/resolved-source}
+          - name: progress
+            globalName: execution-progress
+            valueFrom: {path: /tmp/execution-state}
+      script:
+        image: iacstack-backstage-v1-day2:local
+        imagePullPolicy: Never
+        command: [bash]
+        env:
+          - {name: INTENT, value: "{{workflow.parameters.intent}}"}
+          - {name: WORKFLOW, value: "{{workflow.name}}"}
+          - {name: CHECKPOINT_DISABLE, value: "1"}
+        source: |
+          set -euo pipefail
+          mkdir /tmp/preview
+          cd /tmp/preview
+          printf '%s\n' 'resource "terraform_data" "offline" { input = "local review only" }' > main.tf
+          tofu init -backend=false -input=false -no-color >/dev/null
+          tofu plan -lock=false -input=false -no-color -out=review.plan > /tmp/full
+          grep '^Plan: ' /tmp/full > /tmp/summary
+          iacstack resolve --reference offline-preview-v1 --binding offline-preview
+          iacstack progress --phase Waiting
+          id=$(sha256sum review.plan | cut -d' ' -f1)
+          iacstack approval request --plan-id "$id" --artifact review-summary --ttl 30m --require chg
+    - name: publish
+      inputs:
+        artifacts: [{name: text}]
+      steps:
+        - - name: check
+            template: check
+      outputs:
+        artifacts:
+          - name: review-summary
+            from: '{{inputs.artifacts.text}}'
+    - name: check
+      container:
+        image: iacstack-backstage-v1-day2:local
+        imagePullPolicy: Never
+        command: [bash, -c, 'true']
+    - name: decision
+      suspend: {duration: 30m}
+      inputs:
+        parameters:
+          - {name: iacstack-approval-request}
+          - {name: chg, default: ""}
+      outputs:
+        parameters:
+          - {name: approval, valueFrom: {supplied: {}, default: Reject}}
+          - {name: chg, valueFrom: {supplied: {}, default: ""}}
+---
+apiVersion: iacstack.io/v1alpha1
+kind: IaCStack
+metadata: {name: lab-review, namespace: day2-operations}
+spec:
+  workflowRef: {name: preview-review}
+  sourceRef: {repository: offline, path: review, version: offline-preview-v1}
+  lifecycle: {deletionPolicy: Retain}
+  reconciliation: {retryPolicy: {maxRetries: 0}}

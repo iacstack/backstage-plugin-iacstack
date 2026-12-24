@@ -1,0 +1,527 @@
+import { useState, useEffect, useRef } from 'react';
+import {
+  Layers3,
+  RefreshCw,
+  Search,
+  ArrowLeft,
+  ArrowRight,
+  ChevronLeft,
+  ChevronRight,
+  Boxes,
+  CircleCheck,
+  Activity,
+  ShieldCheck,
+  OctagonAlert,
+  GitCompare,
+  PauseCircle,
+  Clock3,
+  Server,
+  Plus,
+  Network,
+  Database,
+  Terminal,
+  GitPullRequest,
+} from 'lucide-react';
+import { Call, Row, Fleet, driftLabel, key, time, topology } from './model.js';
+import { Operations } from './Operations.js';
+import { GoldenPaths } from './GoldenPaths.js';
+
+export function useRead<T>(call: Call, path: string, tick: number) {
+  const [value, set] = useState<{ path: string; data?: T; error?: string }>({ path: '' });
+  useEffect(() => {
+    let live = true;
+    const controller = new AbortController();
+    // Discard closed evidence before another read can reuse the same URL.
+    if (!path) set({ path: '' });
+    if (path)
+      call(path, undefined, controller.signal).then(
+        (data) => {
+          if (live) set({ path, data: data as T });
+        },
+        (e) => {
+          if (live) set({ path, error: e.message });
+        },
+      );
+    return () => {
+      live = false;
+      controller.abort();
+    };
+  }, [call, path, tick]);
+  return value.path === path ? value : { path };
+}
+export function Badge({ value }: { value?: string }) {
+  const v = value ?? 'Unknown';
+  const tone = /^(ready|succeeded|verified|nochanges|runsucceeded|connected|delivered)$/i.test(v)
+    ? 'good'
+    : /^(failed|blocked|detected|deny|error|rejected|unavailable)$/i.test(v)
+      ? 'bad'
+      : /^(approval|pending|waiting|stale|partial|requireapproval|drift|driftdetected)$/i.test(v)
+        ? 'warn'
+        : /^(running|applying|accepted)$/i.test(v)
+          ? 'live'
+          : '';
+  return <span className={'ia-badge ' + tone}>{v}</span>;
+}
+const metrics = [
+  ['All stacks', Boxes, () => true],
+  ['Ready', CircleCheck, (r: Row) => r.state === 'ready' && r.current !== false],
+  ['Running', Activity, (r: Row) => r.state === 'running'],
+  ['Waiting', Clock3, (r: Row) => ['waiting', 'pending'].includes(r.state)],
+  ['Approval', ShieldCheck, (r: Row) => r.state === 'approval'],
+  ['Blocked', OctagonAlert, (r: Row) => r.state === 'blocked'],
+  ['Failed', OctagonAlert, (r: Row) => r.state === 'failed'],
+  ['Drift', GitCompare, (r: Row) => r.drift === 'Detected'],
+  ['Idle', PauseCircle, (r: Row) => r.state === 'idle'],
+  ['Suspended', PauseCircle, (r: Row) => r.state === 'suspended'],
+] as const;
+export function Pager({
+  page,
+  total,
+  change,
+}: {
+  page: number;
+  total: number;
+  change: (p: number) => void;
+}) {
+  return (
+    <div className="ia-line ia-pager">
+      <span>
+        {total ? 1 + page * 10 : 0}–{Math.min(total, 10 + page * 10)} of {total}
+      </span>
+      <button aria-label="Previous page" disabled={page === 0} onClick={() => change(page - 1)}>
+        <ChevronLeft />
+      </button>
+      <button
+        aria-label="Next page"
+        disabled={page * 10 + 10 >= total}
+        onClick={() => change(page + 1)}
+      >
+        <ChevronRight />
+      </button>
+    </div>
+  );
+}
+function Topology({ rows, row, select }: { rows: Row[]; row: Row; select: (r: Row) => void }) {
+  const { layers, cycle } = topology(rows, row);
+  if (!row.dependencies) return <p>Topology unavailable for this identity.</p>;
+  const nodes = layers.flatMap((layer, i) =>
+    layer.map((r, j) => ({
+      r,
+      x: 24 + i * 265,
+      y: 26 + (j + (Math.max(...layers.map((l) => l.length)) - layer.length) / 2) * 154,
+    })),
+  );
+  const h = Math.max(...nodes.map((n) => n.y)) + 148,
+    w = layers.length * 265;
+  return (
+    <div className="ia-card">
+      <h3>Dependency map</h3>
+      <p>
+        Prerequisite → dependent · {row.cluster} / {row.namespace}. Edges show declared dependencies
+        only.
+      </p>
+      {cycle && <p role="alert">Cycle or unresolved order. Check the dependency list.</p>}
+      <div className="ia-scroll">
+        <div className="ia-graph" style={{ width: w, height: h }}>
+          <svg width={w} height={h} aria-hidden="true">
+            <defs>
+              <marker
+                id="ia-arrow"
+                markerWidth="7"
+                markerHeight="7"
+                refX="6"
+                refY="3"
+                orient="auto"
+              >
+                <path d="M0,0 L6,3 L0,6" fill="#487bd9" />
+              </marker>
+            </defs>
+            {nodes.flatMap(({ x, y, r }) =>
+              r.dependencies?.map((d) => {
+                const p = nodes.find((n) => n.r.name === d);
+                if (!p || p.x >= x) return null;
+                return (
+                  <path
+                    key={d + r.name}
+                    d={
+                      'M' +
+                      (p.x + 201) +
+                      ',' +
+                      (p.y + 58) +
+                      ' C' +
+                      (p.x + 236) +
+                      ',' +
+                      (p.y + 58) +
+                      ' ' +
+                      (x - 38) +
+                      ',' +
+                      (y + 58) +
+                      ' ' +
+                      (x - 4) +
+                      ',' +
+                      (y + 58)
+                    }
+                    stroke="#487bd9"
+                    strokeWidth="2"
+                    fill="none"
+                    markerEnd="url(#ia-arrow)"
+                  />
+                );
+              }),
+            )}
+          </svg>
+          {nodes.map(({ r, x, y }) => (
+            <button
+              key={r.uid}
+              style={{ left: x, top: y }}
+              className={r.uid === row.uid ? 'selected' : ''}
+              onClick={() => select(r)}
+            >
+              <b>{r.name}</b>
+              <small>
+                {r.mode} · {r.namespace}
+              </small>
+              <Badge value={r.state} />
+              <small>
+                {r.reason} · Drift {driftLabel(r)}
+              </small>
+            </button>
+          ))}
+        </div>
+      </div>
+      <h4>Dependency list</h4>
+      {nodes.map(({ r }) => (
+        <p key={r.uid}>
+          <button onClick={() => select(r)}>{r.name}</button>{' '}
+          {r.dependencies?.length
+            ? 'Requires ' + r.dependencies.join(', ')
+            : 'No visible prerequisites'}{' '}
+          {r.unresolved ? ' · Incomplete scope' : ''}
+        </p>
+      ))}
+    </div>
+  );
+}
+const filters = [
+  'cluster',
+  'namespace',
+  'team',
+  'environment',
+  'service',
+  'state',
+  'drift',
+  'approval',
+] as const;
+const filterValue = (r: Row, field: (typeof filters)[number]) =>
+  field === 'drift' ? driftLabel(r) : r[field];
+export function Portal({ call, entity }: { call: Call; entity?: string }) {
+  const [builder, openBuilder] = useState(false);
+  const [tick, setTick] = useState(0),
+    [auto, automatic] = useState(true),
+    [selected, choose] = useState(''),
+    [tab, setTab] = useState('Overview');
+  const [metric, focus] = useState(0),
+    [search, find] = useState(''),
+    [page, change] = useState(0),
+    [values, filter] = useState<Record<string, string>>({}),
+    [catalog, show] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (auto) {
+      const id = setInterval(() => {
+        if (!document.hidden) setTick((n) => n + 1);
+      }, 20000);
+      return () => clearInterval(id);
+    }
+  }, [auto]);
+  const { data, error } = useRead<Fleet>(call, 'fleet', tick);
+  const groups = data?.groups.filter((g) => !entity || g.entities.includes(entity)) ?? [];
+  const rows = groups.flatMap((g) => g.rows ?? []);
+  const visible = rows.filter(
+    (r) =>
+      [r.name, r.workflow, r.service].join(' ').toLowerCase().includes(search.toLowerCase()) &&
+      filters.every((f) => !values[f] || filterValue(r, f) === values[f]),
+  );
+  const subset = visible
+    .filter(metrics[metric][2])
+    .sort((a, b) => Number(!!b.service) - Number(!!a.service) || a.name.localeCompare(b.name));
+  const p = Math.min(page, Math.max(0, Math.ceil(subset.length / 10) - 1));
+  const row = rows.find((r) => key(r) === selected);
+  const available = groups.some((g) => g.rows);
+  const offers = [...new Set(groups.flatMap((g) => g.templates ?? []))];
+  const destinations = groups.filter((g) => g.golden && g.status === 'Connected');
+  const select = (r: Row) => {
+    choose(key(r));
+    setTab('Overview');
+    root.current?.scrollIntoView();
+  };
+  const refresh = () => setTick((n) => n + 1);
+  return (
+    <div className="ia-root" ref={root}>
+      <header className="ia-line">
+        <div className="ia-logo" aria-hidden="true" />
+        <div>
+          <div className="ia-brand">
+            IaC Stack <span>/</span> {entity ?? 'Infrastructure'}
+          </div>
+          <h1>{builder ? 'Golden Paths' : (row?.name ?? 'Fleet overview')}</h1>
+        </div>
+        <div className="ia-line ia-tools">
+          <label>
+            <input type="checkbox" checked={auto} onChange={() => automatic(!auto)} /> Live · 20s
+          </label>
+          <button onClick={refresh}>
+            <RefreshCw /> Refresh
+          </button>
+          {destinations.length > 0 && !builder && (
+            <button
+              className="primary"
+              onClick={() => {
+                openBuilder(true);
+                show(false);
+              }}
+            >
+              <Layers3 />
+              Golden Paths
+            </button>
+          )}
+          {!builder && offers.length > 0 && (
+            <button className="primary" onClick={() => show(!catalog)}>
+              <Plus /> Request infrastructure
+            </button>
+          )}
+        </div>
+      </header>
+      {catalog && (
+        <div className="ia-card">
+          <h3>Software Templates</h3>
+          {offers.map((k) => (
+            <p key={k}>
+              <a href={'/create/templates/default/iacstack-' + k}>
+                <GitPullRequest /> {k === 'instance' ? 'Governed EC2' : 'Application environment'}{' '}
+                <ArrowRight />
+              </a>{' '}
+              · Platform · v1 ·{' '}
+              {groups
+                .filter((g) => g.templates?.includes(k))
+                .map((g) => g.environment)
+                .join(', ')}{' '}
+              · Requires Git review
+            </p>
+          ))}
+        </div>
+      )}
+      {builder ? (
+        <GoldenPaths groups={destinations} call={call} close={() => openBuilder(false)} />
+      ) : error ? (
+        <p role="alert">{error}</p>
+      ) : !data ? (
+        <p>Reading configured clusters…</p>
+      ) : (
+        <>
+          <div className="ia-line ia-health">
+            {groups.map((g) => (
+              <span key={g.cluster + g.namespace}>
+                <Server />
+                {g.cluster} <Badge value={g.status} />
+              </span>
+            ))}
+            <small>Observed {time(data.observedAt)}</small>
+          </div>
+          {groups.some((g) => g.status !== 'Connected') && (
+            <p role="alert">Partial fleet. Counts include available records only.</p>
+          )}
+          {!available ? (
+            <p>No authorized observations in this scope.</p>
+          ) : selected ? (
+            <>
+              <button onClick={() => choose('')}>
+                <ArrowLeft /> Fleet
+              </button>
+              {!row ? (
+                <p>Stack unavailable or replaced. Reopen the current record.</p>
+              ) : (
+                <>
+                  <div className="ia-line ia-path">
+                    <Badge value={row.state} />
+                    {row.cluster} / {row.namespace} / {row.team} · {row.environment} · {row.mode}
+                  </div>
+                  <div className="ia-line ia-tabs">
+                    {['Overview', 'Execution', 'History', 'Topology', 'Governance', 'Requests'].map(
+                      (t) => (
+                        <button
+                          key={t}
+                          className={t === tab ? 'selected' : ''}
+                          onClick={() => setTab(t)}
+                        >
+                          {t}
+                        </button>
+                      ),
+                    )}
+                  </div>
+                  {tab === 'Topology' ? (
+                    <Topology row={row} rows={rows} select={select} />
+                  ) : (
+                    <Operations
+                      key={selected + tab}
+                      call={call}
+                      row={row}
+                      tick={tick}
+                      tab={tab}
+                      refresh={refresh}
+                    />
+                  )}
+                </>
+              )}
+            </>
+          ) : (
+            <>
+              <div className="ia-metrics">
+                {metrics.map(([title, Icon, test], i) => (
+                  <button
+                    key={title}
+                    className={metric === i ? 'selected' : ''}
+                    onClick={() => {
+                      focus(i);
+                      change(0);
+                    }}
+                  >
+                    <Icon />
+                    <strong>{visible.filter(test).length}</strong>
+                    {title}
+                  </button>
+                ))}
+              </div>
+              <section className="ia-table">
+                <div className="ia-line ia-filter">
+                  <label className="ia-search">
+                    <Search />
+                    <input
+                      placeholder="Search stacks or workflows"
+                      aria-label="Search stacks"
+                      value={search}
+                      onChange={(e) => {
+                        find(e.target.value);
+                        change(0);
+                      }}
+                    />
+                  </label>
+                  {filters.map((f) => (
+                    <select
+                      key={f}
+                      aria-label={f}
+                      value={values[f] ?? ''}
+                      onChange={(e) => {
+                        filter({ ...values, [f]: e.target.value });
+                        change(0);
+                      }}
+                    >
+                      <option value="">{f[0].toUpperCase() + f.slice(1)}</option>
+                      {[...new Set(rows.map((r) => filterValue(r, f)))].filter(Boolean).map((v) => (
+                        <option key={v}>{v}</option>
+                      ))}
+                    </select>
+                  ))}
+                  <button
+                    onClick={() => {
+                      find('');
+                      filter({});
+                      focus(0);
+                      change(0);
+                    }}
+                  >
+                    Reset
+                  </button>
+                </div>
+                <div className="ia-scroll">
+                  <table>
+                    <thead>
+                      <tr>
+                        {[
+                          'Stack / workflow',
+                          'Cluster / namespace',
+                          'Squad / environment',
+                          'Mode',
+                          'State',
+                          'Drift',
+                          'Approval',
+                          'Last check',
+                          '',
+                        ].map((t) => (
+                          <th key={t}>{t}</th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {subset.slice(p * 10, p * 10 + 10).map((r) => {
+                        const Icon = r.name.endsWith('database')
+                          ? Database
+                          : r.name.endsWith('network')
+                            ? Network
+                            : r.mode === 'OnDemand'
+                              ? Terminal
+                              : Boxes;
+                        return (
+                          <tr key={key(r)}>
+                            <td>
+                              <button
+                                disabled={!r.detail}
+                                className="ia-link"
+                                onClick={() => select(r)}
+                              >
+                                <Icon />
+                                {r.name}
+                              </button>
+                              <small>{r.workflow ?? 'Default alias'}</small>
+                            </td>
+                            <td>
+                              {r.cluster}
+                              <small>{r.namespace}</small>
+                            </td>
+                            <td>
+                              {r.team}
+                              <small>{r.environment}</small>
+                            </td>
+                            <td>{r.mode}</td>
+                            <td>
+                              <Badge value={r.state} />
+                              <small>
+                                {r.current === false ? 'Stale · ' : ''}
+                                {r.reason}
+                              </small>
+                            </td>
+                            <td>{driftLabel(r)}</td>
+                            <td>
+                              {r.approval ?? '—'}
+                              {r.state === 'approval' && (
+                                <small>
+                                  {r.policy} · Due {time(r.deadline)}
+                                </small>
+                              )}
+                            </td>
+                            <td>{time(r.lastCheck)}</td>
+                            <td>
+                              <button
+                                disabled={!r.detail}
+                                aria-label={'Open ' + r.name}
+                                onClick={() => select(r)}
+                              >
+                                <ChevronRight />
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+                {!subset.length && <p>No matching stacks.</p>}
+                <Pager page={p} total={subset.length} change={change} />
+              </section>
+            </>
+          )}
+        </>
+      )}
+    </div>
+  );
+}

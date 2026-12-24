@@ -1,0 +1,12 @@
+IaC Stack for Backstage
+Copyright 2026 The IaC Stack for Backstage contributors
+SPDX-License-Identifier: Apache-2.0
+
+The frontend includes the unmodified square mark from IaC Stack Controller.
+Copyright 2026 The IaC Stack Controller contributors
+https://github.com/iacstack/iac-stack-controller/blob/af0d649836f501a9d2e931a20eec309da84dc689/website/static/brand/mark.svg
+The IaC Stack names and logo identify the integrated project. No trademark
+rights are granted by the Apache License.
+
+The archives contain compiled project code and assets. Dependencies are
+resolved separately by the host and retain their own licenses.
