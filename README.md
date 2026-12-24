@@ -20,6 +20,12 @@ Bring existing IaC Stack environments into Backstage. Request a single service o
 
 ![Dependencies from a running Kind blueprint](docs/media/topology.png)
 
+## Planned milestones
+
+**v0.2.0** prioritizes search across 300+ authorized, versioned offerings for individual requests and Golden Paths. The design uses a [restricted JSON Schema](ROADMAP.md#parameter-schemas-and-shared-values) with fixed, exposed or shared parameters. Squads enter common values once. The backend validates scope and renders string inputs. This milestone also covers portal UX, compatibility and qualification work in the [roadmap](ROADMAP.md).
+
+**v0.3.0** is reserved for declarative bindings to outputs produced by another stack after apply. Both milestones are plans without release dates. Runtime support depends on verified integration contracts.
+
 ## Compatibility
 
 Tested with the [published controller v0.5.0](https://github.com/iacstack/iac-stack-controller/releases/tag/v0.5.0) and matching CRDs and runner CLI. The design follows [RFC-004](https://github.com/iacstack/iac-stack-controller/blob/main/docs/design/rfc-004-backstage-integration.md). Manual retry is unavailable on v0.5.0. The [development-only retry integration](docs/retry.md) uses the controller at `af0d649` with an explicit image pin, user permissions and live discovery. It has no production release mapping. No Workflow mutation, stack spec/status writes, state, Kubernetes credentials in the browser, Grafana or Policy Gate dependency.
