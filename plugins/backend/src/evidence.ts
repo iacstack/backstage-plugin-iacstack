@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { tasksFor, taskLog } from './tekton';
+import { tasksFor, taskLog, publishedReview } from './tekton';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import {
@@ -336,6 +336,10 @@ export async function review(c: Client, s: Stack, g: Gate) {
         return typeof value === 'string' && allowed.includes(value);
       }),
   );
+  if (integration?.engine === 'tekton') {
+    const content = await publishedReview(c, s, g);
+    return reviewReceipt(c, s, g, content);
+  }
   supported(
     integration?.approvalRequest && integration.templateRef && integration.serviceAccountName,
   );
@@ -376,6 +380,9 @@ export async function review(c: Client, s: Stack, g: Gate) {
   requireThat(
     (await workflow(c, s, g.workflowUID)).metadata.resourceVersion === w.metadata.resourceVersion,
   );
+  return reviewReceipt(c, s, g, content);
+}
+function reviewReceipt(c: Client, s: Stack, g: Gate, content: string) {
   return {
     content,
     verified: !!g.preview,

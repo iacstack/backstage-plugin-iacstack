@@ -272,3 +272,149 @@ test('schedule-only changes preserve the shared review, identity or closure chan
     assert.equal(boundReview(s, now), want, key);
   }
 });
+
+import { review } from '../plugins/backend/src/evidence';
+import { currentGate, decisionSpec } from '../plugins/backend/src/commands';
+test('Tekton review uses only a published preview and the live approval and plan children', async () => {
+  const s = structuredClone(stack),
+    x = s.status.execution!,
+    g = x.approval!;
+  const spec = { tasks: [{ name: 'plan' }, { name: 'gate' }] };
+  const content = 'Review for the lab',
+    sha256 = createHash('sha256').update(content).digest('hex');
+  x.integration = {
+    engine: 'tekton',
+    kind: 'PipelineRun',
+    apiVersion: 'tekton.dev/v1',
+    namespace: 'ops',
+    serviceAccountName: 'runner',
+    sha256: createHash('sha256').update(canonical(spec)).digest('hex'),
+    controllerClaim: true,
+    reviewDigest: true,
+  };
+  x.sequence = 1;
+  s.status.observedGeneration = 1;
+  s.status.conditions = [
+    { type: 'ExecutionWaiting', status: 'True', reason: 'Waiting', observedGeneration: 1 },
+  ];
+  Object.assign(s.status.capabilities!, { engine: 'tekton', reviewDigest: true });
+  g.preview = {
+    sha256,
+    size: Buffer.byteLength(content),
+    workflowUID: 'w',
+    mediaType: 'text/plain',
+  };
+  g.artifact = 'plan';
+  x.reviewBinding = {
+    version: 'v1',
+    state: 'Current',
+    reason: 'Bound',
+    stackUID: 's',
+    sequence: 1,
+    observedGeneration: 1,
+    workflowUID: 'w',
+    planID: g.planID,
+    nodeID: g.nodeID,
+    expiresAt: g.expiresAt,
+  };
+  const child = (custom: boolean) => {
+    const name = custom ? 'gate' : 'plan',
+      uid = custom ? 'wait' : 'plan',
+      kind = custom ? 'CustomRun' : 'TaskRun',
+      apiVersion = custom ? 'tekton.dev/v1beta1' : 'tekton.dev/v1';
+    const metadata = {
+      name,
+      uid,
+      namespace: 'ops',
+      labels: { 'tekton.dev/pipelineTask': name },
+      ownerReferences: [
+        {
+          apiVersion: 'tekton.dev/v1',
+          name: 'wf',
+          uid: 'w',
+          kind: 'PipelineRun',
+          controller: true,
+        },
+      ],
+    };
+    return {
+      kind,
+      apiVersion,
+      metadata,
+      spec: custom
+        ? {
+            serviceAccountName: 'runner',
+            customRef: { kind: 'IaCStackApprovalGate', apiVersion: 'iacstack.io/v1alpha1' },
+            params: [{ name: 'plan-id', value: g.planID }],
+          }
+        : { serviceAccountName: 'runner' },
+      status: {
+        conditions: [{ type: 'Succeeded', status: custom ? 'Unknown' : 'True' }],
+        results: custom
+          ? []
+          : [
+              { name: 'plan-id', value: g.planID },
+              { name: 'decision', value: 'RequireApproval' },
+            ],
+      },
+    };
+  };
+  const plan = child(false),
+    gate = child(true);
+  const parent = {
+    kind: 'PipelineRun',
+    apiVersion: 'tekton.dev/v1',
+    metadata: {
+      namespace: 'ops',
+      name: 'wf',
+      uid: 'w',
+      annotations: {
+        'iacstack.io/uid': 's',
+        'iacstack.io/namespace': 'ops',
+        'iacstack.io/stack': 'agent',
+      },
+    },
+    spec: { taskRunTemplate: { serviceAccountName: 'runner' }, pipelineSpec: spec },
+    status: {
+      conditions: [{ type: 'Succeeded', status: 'Unknown' }],
+      childReferences: [plan, gate].map(({ kind, metadata, apiVersion }) => ({
+        name: metadata.name,
+        uid: metadata.uid,
+        pipelineTaskName: metadata.name,
+        apiVersion,
+        kind,
+      })),
+    },
+  };
+  const published = { stackUID: 's', workflowUID: 'w', planID: g.planID, content };
+  const c = {
+    allowed: () => true,
+    scope: {
+      cluster: 'lab',
+      namespace: 'ops',
+      workflowNamespaces: ['ops'],
+      artifacts: ['plan'],
+      tektonReviews: [published],
+    },
+    grant: { user: 'reviewer', targets: [{ name: 'agent', workflow: 'manual', values: {} }] },
+    call: async (p: string) => {
+      if (p.endsWith('/wf')) return parent;
+      if (p.endsWith('/plan')) return plan;
+      if (p.endsWith('/gate')) return gate;
+      throw Error('unexpected read');
+    },
+  } as unknown as Client;
+  assert.equal((await review(c, s, currentGate(s))).content, content);
+  assert.equal(decisionSpec(s, g.planID, 'Approve', {}).reviewDigest, sha256);
+  parent.status.conditions[0].status = 'False';
+  await assert.rejects(review(c, s, g));
+  parent.status.conditions[0].status = 'Unknown';
+  published.content = 'changed';
+  await assert.rejects(review(c, s, g));
+  published.content = content;
+  gate.status.conditions[0].status = 'True';
+  await assert.rejects(review(c, s, g));
+  gate.status.conditions[0].status = 'Unknown';
+  plan.metadata.uid = 'different';
+  await assert.rejects(review(c, s, g));
+});

@@ -85,13 +85,14 @@ export function permitsArea(a: Access, area: Area) {
         a.allowed('artifact') &&
         a.allowed('review') &&
         a.allowed('decide') &&
-        !!a.scope.argo &&
+        (!!a.scope.argo || !!a.scope.tektonReviews?.length) &&
         a.scope.artifacts.length > 0 &&
         a.grant.targets.some(
           (t) =>
             t.authorizedRunner === controllerVersion ||
             (t.authorizedRunner === 'v0.8.0' &&
-              t.native?.engine === 'argo' &&
+              t.native &&
+              (t.native.engine === 'argo' ? !!a.scope.argo : !!a.scope.tektonReviews?.length) &&
               t.native.operations.includes('review') &&
               t.native.operations.includes('decide')),
         )
@@ -340,7 +341,14 @@ async function detail(c: Client, s: Stack, execution: unknown) {
         /* base target is outside the grant */
       }
     }
-    if (c.argo && c.allowed('execution') && c.allowed('artifact') && c.allowed('review')) {
+    if (
+      (s.status.execution?.integration?.engine === 'tekton'
+        ? c.scope.tektonReviews?.length
+        : c.argo) &&
+      c.allowed('execution') &&
+      c.allowed('artifact') &&
+      c.allowed('review')
+    ) {
       try {
         managed =
           allowedOperation(c, s, version, 'review') &&

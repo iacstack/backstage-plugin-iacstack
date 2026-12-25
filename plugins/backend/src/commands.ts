@@ -170,7 +170,18 @@ export function eligible(
   if (op === 'check') return a.check && !!a.resolutionHash && summary(s).mode === 'Continuous';
   if (op === 'review' || op === 'decide')
     return !!(
-      t.engine === 'argo' &&
+      (t.engine === 'argo' ||
+        (a.reviewDigest &&
+          x?.integration?.engine === 'tekton' &&
+          x.integration.reviewDigest &&
+          x.integration.controllerClaim &&
+          x.approval?.preview &&
+          c.scope.tektonReviews?.filter(
+            (p) =>
+              p.stackUID === s.metadata.uid &&
+              p.workflowUID === x.workflowUID &&
+              p.planID === x.approval?.planID,
+          ).length === 1)) &&
       x?.reviewBinding &&
       boundReview(s) &&
       a.managedApproval &&
@@ -229,7 +240,19 @@ export function currentGate(s: Stack) {
     g = x?.approval,
     i = x?.intent,
     m = s.metadata;
-  const caps = capabilities(s);
+  const native = s.status.capabilities;
+  const caps =
+    native?.engine === 'tekton' &&
+    native.alias === s.spec.workflowRef?.name &&
+    native.generation === m.generation &&
+    native.claimProtocol === 'ControllerClaimV1' &&
+    native.reviewDigest &&
+    x?.integration?.engine === 'tekton' &&
+    x.integration.controllerClaim &&
+    x.integration.reviewDigest &&
+    x.reviewBinding
+      ? native
+      : capabilities(s);
   supported(caps?.managedApproval === true);
   supported(
     x &&

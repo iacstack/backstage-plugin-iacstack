@@ -152,6 +152,19 @@ const scope = z
         ),
       )
       .default([]),
+    tektonReviews: z
+      .array(
+        z
+          .object({
+            stackUID: z.string().min(1).max(128),
+            workflowUID: z.string().min(1).max(128),
+            planID: z.string().regex(/^[a-f0-9]{64}$/),
+            content: z.string().min(1).max(262144),
+          })
+          .strict(),
+      )
+      .max(32)
+      .optional(),
     argo: origin.optional(),
     links: z
       .object({

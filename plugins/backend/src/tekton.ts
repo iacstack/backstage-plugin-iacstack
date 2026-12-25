@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { Client, permit, supported } from './access';
-import { Stack, dns, id, label, requireThat } from './contract';
+import { Stack, dns, id, label, requireThat, boundReview } from './contract';
 import { canonical, InputValue } from './native';
 
 const owner = z.object({
@@ -32,10 +32,15 @@ const pipeline = z.object({
   kind: z.literal('PipelineRun'),
   metadata: meta,
   spec: z.object({
+    status: z.string().optional(),
     taskRunTemplate: z.object({ serviceAccountName: dns }),
     pipelineSpec: z.record(z.string(), z.unknown()),
   }),
-  status: z.object({ childReferences: z.array(ref).min(1).max(64) }),
+  status: z.object({
+    childReferences: z.array(ref).min(1).max(64),
+    completionTime: z.string().optional(),
+    conditions: z.array(z.object({ type: z.string(), status: z.string() })).default([]),
+  }),
 });
 const child = z.object({
   apiVersion: z.string(),
@@ -70,7 +75,7 @@ function verify(m: z.infer<typeof meta>, parent: z.infer<typeof meta>, kind: str
       refs[0].apiVersion === 'tekton.dev/v1',
   );
 }
-export async function tasksFor(c: Client, s: Stack, uid: string) {
+export async function tasksFor(c: Client, s: Stack, uid: string, gate?: import('./evidence').Gate) {
   permit(c.allowed('execution'));
   const x = s.status.execution,
     b = x?.integration,
@@ -92,6 +97,15 @@ export async function tasksFor(c: Client, s: Stack, uid: string) {
   );
   const path = (v: string) => '/apis/tekton.dev/' + v + '/namespaces/' + ns + '/';
   const pr = pipeline.parse(await c.call(path('v1') + 'pipelineruns/' + dns.parse(x.workflow)));
+  if (gate) {
+    const active = pr.status.conditions.filter((c) => c.type === 'Succeeded');
+    requireThat(
+      !pr.spec.status &&
+        !pr.status.completionTime &&
+        active.length === 1 &&
+        active[0].status === 'Unknown',
+    );
+  }
   const m = pr.metadata,
     a = m.annotations;
   requireThat(
@@ -122,9 +136,8 @@ export async function tasksFor(c: Client, s: Stack, uid: string) {
     const custom = r.kind === 'CustomRun',
       version = custom ? 'v1beta1' : 'v1';
     requireThat(r.apiVersion === 'tekton.dev/' + version && names.has(r.pipelineTaskName));
-    const task = child.parse(
-      await c.call(path(version) + (custom ? 'customruns/' : 'taskruns/') + r.name),
-    );
+    const raw = await c.call(path(version) + (custom ? 'customruns/' : 'taskruns/') + r.name);
+    const task = child.parse(raw);
     verify(task.metadata, m, 'PipelineRun');
     const t = task.metadata;
     requireThat(
@@ -141,6 +154,58 @@ export async function tasksFor(c: Client, s: Stack, uid: string) {
       conditions = st.conditions.filter((v) => v.type === 'Succeeded');
     requireThat(conditions.length <= 1);
     const value = conditions[0]?.status;
+    if (gate) {
+      requireThat(task.spec.serviceAccountName === b.serviceAccountName);
+      z.object({
+        status: z.object({ retriesStatus: z.array(z.unknown()).max(0).optional() }),
+      }).parse(raw);
+    }
+    if (gate && t.uid === gate.nodeID) {
+      const current = z
+        .object({
+          spec: z.object({
+            customRef: z
+              .object({
+                apiVersion: z.literal('iacstack.io/v1alpha1'),
+                kind: z.literal('IaCStackApprovalGate'),
+              })
+              .strict(),
+            params: z.array(z.object({ name: z.string(), value: z.string() })),
+            status: z.literal('').optional(),
+            retries: z.literal(0).optional(),
+            customSpec: z.never().optional(),
+          }),
+        })
+        .parse(raw);
+      const params = current.spec.params;
+      requireThat(
+        custom &&
+          value === 'Unknown' &&
+          !st.completionTime &&
+          params.filter((p) => p.name === 'plan-id' && p.value === gate.planID).length === 1 &&
+          (params.length === 1 ||
+            (params.length === 2 &&
+              params.some(
+                (p) => p.name === 'iacstack-contract-role' && p.value === 'v1.approval',
+              ))),
+      );
+    }
+    if (gate && t.uid === gate.artifactNodeID) {
+      const values = z
+        .object({
+          status: z.object({
+            results: z.array(z.object({ name: z.string(), value: z.unknown() })),
+          }),
+        })
+        .parse(raw).status.results;
+      requireThat(
+        !custom &&
+          value === 'True' &&
+          new Set(values.map((v) => v.name)).size === values.length &&
+          values.some((v) => v.name === 'decision' && v.value === 'RequireApproval') &&
+          values.some((v) => v.name === 'plan-id' && v.value === gate.planID),
+      );
+    }
     const split = !custom && st.steps.length > 1;
     const containers = new Set<string>();
     for (const step of split ? st.steps : [st.steps[0]]) {
@@ -227,4 +292,38 @@ export async function taskLog(c: Client, s: Stack, uid: string, node: string) {
       after.pod === t.pod,
   );
   return result;
+}
+
+// Only host-published, sanitized review text. There is no Secret read path.
+export async function publishedReview(c: Client, s: Stack, g: import('./evidence').Gate) {
+  permit(c.allowed('review') && c.allowed('artifact') && c.scope.artifacts.includes(g.artifact));
+  const x = s.status.execution;
+  requireThat(
+    g.artifact === 'plan' &&
+      x?.approval === g &&
+      x.workflowUID === g.workflowUID &&
+      x.integration?.reviewDigest === true &&
+      x.integration.controllerClaim === true &&
+      boundReview(s) &&
+      g.preview?.workflowUID === g.workflowUID,
+  );
+  const matches = c.scope.tektonReviews?.filter(
+    (r) =>
+      r.stackUID === s.metadata.uid && r.workflowUID === g.workflowUID && r.planID === g.planID,
+  );
+  supported(matches?.length === 1);
+  const entries = await tasksFor(c, s, g.workflowUID, g);
+  requireThat(
+    entries.some((t) => t.meta.uid === g.artifactNodeID && t.type === 'TaskRun') &&
+      entries.some((t) => t.meta.uid === g.nodeID && t.type === 'CustomRun'),
+  );
+  const text = matches[0].content;
+  requireThat(
+    Buffer.byteLength(text) === g.preview.size &&
+      createHash('sha256').update(text).digest('hex') === g.preview.sha256 &&
+      !Array.from(text).some((ch) => ch !== '\n' && ch !== '\t' && /\p{Cc}/u.test(ch)),
+    409,
+    'ReviewChanged',
+  );
+  return text;
 }

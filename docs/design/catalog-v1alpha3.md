@@ -21,7 +21,7 @@ The offering uses portal.iacstack.io/v1alpha3, wireProfile native-json-v1, Retai
 | Continuous | ReadOnly and interval | May write |
 | Continuous | Reconcile and interval | May write |
 
-Use the catalog preview to review each destination and the resulting YAML. A scheduled read-only inspection grants no repair permission. Treat an unavailable native review, unsupported step, missing owner, changed UID or stale evidence as insufficient for an action. Tekton support here is scoped to evidence. Dynamic output bindings remain deferred.
+Use the catalog preview to review each destination and the resulting YAML. A scheduled read-only inspection grants no repair permission. Treat an unavailable native review, unsupported step, missing owner, changed UID or stale evidence as insufficient for an action. For Tekton, require a published, digest-bound preview for a managed decision. Dynamic output bindings remain deferred.
 
 An offering may declare allowedOverrides only as finite enum rules for declared, present, non-context inputs. Include the base value. A second destination allowlist, overrideOfferings, must explicitly pin the same offering digest. Omission denies publication of those rules. A published enum does not grant permission to submit a RunRequest.
 
@@ -34,3 +34,5 @@ A deployment at v0.8.0 requires an image pinned by controllerSHA256 and a native
 Grant retry separately. Require a closed attempt, current generation, ControllerClaimV1, enabled authorization and the original effective choices in the current allowlist. The browser cannot supply new values for a retry. Grant check and requests separately. Reading check history requires list on iacstackcheckrequests. Creating a check requires create and get. Use a dedicated checker and confirm its capability. A lost response is recovered by immutable request name. A missing result, event ID or confirmed closure cannot prove success. Check observations are separate from run history. The absence of check permission never becomes reconcile permission.
 
 Tekton evidence identifies the parent, owned TaskRun, Pod and individual step. Step tokens are scoped to the child and step. Keep ambiguous ownership and missing logs unknown. Unsupported gate types remain unavailable.
+
+For a Tekton managed review, the host may opt into a scope-local tektonReviews array with stackUID, workflowUID, planID and content. Only publish sanitized plain text explicitly approved for the reviewer scope. Enable plan in artifacts. Keep entries private to the backend, remove expired entries and never store a saved plan or execution data in this list. Review requires the exact published bytes, the matching live PipelineRun, owned successful plan TaskRun, pending approval CustomRun and current controller receipt. The portal never reads a Kubernetes Secret. Missing or ambiguous publication disables the action. A submission repeats verification and uses the normal immutable approval request.
