@@ -1,5 +1,15 @@
 # IaC Stack no Backstage
 
+## Desenvolvimento v0.2.6
+
+A v0.2.6 incorpora as quatro áreas da etapa anterior. Não haverá publicação separada da v0.2.5. Veja [evidências e capturas](development-0.2.6.md), [exemplo de configuração](../examples/central-catalog.yaml) e [guia completo](central-catalog.md).
+
+1. Configure `iacstack.catalogs` no backend e no módulo do Scaffolder com o mesmo Git de definições, vínculos e pins. Um designer precisa de `iacstack.design` e grant explícito. Pode trabalhar sem cluster, namespace, permissão de frota ou destino. O acesso operacional continua independente.
+2. Em **Golden Path Studio**, escolha o catálogo se houver vários. Informe ID, versão, título e vínculo autorizado. A classificação é opcional. O schema pode ficar vazio. Para o composto, selecione ofertas com versão e digest, declare dependências e escolha os campos fixos, expostos, compartilhados, padrão ou de contexto. Simule e envie para revisão Git. Registre o SHA real do merge, digest dos bytes originais e filhos autorizados somente após revisão independente.
+3. Em **Infrastructure Catalog**, conceda `iacstack.consume` e um grant por usuário ou grupo verificado. Liste os destinos e versões permitidos, incluindo os filhos. Duas regras para a mesma pessoa no mesmo catálogo bloqueiam a solicitação. Um destino único é resolvido automaticamente. Quando há vários, o solicitante escolhe entre os autorizados.
+4. Configure chaves públicas e valores de demonstração em `samples`. Atribua os valores reais pelo destino e pelo grant, sem duplicar chaves. Por exemplo, `contexts: {owner: business_unit}` liga o campo ao servidor. Um campo público chamado `namespace` continua sendo dado do módulo. A identidade do objeto é separada. Use `namePattern` e `displayPattern` com marcadores como `{context.business_unit}-{instance}-{node}`.
+5. Antes de migrar, compare os YAMLs. A nova versão não injeta parâmetros. Se o módulo depender de `owner`, `service` ou `environment`, declare-os em uma nova versão revisada. Mantenha os pins anteriores intactos. O contrato atual continua emitindo `map[string]string`. Não são aceitos objetos e listas como valores de inputs. A homologação com o Controller v0.7 aguarda a publicação oficial.
+
 A v0.2.0 exige o **[IaC Stack Controller v0.6.0](https://github.com/iacstack/iac-stack-controller/releases/tag/v0.6.0)**. A homologação usou os sete CRDs, o chart OCI e a imagem oficial fixada por digest nos dois contextos. Confira a [qualificação e os limites](release-0.2.0.md) e a [instalação do controller](install.md#controller-and-runner). A [v0.1.0 publicada](release-0.1.0.md) permanece separada.
 
 Configure `IACSTACK_CONTROLLER_IMAGE` no backend e a mesma referência na implantação do controller. Uma tag mutável ou outro digest não habilita as ações.

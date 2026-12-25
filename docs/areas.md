@@ -1,6 +1,6 @@
 # One Backstage plugin, four areas
 
-For development v0.2.5 with Controller v0.6.0. Install the backend first, then the matching frontend using the host router. Keep the existing Backstage page, sidebar item and Catalog entity extension. Each row below lists a use case. There are no new role records to assign.
+The table describes the scope-based configuration from the unpublished v0.2.5 development checkpoint. In v0.2.6 use [central catalogs](central-catalog.md) for independent Studio and Infrastructure Catalog access. A central grant requires no fleet permission, deployment scope or Kubernetes credential. Existing Operations, entity and Change Review access stays separate.
 
 | Area under `/iacstack` | Backstage permissions and matching grant actions in the same scope | What opens |
 | --- | --- | --- |

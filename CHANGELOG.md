@@ -1,6 +1,12 @@
 # Changelog
 
-## v0.2.5 · Unreleased
+## v0.2.6 · Unreleased
+
+- Incorporate all four areas from the v0.2.5 development checkpoint.
+- Author centrally and use one version in multiple GitOps repositories. Grant access by explicit user or verified group plus host permission. Keep operational identity and cluster controls separate.
+- Make classification metadata optional, validate naming patterns, separate trusted context from public fields and serialize only declared inputs. **Migration requires reviewing workflows that relied on implicit inputs.** See the [guide](docs/central-catalog.md#migration).
+
+### Incorporated v0.2.5 work
 
 - Separate Operations, Golden Path Studio, Infrastructure Catalog and Change Review using server-authorized scopes and linkable routes within one Backstage plugin.
 - Show pending managed plans for explicit targets and reuse verified evidence, ticket requirements and the existing decision command.

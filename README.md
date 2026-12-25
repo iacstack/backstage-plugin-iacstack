@@ -1,6 +1,6 @@
 # IaC Stack for Backstage
 
-**Development v0.2.5** adds four [permission-scoped areas](docs/areas.md) within the same Backstage plugin. See the [local development checks and screenshots](docs/development-0.2.5.md). The download instructions below still refer to the published v0.2.0.
+**In development · v0.2.6** incorporates the four [permission-scoped areas](docs/areas.md) from the unpublished v0.2.5 work. [Central Git catalogs](docs/central-catalog.md) let designers work without Kubernetes access. Squads choose a deployment destination at request time. See [local checks and screenshots](docs/development-0.2.6.md) and the [configuration example](examples/central-catalog.yaml). The download instructions below still refer to v0.2.0.
 
 [Installation](docs/install.md) · [Português](docs/pt-BR.md) · [Offering catalog](docs/catalog.md) · [Qualification](docs/release-0.2.0.md) · [Roadmap](ROADMAP.md) · [Architecture](docs/architecture.md) · [CI/CD and qualification](docs/ci-cd.md) · [ADRs](docs/adr/README.md)
 
