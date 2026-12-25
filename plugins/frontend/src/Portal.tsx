@@ -38,6 +38,7 @@ import {
   downstream,
 } from './model.js';
 import { Operations } from './Operations.js';
+import { CentralCatalog } from './OfferingCatalog.js';
 import { GoldenPaths } from './GoldenPaths.js';
 
 export function useRead<T>(call: Call, path: string, tick: number) {
@@ -226,7 +227,13 @@ const filters = [
 ] as const;
 const filterValue = (r: Row, field: (typeof filters)[number]) =>
   field === 'drift' ? driftLabel(r) : r[field];
-type PortalProps = { call: Call; entity?: string; area?: string; navigate?: (a: Area) => void };
+type PortalProps = {
+  explicit?: boolean;
+  call: Call;
+  entity?: string;
+  area?: string;
+  navigate?: (a: Area) => void;
+};
 export function Portal(props: PortalProps) {
   const [local, go] = useState<Area>('operations');
   const area = props.area ?? local;
@@ -237,12 +244,14 @@ export function Portal(props: PortalProps) {
       key={area}
       call={props.call}
       entity={props.entity}
+      explicit={props.explicit}
       area={area as Area}
       navigate={props.navigate ?? go}
     />
   );
 }
 function Workspace({
+  explicit,
   call,
   entity,
   area,
@@ -250,6 +259,7 @@ function Workspace({
 }: {
   call: Call;
   entity?: string;
+  explicit?: boolean;
   area: Area;
   navigate: (a: Area) => void;
 }) {
@@ -275,9 +285,16 @@ function Workspace({
   }, [auto]);
   const { data, error } = useRead<Fleet>(
     call,
-    area === 'operations' ? 'fleet' : 'fleet?area=' + area,
+    area === 'operations' && !explicit ? 'fleet' : 'fleet?area=' + area,
     tick,
   );
+  const landing =
+    !entity && !explicit && area === 'operations' && data?.area && data.area !== 'operations'
+      ? data.area
+      : undefined;
+  useEffect(() => {
+    if (landing) navigate(landing);
+  }, [landing, navigate]);
   const [all, switchScope] = useState(review || builder);
   const { groups, mapped } = scopeView(data?.groups ?? [], entity, all);
   const permitted = data?.areas ?? ['operations'];
@@ -311,12 +328,21 @@ function Workspace({
     root.current?.scrollIntoView();
   };
   const refresh = () => setTick((n) => n + 1);
+  if (landing) return <p role="status">Opening authorized area…</p>;
   if (error || (data && !permitted.includes(area)))
     return (
       <div className="ia-root">
         <p role="alert">{error ?? 'Area unavailable for this account.'}</p>
-        {area !== 'operations' && (
-          <button onClick={() => navigate('operations')}>Operations</button>
+        {explicit && !entity && (
+          <button
+            onClick={() => {
+              const home = new URL(window.location.href);
+              home.searchParams.delete('area');
+              window.location.assign(home.href);
+            }}
+          >
+            Return to IaC Stack
+          </button>
         )}
       </div>
     );
@@ -401,14 +427,18 @@ function Workspace({
           <p className="ia-intro">
             {area === 'studio'
               ? 'Design versioned offerings and Golden Paths. Register the reviewed Git revision before squads can use it.'
-              : 'Choose an approved version and review its manifests. Track the proposal in Scaffolder and synchronized stacks in Operations.'}
+              : permitted.includes('operations')
+                ? 'Choose an approved version and review its manifests. Track the proposal in Scaffolder and synchronized stacks in Operations.'
+                : 'Choose an approved version and review its manifests. Track the proposal in Scaffolder.'}
           </p>
           {partial && (
             <p role="alert">
               Some destinations are unavailable. Only connected scopes are selectable.
             </p>
           )}
-          {destinations.length ? (
+          {data.catalogs?.length ? (
+            <CentralCatalog catalogs={data.catalogs} call={call} />
+          ) : destinations.length ? (
             <GoldenPaths groups={destinations} call={call} close={() => navigate('operations')} />
           ) : (
             <p role="status">

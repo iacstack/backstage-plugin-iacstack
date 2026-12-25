@@ -220,8 +220,9 @@ test('Linux Web Server reopens by exact pin, simulation and consumption use iden
   assert.equal(web.inputs.server_name, vm.inputs.hostname);
   assert.deepEqual(web.dependsOn, [{ name: 'payment-agents' }]);
   assert.equal(web.inputs.port, '8080');
-  assert.equal(vm.inputs.owner, 'payments');
-  assert.equal(vm.inputs.environment, 'lab');
+  assert.equal(vm.inputs.owner, undefined);
+  assert.equal(vm.inputs.environment, undefined);
+  assert.equal(vm.inputs.service, undefined);
   assert.ok(
     [vm, agents, web].every((v) => Object.values(v.inputs).every((t) => typeof t === 'string')),
   );
@@ -374,7 +375,7 @@ test('closed schemas, safe patterns, YAML and secret references', () => {
   for (const k of [
     'password',
     'script',
-    'owner',
+    'constructor',
     'token',
     'credential_ref',
     'foo_ref',

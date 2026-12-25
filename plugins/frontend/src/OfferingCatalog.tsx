@@ -1,3 +1,5 @@
+import { RE2JS } from 're2js';
+import type { Library } from './model.js';
 import { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
@@ -35,16 +37,16 @@ type Schema = {
 type Ref = { kind: 'Offering' | 'GoldenPath'; id: string; version: string; digest: string };
 type Meta = {
   title: string;
-  description: string;
-  category: string;
-  domain: string;
-  owner: string;
-  technology: string;
-  tags: string[];
+  description?: string;
+  category?: string;
+  domain?: string;
+  owner?: string;
+  technology?: string;
+  tags?: string[];
 };
 type Entry = Ref & Meta & { deprecated?: boolean };
 type Binding =
-  | { context: 'owner' | 'environment' | 'service' }
+  | { context: string }
   | { fixed: Value }
   | { shared: string }
   | { expose: true }
@@ -63,8 +65,19 @@ type Source = {
   revision: string;
   release?: string;
 };
-type Base = Meta & { apiVersion: string; id: string; version: string };
-type Offering = Base & { kind: 'Offering'; source: Source; schema: Schema };
+type Base = Meta & {
+  namePattern?: string;
+  displayPattern?: string;
+  apiVersion: string;
+  id: string;
+  version: string;
+};
+type Offering = Base & {
+  kind: 'Offering';
+  contexts?: Record<string, string>;
+  source: Source;
+  schema: Schema;
+};
 type Path = Base & { kind: 'GoldenPath'; stacks: Stack[]; shared: Schema };
 type Form = {
   shared?: Schema;
@@ -83,7 +96,7 @@ type Detail = {
   modules?: Offering[];
   lifecycle: { version: string; newer: boolean; deprecated: boolean | null };
 };
-type Target = { cluster: string; namespace: string };
+type Target = { cluster: string; namespace: string } | { catalog: string };
 type Page = {
   items: Entry[];
   total: number;
@@ -102,15 +115,12 @@ const blank = {
   id: '',
   version: 'v1',
   title: '',
-  description: '',
-  category: 'infrastructure',
-  technology: 'composite',
-  domain: 'platform',
-  owner: 'platform',
-  tags: [],
 };
 const pin = ({ id, version, kind, digest }: Ref) => ({ id, version, kind, digest });
-const route = (target: Target) => 'catalog/' + target.cluster + '/' + target.namespace + '/';
+const route = (target: Target) =>
+  'catalog' in target
+    ? 'libraries/' + target.catalog + '/'
+    : 'catalog/' + target.cluster + '/' + target.namespace + '/';
 const lookup = (t: Target, r: Ref) => route(t) + 'details?' + new URLSearchParams(pin(r));
 const valid = (s: string) => /^[a-z0-9](?:[a-z0-9-]{0,24}[a-z0-9])?$/.test(s);
 const moduleKey = (v: { id: string; version: string }) => v.id + '@' + v.version;
@@ -121,12 +131,14 @@ function Input({
   value,
   write,
   required,
+  invalid,
 }: {
   name: string;
   prop: Property;
   value?: Value;
   write: (v: Value | undefined) => void;
   required?: boolean;
+  invalid?: boolean;
 }) {
   const choices = prop.enum ?? (prop.type === 'boolean' ? [true, false] : undefined);
   const label = prop.title || name;
@@ -134,9 +146,12 @@ function Input({
     <label>
       {label}
       {required ? ' *' : ''}
+      {invalid && <small role="alert">Check the allowed value and limits.</small>}
       {choices ? (
         <select
           aria-label={name}
+          aria-invalid={invalid}
+          aria-required={required}
           value={value === undefined ? '' : choices.indexOf(value)}
           onChange={(e) =>
             write(e.target.value === '' ? undefined : choices[Number(e.target.value)])
@@ -154,6 +169,8 @@ function Input({
       ) : (
         <input
           aria-label={name}
+          aria-invalid={invalid}
+          aria-required={required}
           type={prop.type === 'integer' ? 'number' : 'text'}
           step={prop.type === 'integer' ? 1 : undefined}
           min={prop.minimum}
@@ -198,7 +215,33 @@ export function VersionBadges({ status }: { status: Detail['lifecycle'] }) {
     </span>
   );
 }
+function fits(p: Property, v: Value) {
+  if (p.enum && !p.enum.includes(v)) return false;
+  if (p.type === 'boolean') return typeof v === 'boolean';
+  if (p.type === 'integer')
+    return (
+      typeof v === 'number' &&
+      Number.isSafeInteger(v) &&
+      v >= (p.minimum ?? Number.MIN_SAFE_INTEGER) &&
+      v <= (p.maximum ?? Number.MAX_SAFE_INTEGER)
+    );
+  if (
+    typeof v !== 'string' ||
+    v.length > 128 ||
+    !/^[A-Za-z0-9][A-Za-z0-9_./:@# -]*$/.test(v) ||
+    v.includes('..') ||
+    v.includes('://') ||
+    /^(?:AKIA|ASIA|gh[pousr]_|glpat-|Bearer |-----BEGIN)/i.test(v)
+  )
+    return false;
+  try {
+    return !p.pattern || (p.pattern.length <= 96 && RE2JS.compile(p.pattern).matches(v));
+  } catch {
+    return false;
+  }
+}
 function OrderForm({
+  library,
   form,
   call,
   target,
@@ -209,6 +252,7 @@ function OrderForm({
   form: Form;
   call: Call;
   target: Target;
+  library?: Library;
   definition?: Path | Offering;
   base?: Ref;
   selected?: Ref;
@@ -216,7 +260,18 @@ function OrderForm({
   const [service, setService] = useState(''),
     [values, setValues] = useState<Record<string, Value>>({});
   const sample = !!definition;
-  const payload = { ...target, mode: 'consume' as const, ref: selected, service, values };
+  const destinations = library?.destinations ?? [];
+  const [chosen, choose] = useState('');
+  const destination =
+    destinations.length === 1 ? destinations[0] : destinations.find((d) => d.id === chosen);
+  const payload = {
+    ...target,
+    ...(destination ? { destination: destination.id } : {}),
+    mode: 'consume' as const,
+    ref: selected,
+    service,
+    values,
+  };
   const [result, show] = useState<{
     key: string;
     files?: { path: string; content: string }[];
@@ -225,19 +280,22 @@ function OrderForm({
   const [busy, wait] = useState(false);
   const body = { ...target, mode: 'design', definition, base, service, values };
   const key = JSON.stringify(body);
-  let complete = valid(service);
+  let complete = valid(service) && (!library || sample || !!destination);
   const group = (prefix: string, s: Schema) => (
     <div className="gp-fields">
       {Object.entries(s.properties).map(([k, p]) => {
         const id = prefix + '.' + k,
           required = s.required.includes(k) && p.default === undefined;
-        if (required && values[id] === undefined) complete = false;
+        const v = values[id] ?? p.default;
+        const invalid = v !== undefined && !fits(p, v);
+        if (invalid || (required && v === undefined)) complete = false;
         return (
           <Input
             key={id}
             name={id}
             prop={p}
             required={required}
+            invalid={invalid}
             value={values[id]}
             write={(v) => {
               const next = { ...values };
@@ -254,12 +312,35 @@ function OrderForm({
     <section className="of-order">
       <h3>{sample ? 'Preview as squad · Simulation' : 'Request infrastructure'}</h3>
       {sample && <p>Sample inputs in your design scope. No task, proposal or apply.</p>}
+      {library && !sample && (
+        <div className="gp-target">
+          {destinations.length > 1 && (
+            <label>
+              Destination
+              <select value={chosen} onChange={(e) => choose(e.target.value)}>
+                <option value="">Choose a destination…</option>
+                {destinations.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.id} · {d.cluster}/{d.namespace}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {destination && (
+            <strong>
+              {destination.repository} · {destination.branch} · {destination.root}/
+              {destination.cluster}/{destination.namespace}
+            </strong>
+          )}
+        </div>
+      )}
       <label>
-        Service name
+        {library ? 'Instance name' : 'Service name'}
         <input
           maxLength={26}
           value={service}
-          placeholder="payment-web"
+          placeholder={library ? 'my-instance' : 'payment-web'}
           onChange={(e) => setService(e.target.value)}
         />
       </label>
@@ -469,6 +550,7 @@ function SchemaEditor({ schema, update }: { schema: Schema; update: (s: Schema) 
 }
 
 function Designer({
+  library,
   d,
   base,
   modules,
@@ -478,6 +560,7 @@ function Designer({
   add,
 }: {
   d: Path | Offering;
+  library?: Library;
   base?: Ref;
   modules: Record<string, Offering>;
   set: (d: Path | Offering) => void;
@@ -511,7 +594,12 @@ function Designer({
               version: d.version,
               offering: d.id,
               title: d.title,
-              schema: d.schema,
+              schema: {
+                ...d.schema,
+                properties: Object.fromEntries(
+                  Object.entries(d.schema.properties).filter(([k]) => !d.contexts?.[k]),
+                ),
+              },
               dependsOn: [],
             },
           ],
@@ -541,11 +629,18 @@ function Designer({
     valid(d.id) &&
     /^v[1-9]\d{0,5}$/.test(d.version) &&
     d.title.trim() !== '' &&
-    d.description.trim() !== '' &&
     (d.kind === 'Offering'
       ? !!d.source.path
       : d.stacks.length > 0 &&
-        d.stacks.every((n) => n.dependsOn.every((v) => names.includes(v)))) &&
+        d.stacks.every(
+          (n) =>
+            n.dependsOn.every((v) => names.includes(v)) &&
+            Object.entries(n.parameters).every(
+              ([key, b]) =>
+                !('fixed' in b) ||
+                fits(modules[moduleKey(n.offering)].schema.properties[key], b.fixed),
+            ),
+        )) &&
     (!base || Number(d.version.slice(1)) > Number(base.version.slice(1)));
   return (
     <section>
@@ -564,35 +659,78 @@ function Designer({
             <input
               disabled={k === 'id' && !!base}
               maxLength={k === 'description' ? 240 : k === 'title' ? 64 : 26}
-              value={d[k]}
-              onChange={(e) => set({ ...d, [k]: e.target.value })}
+              value={d[k] ?? ''}
+              onChange={(e) =>
+                set({
+                  ...d,
+                  [k]: e.target.value || (['version', 'id', 'title'].includes(k) ? '' : undefined),
+                })
+              }
             />
           </label>
         ))}
       </div>
       <details className="of-section">
-        <summary>
-          Catalog details · {d.domain} / {d.technology}
-        </summary>
+        <summary>Catalog details · Optional</summary>
         <div className="gp-fields">
           {(['category', 'technology', 'domain', 'owner'] as const).map((k) => (
             <label key={k}>
               {k}
               <input
-                value={d[k]}
+                value={d[k] ?? ''}
                 maxLength={26}
-                onChange={(e) => set({ ...d, [k]: e.target.value })}
+                onChange={(e) =>
+                  set({
+                    ...d,
+                    [k]:
+                      e.target.value || (['version', 'id', 'title'].includes(k) ? '' : undefined),
+                  })
+                }
               />
             </label>
           ))}
           <label>
             Tags
             <input
-              value={d.tags.join(',')}
-              onChange={(e) => set({ ...d, tags: e.target.value ? e.target.value.split(',') : [] })}
+              value={d.tags?.join(',') ?? ''}
+              onChange={(e) =>
+                set({ ...d, tags: e.target.value ? e.target.value.split(',') : undefined })
+              }
             />
           </label>
         </div>
+      </details>
+      <details className="of-section">
+        <summary>Instance naming · Optional</summary>
+        <div className="gp-fields">
+          <label>
+            Stack name pattern
+            <input
+              maxLength={128}
+              value={d.namePattern ?? ''}
+              placeholder={d.kind === 'Offering' ? '{instance}' : '{instance}-{node}'}
+              onChange={(e) => set({ ...d, namePattern: e.target.value || undefined })}
+            />
+          </label>
+          <label>
+            Display name pattern
+            <input
+              maxLength={128}
+              value={d.displayPattern ?? ''}
+              placeholder="Instance display name"
+              onChange={(e) => set({ ...d, displayPattern: e.target.value || undefined })}
+            />
+          </label>
+        </div>
+        <small>
+          Available placeholders ·{' '}
+          {[
+            '{instance}',
+            '{node}',
+            '{id}',
+            ...(library?.contextKeys ?? []).map((k) => '{context.' + k + '}'),
+          ].join(' · ')}
+        </small>
       </details>
       {d.kind === 'Offering' ? (
         <>
@@ -642,7 +780,58 @@ function Designer({
             {d.source.repository} <code>{d.source.revision}</code>
           </p>
           <h4>Parameters</h4>
-          <SchemaEditor schema={d.schema} update={(schema) => set({ ...d, schema })} />
+          <SchemaEditor
+            schema={d.schema}
+            update={(schema) =>
+              set({
+                ...d,
+                schema,
+                contexts:
+                  d.contexts &&
+                  Object.fromEntries(
+                    Object.entries(d.contexts).filter(([k]) => Object.hasOwn(schema.properties, k)),
+                  ),
+              })
+            }
+          />
+          {!!library?.contextKeys?.length &&
+            Object.keys(d.schema.properties).some((k) => !k.endsWith('_ref')) && (
+              <section className="of-section">
+                <h4>Parameter bindings</h4>
+                <small>
+                  Context values come from the platform and cannot be changed by the requester.
+                </small>
+                <div className="gp-fields">
+                  {Object.keys(d.schema.properties)
+                    .filter((k) => !k.endsWith('_ref'))
+                    .map((k) => (
+                      <label key={k}>
+                        Binding for {k}
+                        <select
+                          aria-label={'Binding for ' + k}
+                          value={d.contexts?.[k] ?? ''}
+                          onChange={(e) => {
+                            const contexts = { ...d.contexts };
+                            if (e.target.value) contexts[k] = e.target.value;
+                            else delete contexts[k];
+                            set({
+                              ...d,
+                              contexts: Object.keys(contexts).length ? contexts : undefined,
+                            });
+                          }}
+                        >
+                          <option value="">Squad chooses</option>
+                          {library.contextKeys?.map((c) => (
+                            <option key={c} value={c}>
+                              Context · {c}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    ))}
+                </div>
+              </section>
+            )}
         </>
       ) : (
         <>
@@ -750,6 +939,7 @@ function Designer({
                   <div className="ia-line of-field" key={k}>
                     <strong>{k}</strong>
                     <select
+                      disabled={!!module.contexts?.[k]}
                       aria-label={'Binding for ' + k}
                       value={
                         'expose' in b
@@ -781,7 +971,7 @@ function Designer({
                               : v === 'default'
                                 ? { useDefault: true }
                                 : v.startsWith('context:')
-                                  ? { context: v.slice(8) as 'owner' | 'environment' | 'service' }
+                                  ? { context: v.slice(8) }
                                   : { shared: v.slice(7) },
                         );
                       }}
@@ -791,11 +981,15 @@ function Designer({
                       {(p.default !== undefined || !module.schema.required.includes(k)) && (
                         <option value="default">Default or omit</option>
                       )}
-                      {p.type === 'string' &&
-                        !k.endsWith('_ref') &&
-                        ['service', 'environment', 'owner'].map((c) => (
+                      {!k.endsWith('_ref') &&
+                        (library
+                          ? (library.contextKeys ?? [])
+                          : p.type === 'string'
+                            ? ['service', 'environment', 'owner']
+                            : []
+                        ).map((c) => (
                           <option key={c} value={'context:' + c}>
-                            Request · {c}
+                            Context · {c}
                           </option>
                         ))}
                       {Object.entries(d.shared.properties)
@@ -829,6 +1023,7 @@ function Designer({
       </div>
       {preview ? (
         <OrderForm
+          library={library}
           key={JSON.stringify(d)}
           form={form}
           target={target}
@@ -905,7 +1100,7 @@ function Picker({
           />
         </label>
         {Object.entries({ ...(data?.facets ?? facets.current), sort: ['title', 'id', 'version'] })
-          .filter(([k]) => !adding || k !== 'kind')
+          .filter(([k, items]) => items.length && (!adding || k !== 'kind'))
           .map(([key, items]) => (
             <label key={key}>
               {key}
@@ -999,7 +1194,9 @@ function Picker({
           return (
             <article key={p.digest} className="of-section">
               <small>
-                {p.kind === 'Offering' ? 'Offering' : 'Golden Path'} · {p.technology} · {p.domain}
+                {[p.kind === 'Offering' ? 'Offering' : 'Golden Path', p.technology, p.domain]
+                  .filter(Boolean)
+                  .join(' · ')}
               </small>
               <h4>{p.title}</h4>
               <small>
@@ -1040,16 +1237,56 @@ function Picker({
     </section>
   );
 }
+export function CentralCatalog({ catalogs, call }: { catalogs: Library[]; call: Call }) {
+  const [id, select] = useState('');
+  const catalog = catalogs.length === 1 ? catalogs[0] : catalogs.find((c) => c.id === id);
+  return (
+    <section className="ia-card gp">
+      <div className="gp-target">
+        {catalogs.length > 1 ? (
+          <label>
+            Catalog
+            <select value={catalog?.id ?? ''} onChange={(e) => select(e.target.value)}>
+              <option value="">Choose a catalog…</option>
+              {catalogs.map((c) => (
+                <option key={c.id}>{c.id}</option>
+              ))}
+            </select>
+          </label>
+        ) : (
+          <strong>Catalog · {catalog?.id}</strong>
+        )}
+        {catalog?.repository && (
+          <span>
+            {catalog.repository} · {catalog.branch}
+          </span>
+        )}
+      </div>
+      {catalog && (
+        <OfferingCatalog
+          key={catalog.id}
+          call={call}
+          library={catalog}
+          design={catalog.mode === 'design'}
+        />
+      )}
+    </section>
+  );
+}
 export function OfferingCatalog({
   group,
+  library,
   call,
   design,
 }: {
-  group: Group;
+  group?: Group;
+  library?: Library;
   call: Call;
   design: boolean;
 }) {
-  const target = { cluster: group.cluster, namespace: group.namespace };
+  const target: Target = library
+    ? { catalog: library.id }
+    : { cluster: group!.cluster, namespace: group!.namespace };
   const [draft, set] = useState<Offering | Path>(),
     [base, from] = useState<Ref>(),
     [modules, cache] = useState<Record<string, Offering>>({}),
@@ -1094,7 +1331,10 @@ export function OfferingCatalog({
             name,
             offering: pin(entries[i]),
             parameters: Object.fromEntries(
-              Object.keys(o.schema.properties).map((k) => [k, { expose: true as const }]),
+              Object.keys(o.schema.properties).map((k) => [
+                k,
+                o.contexts?.[k] ? { context: o.contexts[k] } : { expose: true as const },
+              ]),
             ),
             dependsOn: [],
           });
@@ -1140,6 +1380,7 @@ export function OfferingCatalog({
             <VersionBadges status={selection.detail.lifecycle} />
           </div>
           <OrderForm
+            library={library}
             selected={selection.pin}
             target={target}
             call={call}
@@ -1148,6 +1389,7 @@ export function OfferingCatalog({
         </>
       ) : draft && !adding ? (
         <Designer
+          library={library}
           d={draft}
           set={set}
           modules={modules}

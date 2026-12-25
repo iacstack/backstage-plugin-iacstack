@@ -35,6 +35,7 @@ test('installed modules register the reviewed PR and MR IDs in a Backstage exten
       mockServices.rootLogger.factory(),
       mockServices.logger.factory(),
       mockServices.auth.factory(),
+      mockServices.userInfo.factory(),
       mockServices.permissions.factory({ result: AuthorizeResult.DENY }),
       mockServices.rootConfig.factory({
         data: {

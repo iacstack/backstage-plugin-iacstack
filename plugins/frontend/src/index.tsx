@@ -64,6 +64,7 @@ export function Infrastructure({ entity }: { entity?: string }) {
       call={call}
       entity={entity}
       area={area}
+      explicit={!!entity || values.length > 0}
       navigate={(next) => {
         const query = new URLSearchParams(params);
         query.set('area', next);

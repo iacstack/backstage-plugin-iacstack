@@ -1,6 +1,6 @@
 {
   "name": "@iacstack/backstage-plugin-iacstack",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "description": "IaC Stack fleet, operations and Golden Paths for the new Backstage frontend",
   "license": "Apache-2.0",
   "repository": {
@@ -23,7 +23,8 @@
     "@backstage/plugin-catalog-react": "^4.1.0",
     "@backstage/catalog-model": "^1.7.0",
     "@backstage/core-plugin-api": "^1.13.1",
-    "lucide-react": "^0.577.0"
+    "lucide-react": "^0.577.0",
+    "re2js": "^2.13.0"
   },
   "peerDependencies": {
     "react": "^18.2.0 || ^19.0.0",

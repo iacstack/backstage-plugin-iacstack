@@ -46,12 +46,12 @@ export const binding = z
   .strict();
 const meta = {
   title,
-  description,
-  category: slug,
-  technology: slug,
-  domain: slug,
-  owner: slug,
-  tags: z.array(slug).max(10),
+  description: description.optional(),
+  category: slug.optional(),
+  technology: slug.optional(),
+  domain: slug.optional(),
+  owner: slug.optional(),
+  tags: z.array(slug).max(10).optional(),
 };
 const pin = ref
   .extend({
@@ -67,12 +67,6 @@ const pin = ref
 export type Pin = z.infer<typeof pin>;
 const unique = (xs: unknown[]) => new Set(xs).size === xs.length;
 const reserved = new Set([
-  'owner',
-  'environment',
-  'service',
-  'namespace',
-  'cluster',
-  'team',
   'identity',
   'destination',
   'workflow',
@@ -132,7 +126,7 @@ export const entitlement = z
 function check(value: unknown): asserts value {
   requireThat(value, 400, 'InvalidDefinition');
 }
-const literal = z.union([
+export const literal = z.union([
   z.boolean(),
   z.number().int().safe(),
   z
@@ -223,16 +217,42 @@ export const schema = z
     }
   });
 export type Schema = z.infer<typeof schema>;
-const base = { ...meta, id: slug, version, apiVersion: z.literal('portal.iacstack.io/v1alpha2') };
+export const contextKey = name.refine(
+  (k) => !/(?:password|secret|credential|token|auth|private_key|_ref$)/.test(k),
+);
+const pattern = z
+  .string()
+  .min(1)
+  .max(128)
+  .regex(/^(?:[a-z0-9-]|\{(?:instance|id|node|context\.[a-z][a-z0-9_]{0,31})\})+$/);
+const displayPattern = z
+  .string()
+  .min(1)
+  .max(128)
+  .regex(/^(?:[A-Za-z0-9_. -]|\{(?:instance|id|node|context\.[a-z][a-z0-9_]{0,31})\})+$/);
+const base = {
+  ...meta,
+  namePattern: pattern.optional(),
+  displayPattern: displayPattern.optional(),
+  id: slug,
+  version,
+  apiVersion: z.literal('portal.iacstack.io/v1alpha2'),
+};
 export const offering = z
-  .object({ ...base, kind: z.literal('Offering'), source: binding, schema })
+  .object({
+    ...base,
+    kind: z.literal('Offering'),
+    source: binding,
+    schema,
+    contexts: z.record(name, contextKey).optional(),
+  })
   .strict();
 export type Offering = z.infer<typeof offering>;
 const parameter = z.union([
   z.object({ fixed: literal }).strict(),
   z.object({ expose: z.literal(true) }).strict(),
   z.object({ shared: name }).strict(),
-  z.object({ context: z.enum(['owner', 'environment', 'service']) }).strict(),
+  z.object({ context: contextKey }).strict(),
   z.object({ useDefault: z.literal(true) }).strict(),
 ]);
 const node = z
@@ -294,6 +314,8 @@ export function checkedYaml(raw: string) {
   return definition.parse(js);
 }
 export function checkBinding(source: Offering, policy: z.infer<typeof registry>) {
+  for (const key of Object.keys(source.contexts ?? {}))
+    check(Object.hasOwn(source.schema.properties, key) && !key.endsWith('_ref'));
   check(policy.bindings.some((v) => JSON.stringify(v) === JSON.stringify(source.source)));
   for (const [key, p] of Object.entries(source.schema.properties)) {
     if (key.endsWith('_ref'))
@@ -338,7 +360,9 @@ export function validateGraph(bp: Blueprint, modules: Map<string, Offering>) {
     for (const [k, p] of Object.entries(fields)) {
       const b = n.parameters[k];
       check(b && Object.hasOwn(n.parameters, k));
-      if ('context' in b) check(p.type === 'string' && !k.endsWith('_ref'));
+      const bound = o.contexts?.[k];
+      if (bound) check('context' in b && b.context === bound);
+      if ('context' in b) check(!k.endsWith('_ref'));
       if ('fixed' in b) check(fits(p, b.fixed));
       if ('useDefault' in b) check(p.default !== undefined || !o.schema.required.includes(k));
       if ('shared' in b) {

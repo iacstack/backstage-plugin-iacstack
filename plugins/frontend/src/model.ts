@@ -39,7 +39,24 @@ export const areaNames = {
   review: 'Change Review',
 } as const;
 export type Area = keyof typeof areaNames;
+export type Library = {
+  id: string;
+  mode: 'design' | 'consume';
+  repository?: string;
+  branch?: string;
+  contextKeys?: string[];
+  destinations?: {
+    id: string;
+    cluster: string;
+    namespace: string;
+    root: string;
+    repository: string;
+    branch: string;
+  }[];
+};
 export type Fleet = {
+  area?: Area;
+  catalogs?: Library[];
   areas?: Area[];
   groups: (Group & { status: string; rows?: Row[] })[];
   observedAt: string;

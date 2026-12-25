@@ -31,6 +31,7 @@ export async function trustedActions(scopes: Scope[], integrations: object) {
       mockServices.rootLogger.factory(),
       mockServices.logger.factory(),
       mockServices.auth.factory(),
+      mockServices.userInfo.factory(),
       mockServices.permissions.factory({ result: AuthorizeResult.ALLOW }),
       mockServices.rootConfig.factory({
         data: {

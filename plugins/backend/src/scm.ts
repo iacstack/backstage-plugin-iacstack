@@ -34,7 +34,13 @@ type Context = Pick<
   ActionContext<Record<string, never>>,
   'createTemporaryDirectory' | 'task' | 'getInitiatorCredentials' | 'signal' | 'isDryRun'
 >;
-export type Repository = (s: Scope, ctx?: Context) => Promise<Review>;
+export type RepoScope = Pick<Scope, 'catalog'> & {
+  cluster?: string;
+  namespace?: string;
+  root?: string;
+  purpose?: 'design' | 'consume';
+};
+export type Repository = (s: RepoScope, ctx?: Context) => Promise<Review>;
 
 export function unavailable(g: Catalog) {
   if (g.provider === 'azure')
@@ -54,13 +60,16 @@ function blueprintPath(path: string) {
   );
 }
 // Recheck generated paths before any provider request or workspace write.
-function validateChange(scope: Scope, change: Change) {
+function validateChange(scope: RepoScope, change: Change) {
   const paths = change.files.map((f) => f.path);
   const expected = new Set<string>();
-  if (paths.length === 1 && blueprintPath(paths[0])) expected.add(paths[0]);
-  else
+  if (paths.length === 1 && blueprintPath(paths[0])) {
+    permit(scope.purpose !== 'consume');
+    expected.add(paths[0]);
+  } else
     for (const path of paths) {
-      const root = ['infra', scope.cluster, scope.namespace, ''].join('/');
+      permit(scope.purpose !== 'design' && scope.cluster && scope.namespace);
+      const root = [scope.root ?? 'infra', scope.cluster, scope.namespace, ''].join('/');
       const name = path.slice(root.length).replace(/\.(?:json|yaml)$/, '');
       permit(
         path.startsWith(root) &&
@@ -176,7 +185,7 @@ export function repository(config: Config): Repository {
     const { owner, repository: repo, branch } = g;
     const project = owner + '/' + repo;
     const manifestPath = (name: string) =>
-      ['infra', s.cluster, s.namespace, label.parse(name) + '.yaml'].join('/');
+      [s.root ?? 'infra', s.cluster, s.namespace, label.parse(name) + '.yaml'].join('/');
     const root = 'https://' + host + '/' + project;
     const repoUrl = host + '?owner=' + owner + '&repo=' + repo;
     permit(integrations.byHost(host)?.type === provider);

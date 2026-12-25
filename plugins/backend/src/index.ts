@@ -5,7 +5,8 @@ import {
   type PermissionsService,
 } from '@backstage/backend-plugin-api';
 import { AuthorizeResult } from '@backstage/plugin-permission-common';
-import { access, permissions, settings, Verb } from './access';
+import { session, readSettings, verifiedOwnership } from './libraries';
+import { permissions, Verb } from './access';
 import { Failure } from './contract';
 import { router } from './router';
 import { repository } from './scm';
@@ -40,7 +41,7 @@ export default createBackendPlugin({
       },
       async init({ http, auth, userInfo, config, policy, registry, auditor }) {
         registry.addPermissions(permissions);
-        const scopes = settings.parse(config.get('iacstack.scopes'));
+        const configAccess = readSettings(config);
         http.use(
           router(
             async (req) => {
@@ -53,13 +54,8 @@ export default createBackendPlugin({
               if (credentials.principal.actor || user === 'user:default/guest')
                 throw new Failure(403, 'Forbidden');
               const info = await userInfo.getUserInfo(credentials).catch(() => undefined);
-              const ownership = new Set(
-                info?.userEntityRef === user ? info.ownershipEntityRefs : [],
-              );
-              return {
-                user,
-                access: access(scopes, user, await allowed(policy, credentials), ownership),
-              };
+              const ownership = verifiedOwnership(configAccess, user, info);
+              return session(configAccess, user, await allowed(policy, credentials), ownership);
             },
             repository(config),
             auditor,

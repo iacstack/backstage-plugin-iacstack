@@ -45,7 +45,16 @@ import {
 } from './commands';
 import { readRetry, receipt } from './retry';
 import { goldenInput } from './blueprint';
-import { authorizeCatalog, catalogPreview, details, search, simulate } from './catalog';
+import { describe, Session, selectLibrary } from './libraries';
+import {
+  libraryPreview,
+  libraryView,
+  authorizeCatalog,
+  catalogPreview,
+  details,
+  search,
+  simulate,
+} from './catalog';
 import { offer, preview, form, destination } from './golden';
 import type { Repository } from './scm';
 import { unavailable } from './scm';
@@ -163,17 +172,27 @@ export async function inventory(a: Access, area: Area = 'operations') {
     };
   }
 }
-async function fleet(scopes: Access[], requested: unknown) {
-  const area = z.enum(areas).default('operations').parse(requested);
-  const visible = scopes.filter((a) => permitsArea(a, area));
-  permit(visible.length);
+async function fleet(p: Session, requested: unknown) {
+  const scopes = p.access,
+    catalogs = (p.libraries ?? []).map(describe);
+  const keyOf = (mode: string) => (mode === 'design' ? 'studio' : 'catalog');
+  const allowedAreas = areas.filter(
+    (key) => scopes.some((a) => permitsArea(a, key)) || catalogs.some((c) => keyOf(c.mode) === key),
+  );
+  const area = z.enum(areas).optional().parse(requested) ?? allowedAreas[0];
+  permit(area && allowedAreas.includes(area));
+  const selected = catalogs.filter((c) => keyOf(c.mode) === area);
+  // Central browsing needs no cluster list or token. Keep older destinations separate.
+  const visible = selected.length ? [] : scopes.filter((a) => permitsArea(a, area));
   const groups = [];
   for (let i = 0; i < visible.length; i += 4)
     groups.push(...(await Promise.all(visible.slice(i, i + 4).map((a) => inventory(a, area)))));
   return {
     observedAt: new Date().toISOString(),
     groups,
-    areas: areas.filter((key) => scopes.some((a) => permitsArea(a, key))),
+    areas: allowedAreas,
+    area,
+    catalogs: selected,
   };
 }
 export async function retryView(
@@ -395,7 +414,7 @@ const params = z.object({
     'commands',
   ]),
 });
-type Principal = { user: string; access: Access[] };
+type Principal = Session;
 export function router(
   authenticate: (req: Request) => Promise<Principal>,
   repo: Repository,
@@ -453,7 +472,21 @@ export function router(
   }
   r.get(
     '/v1/fleet',
-    route((p, req) => fleet(p.access, req.query.area)),
+    route((p, req) => fleet(p, req.query.area)),
+  );
+  r.get(
+    '/v1/libraries/:id/:view',
+    route(async (p, req) => {
+      const grant = selectLibrary(p, req.params.id);
+      const a = libraryView(grant);
+      if (req.params.view === 'search') return search(a, req.query);
+      if (req.params.view === 'bindings') {
+        permit(a.allowed('design'));
+        return { bindings: grant.config.registry.bindings };
+      }
+      valid(req.params.view === 'details');
+      return details(a, req.query, await repo(a.scope));
+    }),
   );
   r.get(
     '/v1/catalog/:cluster/:ns/:view',
@@ -478,6 +511,10 @@ export function router(
     '/v1/catalog/:action',
     route(async (p, req) => {
       valid(req.is('application/json') && req.get('x-iacstack-action') === 'confirm');
+      if (req.body && Object.hasOwn(req.body, 'catalog')) {
+        valid(['preview', 'simulate'].includes(req.params.action));
+        return libraryPreview(p, req.body, repo, req.params.action === 'simulate');
+      }
       const a = p.access.find(
         (v) => v.scope.cluster === req.body.cluster && v.scope.namespace === req.body.namespace,
       );
