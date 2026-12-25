@@ -1,3 +1,4 @@
+import { eligible, nativeOptions } from './commands';
 import { checkedJson } from './offering';
 import { trace } from './trace';
 import { policyReport } from './evidence';
@@ -13,6 +14,7 @@ import {
   client,
   compatible,
   runtime as discover,
+  checkResource,
   list,
   permit,
   resources,
@@ -27,6 +29,7 @@ import {
   dns,
   label,
   requestView,
+  checkView,
   slotView,
   metadata,
   stackSchema,
@@ -280,14 +283,15 @@ export async function retryView(
 async function detail(c: Client, s: Stack, execution: unknown) {
   const name = s.metadata.name;
   const version = await discover(c);
-  const runtime = version === controllerVersion;
-  const caps = runtime ? capabilities(s) : undefined;
+  const native = version === 'v0.8.0';
+  const runtime = version === controllerVersion || native;
+  const caps = native ? s.status.capabilities : runtime ? capabilities(s) : undefined;
   const enabled =
     !!caps &&
     !s.metadata.deletionTimestamp &&
     !s.spec.lifecycle?.destroy &&
     !s.spec.suspend &&
-    !!target(c, s) &&
+    !!target(c, s, version) &&
     ['Continuous', 'OnDemand'].includes(summary(s).mode);
   let choices,
     canReconcile = false,
@@ -304,18 +308,24 @@ async function detail(c: Client, s: Stack, execution: unknown) {
     if (
       c.allowed('requests') &&
       c.allowed('run') &&
+      eligible(c, s, version, 'run') &&
       (await authorized(c, 'create', resources.run)) &&
       (await authorized(c, 'get', resources.run))
     ) {
       try {
-        choices = options(c, s);
+        choices = native ? nativeOptions(c, s) : options(c, s);
       } catch {
         /* incomplete target inventory */
       }
     }
-    if (c.allowed('reconcile') && slot && 'version' in slot) {
+    if (
+      eligible(c, s, version, 'reconcile') &&
+      c.allowed('reconcile') &&
+      slot &&
+      'version' in slot
+    ) {
       try {
-        runSpec(c, s, {});
+        runSpec(c, s, {}, version);
         canReconcile = await authorized(c, 'patch', resources.slot, name);
       } catch {
         /* base target is outside the grant */
@@ -323,7 +333,8 @@ async function detail(c: Client, s: Stack, execution: unknown) {
     }
     if (c.argo && c.allowed('execution') && c.allowed('artifact') && c.allowed('review')) {
       try {
-        managed = c.scope.artifacts.includes(currentGate(s).artifact);
+        managed =
+          eligible(c, s, version, 'review') && c.scope.artifacts.includes(currentGate(s).artifact);
       } catch {
         /* no eligible gate */
       }
@@ -369,10 +380,21 @@ async function detail(c: Client, s: Stack, execution: unknown) {
     history: c.allowed('history') && c.allowed('execution'),
     choices,
     canReconcile,
+    canCheck: !!(
+      enabled &&
+      eligible(c, s, version, 'check') &&
+      c.allowed('requests') &&
+      c.allowed('check') &&
+      (await discover(c, true)) === version &&
+      (await authorized(c, 'create', checkResource)) &&
+      (await authorized(c, 'get', checkResource)) &&
+      (await authorized(c, 'list', checkResource))
+    ),
     retry: await retryView(c, s, execution, version),
     managed,
     canDecide:
       managed &&
+      eligible(c, s, version, 'decide') &&
       c.allowed('decide') &&
       (await authorized(c, 'create', resources.approval)) &&
       (await authorized(c, 'get', resources.approval)),
@@ -390,6 +412,20 @@ async function records(c: Client, s: Stack) {
       return [];
     }
   });
+  const checks: NonNullable<ReturnType<typeof checkView>>[] = [];
+  if (c.allowed('check')) {
+    try {
+      permit(await authorized(c, 'list', checkResource));
+      const page = await list(c.call, c.base + checkResource);
+      result.partial ||= page.partial;
+      for (const item of page.items) {
+        const view = checkView(s, item);
+        if (view) checks.push(view);
+      }
+    } catch {
+      result.partial = true;
+    }
+  }
   let decisions;
   if (c.allowed('review')) {
     try {
@@ -422,7 +458,7 @@ async function records(c: Client, s: Stack) {
       result.partial = true;
     }
   }
-  return { requests, decisions, partial: result.partial };
+  return { requests: [...requests, ...checks], decisions, partial: result.partial };
 }
 const params = z.object({
   cluster: label,
@@ -667,8 +703,7 @@ export function router(
         case 'history':
           return history(c, s);
         case 'review':
-          permit(target(c, s));
-          supported(await compatible(c));
+          permit(eligible(c, s, await discover(c), 'review'));
           return review(c, s, currentGate(s));
         case 'steps':
           return steps(c, s, dns.parse(req.query.workflow));

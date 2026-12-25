@@ -164,7 +164,11 @@ function Requests({ call, base, tick }: { call: Call; base: string; tick: number
               .sort((a, b) => (b.created ?? '').localeCompare(a.created ?? ''))
               .map((r) => (
                 <section key={r.uid} className="ia-step">
-                  <Badge value={r.phase} /> <b>{r.name}</b> · {r.reason ?? 'Awaiting observation'}
+                  <Badge value={r.phase} />{' '}
+                  <b>
+                    {r.kind ?? 'Run'} {r.name}
+                  </b>{' '}
+                  · {r.reason ?? 'Awaiting observation'}
                   <p>
                     Created {time(r.created)} · Accepted {time(r.accepted)} · Started{' '}
                     {time(r.started)} · Finished {time(r.finished)}
@@ -290,7 +294,9 @@ function Actions({
                 'Reuse the frozen inputs of this attempt.',
               ].join('\n')
             : JSON.stringify(body.overrides ?? body.slot ?? body.planID),
-          'Submit one request for controller evaluation? This can cause an infrastructure change.',
+          body.action === 'check'
+            ? 'Request one isolated inspection without provider writes?'
+            : 'Submit one request for controller evaluation? This can cause an infrastructure change.',
         ].join('\n'),
       )
     )
@@ -310,6 +316,7 @@ function Actions({
       report(
         'Submitted ' +
           (r.name ?? 'sequence ' + r.sequence) +
+          (r.uid ? ' · UID ' + r.uid : '') +
           '. Watch Requests and Execution for acceptance and outcome.',
       );
       newKey(crypto.randomUUID());
@@ -329,6 +336,17 @@ function Actions({
       <div role="status">{receipt && tracked.data ? '' : message}</div>
       {tab === 'Requests' && (
         <>
+          <h3>Read-only inspection</h3>
+          {d.canCheck ? (
+            <button disabled={busy} onClick={() => submit({ action: 'check', key: keyId })}>
+              Request check
+            </button>
+          ) : (
+            <p>
+              Check unavailable. A verified checker, current target and separate permission are
+              required.
+            </p>
+          )}
           <h3>Reconcile slot</h3>
           <p>
             {slot?.state ?? 'Unavailable'} · Sequence {slot?.sequence ?? '—'} · Last accepted{' '}
@@ -359,7 +377,9 @@ function Actions({
                   >
                     <option value="">Choose…</option>
                     {list.map((v) => (
-                      <option key={v}>{v}</option>
+                      <option key={JSON.stringify(v)} value={JSON.stringify(v)}>
+                        {JSON.stringify(v)}
+                      </option>
                     ))}
                   </select>
                 </label>
@@ -367,7 +387,15 @@ function Actions({
               <button
                 className="primary"
                 disabled={busy || Object.keys(d.choices).some((k) => !values[k])}
-                onClick={() => submit({ action: 'run', key: keyId, overrides: values })}
+                onClick={() =>
+                  submit({
+                    action: 'run',
+                    key: keyId,
+                    overrides: Object.fromEntries(
+                      Object.entries(values).map(([k, v]) => [k, JSON.parse(v)]),
+                    ),
+                  })
+                }
               >
                 Submit run
               </button>

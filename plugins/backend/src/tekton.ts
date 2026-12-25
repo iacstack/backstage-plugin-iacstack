@@ -45,7 +45,15 @@ const child = z.object({
   status: z.object({
     conditions: z.array(z.object({ type: z.string(), status: z.string() })).default([]),
     podName: dns.optional(),
-    steps: z.array(z.object({ container: label.optional() })).default([]),
+    steps: z
+      .array(
+        z.object({
+          container: label.optional(),
+          terminated: z.object({ exitCode: z.number().int() }).optional(),
+        }),
+      )
+      .max(64)
+      .default([]),
     startTime: z.string().datetime().optional(),
     completionTime: z.string().datetime().optional(),
   }),
@@ -132,27 +140,54 @@ export async function tasksFor(c: Client, s: Stack, uid: string) {
     const st = task.status,
       conditions = st.conditions.filter((v) => v.type === 'Succeeded');
     requireThat(conditions.length <= 1);
-    const value = conditions[0]?.status,
-      container = st.steps.length === 1 ? st.steps[0].container : undefined;
-    items.push({
-      id: t.uid,
-      name: r.pipelineTaskName,
-      type: r.kind,
-      phase: value === 'True' ? 'Succeeded' : value === 'False' ? 'Failed' : 'Unknown',
-      started: st.startTime,
-      finished: st.completionTime,
-      logs: !!(
-        !custom &&
-        st.podName &&
-        container?.startsWith('step-') &&
-        c.allowed('logs') &&
-        c.scope.publishedLogs.includes(r.pipelineTaskName)
-      ),
-      meta: t,
-      pod: st.podName,
-      container,
-    });
+    const value = conditions[0]?.status;
+    const split = !custom && st.steps.length > 1;
+    const containers = new Set<string>();
+    for (const step of split ? st.steps : [st.steps[0]]) {
+      const container = step?.container;
+      if (split) {
+        requireThat(container?.startsWith('step-') && !containers.has(container));
+        containers.add(container!);
+      }
+      const id = split
+        ? 'step-' +
+          createHash('sha256')
+            .update(t.uid + '\n' + container)
+            .digest('hex')
+            .slice(0, 40)
+        : t.uid;
+      const phase = split
+        ? step?.terminated
+          ? step.terminated.exitCode === 0
+            ? 'Succeeded'
+            : 'Failed'
+          : 'Unknown'
+        : value === 'True'
+          ? 'Succeeded'
+          : value === 'False'
+            ? 'Failed'
+            : 'Unknown';
+      items.push({
+        id,
+        name: split ? r.pipelineTaskName + '.' + container : r.pipelineTaskName,
+        type: r.kind,
+        phase,
+        started: st.startTime,
+        finished: st.completionTime,
+        logs: !!(
+          !custom &&
+          st.podName &&
+          container?.startsWith('step-') &&
+          c.allowed('logs') &&
+          c.scope.publishedLogs.includes(r.pipelineTaskName)
+        ),
+        meta: t,
+        pod: st.podName,
+        container,
+      });
+    }
   }
+  requireThat(new Set(items.map((x) => x.id)).size === items.length);
   return items;
 }
 export async function taskLog(c: Client, s: Stack, uid: string, node: string) {
@@ -185,6 +220,11 @@ export async function taskLog(c: Client, s: Stack, uid: string, node: string) {
   );
   requireThat((await read()) === before);
   const after = (await tasksFor(c, s, uid)).find((v) => v.id === node);
-  requireThat(after?.logs && after.container === t.container && after.pod === t.pod);
+  requireThat(
+    after?.logs &&
+      after.meta.uid === t.meta.uid &&
+      after.container === t.container &&
+      after.pod === t.pod,
+  );
   return result;
 }

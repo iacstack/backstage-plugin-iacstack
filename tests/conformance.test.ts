@@ -143,6 +143,15 @@ test('Tekton task, step and log are scoped to one parent, child and pod', async 
   } as unknown as Client;
   assert.equal((await steps(c, s, 'w'))[0].phase, 'Failed');
   assert.equal((await evidence(c, s, 'w', 'task')).content, 'Notification unavailable');
+  task.status.steps.push({ container: 'step-prepare' });
+  const split = await steps(c, s, 'w');
+  assert.equal(split.length, 2);
+  assert.equal(split[0].name, 'notify.step-post');
+  assert.equal((await evidence(c, s, 'w', split[0].id)).content, 'Notification unavailable');
+  await assert.rejects(evidence(c, s, 'w', 'task'));
+  task.status.steps.push({ container: 'step-post' });
+  await assert.rejects(steps(c, s, 'w'));
+  task.status.steps.pop();
   task.metadata.uid = 'replaced';
   await assert.rejects(steps(c, s, 'w'));
 });
@@ -185,4 +194,44 @@ test('drift observation requires matching closed receipt and fresh coverage', ()
   assert.equal(observedDrift(s, at + 3600000), 'Unknown');
   s.status.check = { phase: 'Reserved' };
   assert.equal(observedDrift(s, at), 'Unknown');
+});
+
+import { checkView, stackRef } from '../plugins/backend/src/contract';
+test('check history requires a matching stack, receipt and confirmed closure', () => {
+  const item = {
+    apiVersion: stack.apiVersion,
+    kind: 'IaCStackCheckRequest',
+    metadata: { ...stack.metadata, name: 'inspect', uid: 'ticket' },
+    spec: { operation: 'Check', stackRef: stackRef(stack) },
+    status: {
+      phase: 'Succeeded',
+      reason: 'ChangesDetected',
+      eventID: 'e'.repeat(64),
+      observedGeneration: stack.metadata.generation,
+      finishedAt: '2026-10-25T10:00:00Z',
+      workflow: 'inspect',
+      namespace: 'lab',
+      workflowUID: 'native',
+      closure: 'Confirmed',
+    },
+  };
+  assert.equal(checkView(stack, item)?.phase, 'Succeeded');
+  for (const status of [
+    { eventID: '' },
+    { observedGeneration: 0 },
+    { closure: 'Unknown' },
+    { workflowUID: undefined },
+  ]) {
+    assert.equal(
+      checkView(stack, { ...item, status: { ...item.status, ...status } })?.phase,
+      'Unknown',
+    );
+  }
+  assert.equal(
+    checkView(stack, {
+      ...item,
+      spec: { ...item.spec, stackRef: { ...stackRef(stack), uid: 'different' } },
+    }),
+    undefined,
+  );
 });

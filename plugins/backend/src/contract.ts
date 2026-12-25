@@ -607,3 +607,62 @@ export function requestView(s: Stack, item: unknown) {
       : {}),
   };
 }
+
+const checkSchema = z.object({
+  apiVersion: z.literal(apiVersion),
+  kind: z.literal('IaCStackCheckRequest'),
+  metadata,
+  spec: z.object({ operation: z.literal('Check'), stackRef: runSchema.shape.spec.shape.stackRef }),
+  status: z
+    .object({
+      phase: z.string().optional(),
+      reason: z.string().optional(),
+      closure: z.string().optional(),
+      eventID: z.string().optional(),
+      observedGeneration: z.number().optional(),
+      acceptedAt: timestamp.optional(),
+      finishedAt: timestamp.optional(),
+      namespace: label.optional(),
+      workflow: dns.optional(),
+      workflowUID: id.optional(),
+    })
+    .optional(),
+});
+
+export function checkView(s: Stack, item: unknown) {
+  const {
+    metadata: m,
+    spec: { stackRef: r },
+    status: t,
+  } = checkSchema.parse(item);
+  if (
+    m.namespace !== s.metadata.namespace ||
+    r.uid !== s.metadata.uid ||
+    r.name !== s.metadata.name
+  )
+    return;
+  const base = { name: m.name, uid: m.uid, created: m.creationTimestamp, kind: 'Check' as const };
+  if (!t?.phase) return { ...base, phase: 'Pending', observed: false };
+  const complete =
+    t.closure === 'Confirmed' && !!t.finishedAt && !!t.namespace && !!t.workflow && !!t.workflowUID;
+  const valid =
+    t.observedGeneration === m.generation &&
+    /^[0-9a-f]{64}$/.test(t.eventID ?? '') &&
+    (['Running', 'Waiting', 'Blocked', 'Rejected'].includes(t.phase) ||
+      (complete &&
+        (t.phase === 'Failed' ||
+          (t.phase === 'Succeeded' && ['ChangesDetected', 'NoChanges'].includes(t.reason ?? '')))));
+  if (!valid) return { ...base, phase: 'Unknown', observed: false };
+  return {
+    ...base,
+    observed: true,
+    phase: t.phase,
+    reason: code(t.reason),
+    accepted: t.acceptedAt,
+    finished: t.finishedAt,
+    workflow:
+      t.workflowUID && t.workflow && t.namespace
+        ? { namespace: t.namespace, name: t.workflow, uid: t.workflowUID }
+        : undefined,
+  };
+}

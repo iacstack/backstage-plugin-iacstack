@@ -113,6 +113,7 @@ export type Retry = {
   record?: RetryRecord;
 };
 export type Detail = {
+  canCheck?: boolean;
   trace?: boolean;
   policyReport?: boolean;
   retry?: Retry;
@@ -127,7 +128,7 @@ export type Detail = {
     check: boolean;
     retry: boolean;
   };
-  choices?: Record<string, string[]>;
+  choices?: Record<string, unknown[]>;
   canReconcile: boolean;
   canDecide: boolean;
   managed: boolean;
@@ -167,6 +168,7 @@ export type Review = {
 export type Records = {
   partial: boolean;
   requests: {
+    kind?: 'Check';
     uid: string;
     name: string;
     phase: string;
@@ -190,6 +192,7 @@ export function retained(attempts: Attempt[], records?: Records) {
   const history = attempts.slice();
   for (const r of records?.requests ?? []) {
     if (
+      r.kind !== 'Check' &&
       r.workflow?.uid &&
       r.workflow.namespace &&
       r.workflow.name &&
