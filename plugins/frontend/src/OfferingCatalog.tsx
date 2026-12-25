@@ -17,9 +17,9 @@ import { Call, Group } from './model.js';
 import { useRead } from './Portal.js';
 import { Review } from './GoldenPaths.js';
 
-type Value = string | number | boolean;
+type Value = string | number | boolean | Value[] | { [key: string]: Value };
 type Property = {
-  type: 'string' | 'integer' | 'boolean';
+  type: 'string' | 'integer' | 'boolean' | 'array' | 'object';
   title?: string;
   description?: string;
   enum?: Value[];
@@ -73,6 +73,13 @@ type Base = Meta & {
   version: string;
 };
 type Offering = Base & {
+  wireProfile?: 'native-json-v1';
+  lifecycle?: { deletionPolicy: 'Retain' };
+  reconciliation?: {
+    mode: 'OnDemand' | 'Continuous';
+    driftCheckMode?: 'ReadOnly' | 'Reconcile';
+    driftCheckInterval?: string;
+  };
   kind: 'Offering';
   contexts?: Record<string, string>;
   source: Source;
@@ -162,7 +169,7 @@ function Input({
           </option>
           {choices.map((v, i) => (
             <option key={i} value={i}>
-              {String(v)}
+              {typeof v === 'object' ? JSON.stringify(v) : String(v)}
             </option>
           ))}
         </select>
@@ -216,6 +223,8 @@ export function VersionBadges({ status }: { status: Detail['lifecycle'] }) {
   );
 }
 function fits(p: Property, v: Value) {
+  if (p.type === 'array' || p.type === 'object')
+    return !!p.enum?.some((x) => JSON.stringify(x) === JSON.stringify(v));
   if (p.enum && !p.enum.includes(v)) return false;
   if (p.type === 'boolean') return typeof v === 'boolean';
   if (p.type === 'integer')
@@ -735,6 +744,41 @@ function Designer({
       {d.kind === 'Offering' ? (
         <>
           <h4>Execution binding</h4>
+          <label>
+            First sync and drift policy
+            <select
+              value={d.reconciliation?.driftCheckMode ?? d.reconciliation?.mode ?? 'legacy'}
+              onChange={(e) => {
+                const v = e.target.value;
+                const next = { ...d };
+                if (v === 'legacy') {
+                  delete next.lifecycle;
+                  delete next.wireProfile;
+                  delete next.reconciliation;
+                  next.apiVersion = 'portal.iacstack.io/v1alpha2';
+                } else {
+                  next.apiVersion = 'portal.iacstack.io/v1alpha3';
+                  next.wireProfile = 'native-json-v1';
+                  next.lifecycle = { deletionPolicy: 'Retain' };
+                  next.reconciliation =
+                    v === 'OnDemand'
+                      ? { mode: 'OnDemand' }
+                      : v === 'Reconcile' || v === 'ReadOnly'
+                        ? { mode: 'Continuous', driftCheckMode: v, driftCheckInterval: '6h' }
+                        : { mode: 'Continuous' };
+                }
+                set(next);
+              }}
+            >
+              <option value="legacy">Legacy text</option>
+              <option value="OnDemand">OnDemand · register only</option>
+              <option value="Continuous">Continuous · first sync can write</option>
+              <option value="ReadOnly">Continuous · first sync can write, inspect every 6h</option>
+              <option value="Reconcile">
+                Continuous · first sync can write, governed repair every 6h
+              </option>
+            </select>
+          </label>
           <p>
             Choose a platform-approved source. Changes require Git review and a new catalog pin.
           </p>

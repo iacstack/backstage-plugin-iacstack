@@ -18,9 +18,25 @@ const context = z
   .record(contextKey, literal)
   .refine((c) => Object.keys(c).length <= 64)
   .default({});
+const sha256 = z.string().regex(/^[a-f0-9]{64}$/);
+export const nativeRuntime = z
+  .object({
+    bundle: z.literal('4c62eccfcdbca44203a382d88a0aa4dbacabc3c3e5b5434443d802139d753c8c'),
+    revision: sha256,
+    controller: sha256,
+    runner: sha256,
+    crds: sha256,
+    readersVerified: z.literal(true),
+    engines: z.array(z.enum(['argo', 'tekton'])).min(1),
+    offerings: z.array(sha256).min(1),
+    overrideOfferings: z.array(sha256).optional(),
+    checker: z.boolean(),
+  })
+  .strict();
 const destination = git
   .extend({
     id: slug,
+    nativeRuntime: nativeRuntime.optional(),
     cluster: label,
     namespace: label,
     root: z
@@ -56,7 +72,13 @@ const library = z
     const host = c.module.split('/')[2];
     return (
       (host === c.source.host || host === 'github.com') &&
-      c.registry.bindings.every((b) => b.repository === c.module) &&
+      c.registry.bindings.every(
+        (b) =>
+          b.repository === c.module ||
+          (!!b.release &&
+            (b.engine === 'argo' || b.engine === 'tekton') &&
+            [c.source.host, 'github.com'].includes(b.repository.split('/')[2])),
+      ) &&
       unique(c.destinations.map((d) => d.id)) &&
       unique(c.destinations.map((d) => d.cluster + '/' + d.namespace)) &&
       unique(c.grants.map((g) => g.subject)) &&
@@ -168,7 +190,15 @@ export function targetOf(a: LibraryAccess, id?: string) {
       ? authorized[0]
       : authorized.find((t) => t.id === id);
   permit(target);
-  const { cluster, namespace, context: fields, root, id: key, ...git } = target;
+  const {
+    cluster,
+    namespace,
+    context: fields,
+    root,
+    id: key,
+    nativeRuntime: runtime,
+    ...git
+  } = target;
   permit(Object.keys(grant.context).every((k) => !Object.hasOwn(fields, k)));
   const values = { ...fields, ...grant.context };
   for (const k of Object.keys(values))
@@ -180,5 +210,5 @@ export function targetOf(a: LibraryAccess, id?: string) {
     root,
     purpose: 'consume',
   };
-  return { scope, key, values };
+  return { scope, key, values, runtime };
 }

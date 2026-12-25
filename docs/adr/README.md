@@ -16,3 +16,5 @@ Retrospective records documented on **2026-12-24**. The decision's status descri
 | [0010](0010-independent-catalog.md) | Independent Git catalogs and typed input boundary | Proposed |
 
 For new architecture-affecting work, read relevant records and contracts during design. Create a Proposed record for a significant choice, obtain maintainer approval before marking Accepted, and verify adherence during qualification and documentation review. Keep implementation and promotion evidence separate. Preserve accepted history; when a decision changes, add a successor and link it from the superseded record instead of silently rewriting it. Do not include credentials, private evidence, or private approval records here.
+
+- [ADR 0011 · native-offerings-and-runtime-matrix](0011-native-offerings-and-runtime-matrix.md) · Accepted

@@ -1,0 +1,148 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { join } from 'node:path';
+import { canonical, validMap } from '../plugins/backend/src/native';
+import { stackSchema } from '../plugins/backend/src/contract';
+
+test('pinned v1 inputs, canonical bytes and case inventory', () => {
+  const root = join(import.meta.dirname, '..', 'conformance');
+  const lock = JSON.parse(readFileSync(join(root, 'lock.json'), 'utf8'));
+  assert.equal(lock.controller, '998e81bf152a6547951e86f1a42435c0e1dc8f71');
+  const files = new Set<string>();
+  function load(file: string, sha: string) {
+    assert.ok(!files.has(file));
+    files.add(file);
+    const bytes = readFileSync(join(root, 'v1', file));
+    assert.equal(createHash('sha256').update(bytes).digest('hex'), sha);
+    return JSON.parse(bytes.toString('utf8'));
+  }
+  load('manifest.schema.json', lock.schema);
+  const manifest = load('manifest.json', lock.manifest);
+  assert.equal(manifest.schema, 'iacstack-conformance/v1');
+  for (const c of manifest.cases) {
+    const input = load(c.input, c.inputSHA256),
+      expected = load(c.expected, c.expectedSHA256);
+    if (c.proof !== 'offline') continue;
+    assert.equal(validMap(input, c.operation === 'overrides'), expected.observation, c.input);
+    if (expected.observation) assert.equal(canonical(input), expected.canonical);
+  }
+  const entries = readdirSync(join(root, 'v1'), { recursive: true, withFileTypes: true });
+  assert.equal(entries.filter((e) => e.isFile()).length, files.size);
+});
+test('typed snapshots remain typed and missing inputs default to an object', () => {
+  const inputs = {
+    label: '007',
+    enabled: false,
+    replicas: 0,
+    ports: [443, 8443],
+    tags: { team: 'payments' },
+  };
+  const base = {
+    apiVersion: 'iacstack.io/v1alpha1',
+    kind: 'IaCStack',
+    metadata: { name: 'web', namespace: 'lab', uid: 'a', resourceVersion: '1', generation: 1 },
+    spec: { sourceRef: { repository: 'lab', path: 'web' } },
+  };
+  assert.deepEqual(stackSchema.parse(base).spec.inputs, {});
+  const live = {
+    ...base,
+    spec: { ...base.spec, inputs, allowedOverrides: { enabled: { enum: [false, true] } } },
+  };
+  assert.deepEqual(stackSchema.parse(live).spec.inputs, inputs);
+  assert.equal(
+    stackSchema.safeParse({ ...live, spec: { ...live.spec, inputs: { x: null } } }).success,
+    false,
+  );
+});
+
+import { steps, evidence } from '../plugins/backend/src/evidence';
+import type { Client } from '../plugins/backend/src/access';
+import { stack } from './evidence-fixture';
+test('Tekton task, step and log are scoped to one parent, child and pod', async () => {
+  const s = structuredClone(stack);
+  const spec = { tasks: [{ name: 'notify' }] };
+  const x = s.status.execution!;
+  x.sequence = 1;
+  x.integration = {
+    namespace: 'ops',
+    engine: 'tekton',
+    kind: 'PipelineRun',
+    apiVersion: 'tekton.dev/v1',
+    serviceAccountName: 'runner',
+    sha256: createHash('sha256').update(canonical(spec)).digest('hex'),
+  };
+  const owned = (kind: string, name: string, uid: string) => [
+    { apiVersion: 'tekton.dev/v1', kind, name, uid, controller: true },
+  ];
+  const parent = {
+    apiVersion: 'tekton.dev/v1',
+    kind: 'PipelineRun',
+    metadata: {
+      namespace: 'ops',
+      uid: 'w',
+      name: 'wf',
+      annotations: {
+        'iacstack.io/stack': 'agent',
+        'iacstack.io/namespace': 'ops',
+        'iacstack.io/uid': 's',
+      },
+    },
+    spec: { pipelineSpec: spec, taskRunTemplate: { serviceAccountName: 'runner' } },
+    status: {
+      childReferences: [
+        {
+          kind: 'TaskRun',
+          name: 'notify-1',
+          uid: 'task',
+          pipelineTaskName: 'notify',
+          apiVersion: 'tekton.dev/v1',
+        },
+      ],
+    },
+  };
+  const task = {
+    apiVersion: 'tekton.dev/v1',
+    kind: 'TaskRun',
+    metadata: {
+      namespace: 'ops',
+      uid: 'task',
+      name: 'notify-1',
+      ownerReferences: owned('PipelineRun', 'wf', 'w'),
+      labels: { 'tekton.dev/pipelineTask': 'notify' },
+    },
+    spec: { serviceAccountName: 'runner' },
+    status: {
+      conditions: [{ type: 'Succeeded', status: 'False' }],
+      podName: 'pod',
+      steps: [{ container: 'step-post' }],
+    },
+  };
+  const pod = {
+    apiVersion: 'v1',
+    kind: 'Pod',
+    metadata: {
+      namespace: 'ops',
+      name: 'pod',
+      uid: 'pod-id',
+      ownerReferences: owned('TaskRun', 'notify-1', 'task'),
+    },
+    spec: { containers: [{ name: 'step-post' }] },
+  };
+  const c = {
+    allowed: () => true,
+    scope: { namespace: 'ops', workflowNamespaces: ['ops'], publishedLogs: ['notify'] },
+    call: async (path: string) => {
+      if (path.endsWith('/wf')) return parent;
+      if (path.endsWith('/notify-1')) return task;
+      if (path.endsWith('/pod')) return pod;
+      if (path.includes('/log?container=step-post&')) return 'Notification unavailable';
+      throw new Error('unexpected path');
+    },
+  } as unknown as Client;
+  assert.equal((await steps(c, s, 'w'))[0].phase, 'Failed');
+  assert.equal((await evidence(c, s, 'w', 'task')).content, 'Notification unavailable');
+  task.metadata.uid = 'replaced';
+  await assert.rejects(steps(c, s, 'w'));
+});

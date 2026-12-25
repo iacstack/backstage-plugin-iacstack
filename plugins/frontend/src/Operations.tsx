@@ -580,6 +580,19 @@ export function Operations(props: Props) {
 export function Governance({ row: r, managed }: { row: Row; managed: boolean }) {
   return (
     <div className="ia-governance">
+      {r.controls && (
+        <div>
+          <h3>Execution controls</h3>
+          <dl>
+            {Object.entries(r.controls).map(([key, value]) => (
+              <div key={key}>
+                <dt>{key}</dt>
+                <dd>{value}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      )}
       <div>
         <h3>Human review</h3>
         <Badge value={r.approval} />

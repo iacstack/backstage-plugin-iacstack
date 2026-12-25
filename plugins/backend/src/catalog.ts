@@ -13,6 +13,8 @@ import {
 } from './access';
 import { apiVersion, digest, hash, label, requireThat } from './contract';
 import { encodeV1Alpha1 } from './wire';
+import { canonical, protectedKey, validMap } from './native';
+import type { nativeRuntime } from './libraries';
 import { LibraryAccess, Session, selectLibrary, sourceOf, targetOf } from './libraries';
 import type { RepoScope } from './scm';
 import { openProposal, publishFiles } from './gitops';
@@ -64,6 +66,7 @@ const actions = z.discriminatedUnion('mode', [
     .strict(),
 ]);
 type CatalogAccess = {
+  runtime?: z.infer<typeof nativeRuntime>;
   scope: RepoScope & { team?: string; environment?: string };
   grant: Pick<Access['grant'], 'user' | 'catalogVersions'>;
   allowed: Access['allowed'];
@@ -212,7 +215,7 @@ async function resolve(a: CatalogAccess, def: Definition, scm: Read) {
   const catalog = a.scope.catalog?.registry;
   permit(catalog);
   const checkSource = (o: Offering) => {
-    permit(o.source.repository === a.scope.catalog?.module);
+    permit(o.source.repository === a.scope.catalog?.module || ('wireProfile' in o && a.library));
     checkBinding(o, catalog);
   };
   const modules = new Map<string, Offering>(),
@@ -317,8 +320,10 @@ export async function details(a: CatalogAccess, raw: unknown, scm: Read) {
       : {}),
   };
 }
-function file(name: string, path: string, obj: unknown) {
-  const content = stringify(obj, { lineWidth: 0 });
+function file(name: string, path: string, obj: unknown, native = false) {
+  const content = native
+    ? stringify(obj, { lineWidth: 0, defaultStringType: 'QUOTE_DOUBLE', defaultKeyType: 'PLAIN' })
+    : stringify(obj, { lineWidth: 0 });
   valid(Buffer.byteLength(content) <= 32768);
   return { name, path, content };
 }
@@ -398,11 +403,48 @@ export function render(a: CatalogAccess, r: Resolution, params: Order) {
       inputs[key] = v;
     }
     const source = n.module.source;
+    if ('wireProfile' in n.module) {
+      const o = n.module;
+      valid(validMap(inputs));
+      for (const [key, rule] of Object.entries(o.allowedOverrides ?? {})) {
+        const prop = o.schema.properties[key];
+        valid(
+          !!prop &&
+            Object.hasOwn(inputs, key) &&
+            !protectedKey.test(key) &&
+            !key.endsWith('_ref') &&
+            !Object.hasOwn(o.contexts ?? {}, key),
+        );
+        valid(rule.enum.every((value) => fits(prop, value) && validMap({ [key]: value }, true)));
+        const choices = new Set(rule.enum.map(canonical));
+        valid(choices.size === rule.enum.length && choices.has(canonical(inputs[key])));
+      }
+      if (a.library?.grant.mode !== 'design') {
+        const runtime = a.runtime;
+        const pin = r.pins.find((p) => keyOf(p) === keyOf(o));
+        permit(
+          a.library &&
+            runtime &&
+            pin &&
+            runtime.offerings.includes(pin.digest) &&
+            (!o.allowedOverrides || runtime.overrideOfferings?.includes(pin.digest)) &&
+            runtime.engines.includes(o.source.engine),
+        );
+        if ('driftCheckMode' in o.reconciliation && o.reconciliation.driftCheckMode === 'ReadOnly')
+          permit(runtime.checker);
+      }
+    }
     const spec = {
       sourceRef: { repository: source.repository, path: source.path, version: source.revision },
       workflowRef: { name: source.workflow },
       lifecycle: { deletionPolicy: 'Retain' },
-      inputs: encodeV1Alpha1(inputs),
+      ...('wireProfile' in n.module
+        ? {
+            reconciliation: n.module.reconciliation,
+            inputs,
+            ...(n.module.allowedOverrides ? { allowedOverrides: n.module.allowedOverrides } : {}),
+          }
+        : { inputs: encodeV1Alpha1(inputs) }),
       ...(n.dependsOn.length ? { dependsOn: n.dependsOn.map((d) => ({ name: stack(d) })) } : {}),
     };
     const metadata = {
@@ -423,12 +465,17 @@ export function render(a: CatalogAccess, r: Resolution, params: Order) {
         'portal.iacstack.io/catalog-kind': r.def.kind,
       },
     };
-    return file(name, [s.root ?? 'infra', s.cluster, s.namespace, name + '.yaml'].join('/'), {
-      apiVersion,
-      kind: 'IaCStack',
-      metadata,
-      spec,
-    });
+    return file(
+      name,
+      [s.root ?? 'infra', s.cluster, s.namespace, name + '.yaml'].join('/'),
+      {
+        apiVersion,
+        kind: 'IaCStack',
+        metadata,
+        spec,
+      },
+      'wireProfile' in n.module,
+    );
   });
   valid(Object.keys(values).every((k) => used.has(k)));
   return files;
@@ -514,6 +561,7 @@ async function previewChecked(
   const destination =
     (g.host ?? 'github.com') + '/' + g.owner + '/' + g.repository + '@' + g.branch;
   const stamp = hash([
+    ...(a.runtime ? [a.runtime] : []),
     a.grant.user,
     g.provider,
     ...(a.library
@@ -607,6 +655,7 @@ export async function libraryPreview(
     ? {
         ...view,
         context: target.values,
+        runtime: target.runtime,
         scope: {
           ...view.scope,
           cluster: scope.cluster,

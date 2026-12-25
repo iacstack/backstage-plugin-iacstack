@@ -184,8 +184,9 @@ export function Review({
           key,
           preview: (await call(
             ('definition' in payload &&
-              (payload.definition as { apiVersion: string }).apiVersion ===
-                'portal.iacstack.io/v1alpha2') ||
+              ['portal.iacstack.io/v1alpha2', 'portal.iacstack.io/v1alpha3'].includes(
+                (payload.definition as { apiVersion: string }).apiVersion,
+              )) ||
               'ref' in payload
               ? 'catalog/preview'
               : 'golden/preview',

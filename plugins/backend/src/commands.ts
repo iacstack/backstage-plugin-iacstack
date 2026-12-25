@@ -1,9 +1,11 @@
+import { protectedKey } from './native';
 import { RE2JS } from 're2js';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import {
   Stack,
   capabilities,
+  boundReview,
   stackRef,
   summary,
   hash,
@@ -101,8 +103,6 @@ function matches(rule: Stack['spec']['allowedOverrides'][string], value: string)
     return false;
   }
 }
-const protectedKey =
-  /credential|password|secret|token|approval|authorization|access_key|private_key|api_key|backend|state_key|statekey|workflow|serviceaccount|service_account|namespace|policy|revision|source|destroy|command|script|shell|tf_args|constructor|prototype/i;
 export function target(c: Client, s: Stack, runner = controllerVersion) {
   return c.grant.targets.find(
     (t) =>
@@ -118,6 +118,7 @@ export function options(c: Client, s: Stack, runner = controllerVersion) {
   // Closed inventory. Include every overridable input, even for a no-override run.
   for (const [k, rule] of Object.entries(s.spec.allowedOverrides)) {
     permit(!protectedKey.test(k) && Object.hasOwn(t.values, k) && Object.hasOwn(s.spec.inputs, k));
+    permit(typeof s.spec.inputs[k] === 'string');
     values[k] = t.values[k].filter((v) => matches(rule, v));
     permit(values[k].length);
   }
@@ -133,7 +134,7 @@ export function runSpec(c: Client, s: Stack, overrides: Record<string, string>) 
   for (const k of keys) permit(Object.hasOwn(allowed, k));
   for (const [k, choices] of Object.entries(allowed)) {
     const value = Object.hasOwn(overrides, k) ? overrides[k] : s.spec.inputs[k];
-    permit(choices.includes(value));
+    permit(typeof value === 'string' && choices.includes(value));
   }
   return { stackRef: stackRef(s), ...(keys.length ? { runtimeOverrides: overrides } : {}) };
 }
@@ -166,7 +167,7 @@ export function currentGate(s: Stack) {
       i.namespace === m.namespace &&
       i.stack === m.name &&
       i.operation === 'apply' &&
-      i.generation === m.generation &&
+      boundReview(s) &&
       i.revisionAnnotation === stackRef(s).revisionAnnotation &&
       g.workflow === x.workflow &&
       g.intentHash === x.intentHash &&

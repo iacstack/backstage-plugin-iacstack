@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { canonical, inputValue, InputValue } from './native';
 import { RE2JS } from 're2js';
 import { parseDocument } from 'yaml';
 import { createHash } from 'node:crypto';
@@ -42,6 +43,16 @@ export const binding = z
       .regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,47}$/)
       .refine((s) => !/^latest$/i.test(s))
       .optional(),
+  })
+  .strict();
+const nativeBinding = binding
+  .extend({
+    path: z
+      .string()
+      .max(160)
+      .regex(/^[a-z0-9][a-z0-9_-]*(?:\/[a-z0-9][a-z0-9_-]*)*$/),
+    release: binding.shape.release.unwrap(),
+    engine: z.enum(['argo', 'tekton']),
   })
   .strict();
 const meta = {
@@ -96,7 +107,7 @@ const opaque = z.string().regex(/^[a-z0-9][a-z0-9-]{0,61}#[A-Za-z0-9_-]{1,32}$/)
 export const registry = z
   .object({
     entries: z.array(pin).max(5000),
-    bindings: z.array(binding).max(5000),
+    bindings: z.array(z.union([binding, nativeBinding])).max(5000),
     secretRefs: z
       .array(
         z
@@ -141,9 +152,39 @@ export const literal = z.union([
         !/^(?:AKIA|ASIA|gh[pousr]_|glpat-|Bearer |-----BEGIN)/i.test(s),
     ),
 ]);
-export type Literal = z.infer<typeof literal>;
+export type Literal = InputValue;
+function safeCollection(v: InputValue): boolean {
+  if (Array.isArray(v)) return v.every(safeCollection);
+  if (typeof v === 'object')
+    return Object.entries(v).every(
+      ([k, x]) =>
+        name.safeParse(k).success &&
+        !/passw|credential|secret|token|private_?key|access_?key|api_?key|auth|pem|certificate|_ref$/.test(
+          k,
+        ) &&
+        safeCollection(x),
+    );
+  return literal.safeParse(v).success;
+}
+const collection = inputValue.refine((v) => typeof v === 'object' && safeCollection(v));
+const collectionProp = z
+  .object({
+    type: z.enum(['array', 'object']),
+    default: z.never().optional(),
+    title: title.optional(),
+    description: description.optional(),
+    enum: z
+      .array(collection)
+      .min(1)
+      .max(32)
+      .refine((xs) => unique(xs.map(canonical))),
+  })
+  .strict();
+
 export const inputKey = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,25}\.[a-z][a-z0-9_]{0,31}$/);
-export const values = z.record(inputKey, literal).refine((m) => Object.keys(m).length <= 256);
+export const values = z
+  .record(inputKey, z.union([literal, collection]))
+  .refine((m) => Object.keys(m).length <= 256);
 const prop = z
   .object({
     type: z.enum(['string', 'integer', 'boolean']),
@@ -156,7 +197,14 @@ const prop = z
     maximum: z.number().int().safe().optional(),
   })
   .strict();
-export type Property = z.infer<typeof prop>;
+export type Property =
+  | z.infer<typeof prop>
+  | (z.infer<typeof collectionProp> & {
+      default?: never;
+      pattern?: never;
+      minimum?: never;
+      maximum?: never;
+    });
 
 function validPattern(rule: string, value?: string) {
   if (!rule.startsWith('^') || !rule.endsWith('$') || /[{}()|]|\\[1-9]|\[\[:/.test(rule))
@@ -169,7 +217,13 @@ function validPattern(rule: string, value?: string) {
   }
 }
 export function fits(p: Property, v: Literal) {
-  if (p.enum && !p.enum.includes(v)) return false;
+  if (p.type === 'array' || p.type === 'object')
+    return (
+      typeof v === 'object' &&
+      Array.isArray(v) === (p.type === 'array') &&
+      p.enum.some((x) => canonical(x) === canonical(v))
+    );
+  if (typeof v === 'object' || (p.enum && !p.enum.some((x) => x === v))) return false;
   if (p.type === 'boolean') return typeof v === 'boolean';
   if (p.type === 'integer')
     return (
@@ -216,7 +270,29 @@ export const schema = z
         fail();
     }
   });
-export type Schema = z.infer<typeof schema>;
+const nativeSchema = z
+  .object({
+    type: z.literal('object'),
+    properties: z.record(name, z.union([prop, collectionProp])),
+    required: z.array(name).max(32).refine(unique),
+    additionalProperties: z.literal(false),
+    title: title.optional(),
+    description: description.optional(),
+  })
+  .strict()
+  .refine((s) => {
+    const properties = Object.fromEntries(
+      Object.entries(s.properties).map(([k, p]) => [
+        k,
+        p.type === 'object' || p.type === 'array' ? { type: 'boolean' } : p,
+      ]),
+    );
+    return (
+      schema.safeParse({ ...s, properties }).success &&
+      Object.values(s.properties).every((p) => p.enum?.every((v) => fits(p, v)) ?? true)
+    );
+  });
+export type Schema = z.infer<typeof schema> | z.infer<typeof nativeSchema>;
 export const contextKey = name.refine(
   (k) => !/(?:password|secret|credential|token|auth|private_key|_ref$)/.test(k),
 );
@@ -238,7 +314,7 @@ const base = {
   version,
   apiVersion: z.literal('portal.iacstack.io/v1alpha2'),
 };
-export const offering = z
+const legacyOffering = z
   .object({
     ...base,
     kind: z.literal('Offering'),
@@ -247,6 +323,31 @@ export const offering = z
     contexts: z.record(name, contextKey).optional(),
   })
   .strict();
+const operational = z.union([
+  z.object({ mode: z.literal('OnDemand') }).strict(),
+  z.object({ mode: z.literal('Continuous') }).strict(),
+  z
+    .object({
+      mode: z.literal('Continuous'),
+      driftCheckMode: z.enum(['ReadOnly', 'Reconcile']),
+      driftCheckInterval: z.string().regex(/^[1-9][0-9]{0,4}[smh]$/),
+    })
+    .strict(),
+]);
+const nativeOffering = legacyOffering
+  .extend({
+    apiVersion: z.literal('portal.iacstack.io/v1alpha3'),
+    source: nativeBinding,
+    schema: nativeSchema,
+    wireProfile: z.literal('native-json-v1'),
+    allowedOverrides: z
+      .record(name, z.object({ enum: z.array(inputValue).min(1).max(16) }).strict())
+      .optional(),
+    reconciliation: operational,
+    lifecycle: z.object({ deletionPolicy: z.literal('Retain') }).strict(),
+  })
+  .strict();
+export const offering = z.union([legacyOffering, nativeOffering]);
 export type Offering = z.infer<typeof offering>;
 const parameter = z.union([
   z.object({ fixed: literal }).strict(),
@@ -271,8 +372,14 @@ export const blueprintV2 = z
     stacks: z.array(node).min(1).max(12),
   })
   .strict();
-export type Blueprint = z.infer<typeof blueprintV2>;
-export const definition = z.discriminatedUnion('kind', [offering, blueprintV2]);
+export type Blueprint = z.infer<typeof blueprintV2> | z.infer<typeof blueprintV3>;
+const blueprintV3 = blueprintV2
+  .extend({ apiVersion: z.literal('portal.iacstack.io/v1alpha3') })
+  .strict();
+export const definition = z.union([
+  z.discriminatedUnion('kind', [legacyOffering, blueprintV2]),
+  z.discriminatedUnion('kind', [nativeOffering, blueprintV3]),
+]);
 export type Definition = z.infer<typeof definition>;
 export function checkKeys(value: unknown, depth = 0) {
   check(depth <= 18);
@@ -355,6 +462,15 @@ export function validateGraph(bp: Blueprint, modules: Map<string, Offering>) {
     check(n.dependsOn.every((k) => pending.has(k)));
     const o = modules.get(keyOf(n.offering));
     check(o);
+    if ('wireProfile' in o) check(bp.apiVersion === 'portal.iacstack.io/v1alpha3');
+    for (const dep of n.dependsOn) {
+      const node = pending.get(dep);
+      check(node);
+      const upstream = modules.get(keyOf(node.offering));
+      check(
+        upstream && (!('wireProfile' in upstream) || upstream.reconciliation.mode !== 'OnDemand'),
+      );
+    }
     const fields = o.schema.properties;
     check(Object.keys(n.parameters).length === Object.keys(fields).length);
     for (const [k, p] of Object.entries(fields)) {

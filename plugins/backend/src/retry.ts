@@ -105,7 +105,12 @@ export function retrySpec(s: Stack, raw: unknown, allowed: Record<string, string
   // Authorize the original effective target. Never fall back to today's
   // defaults or accept override data from the browser for a retry.
   for (const [key, choices] of Object.entries(allowed)) {
-    permit(i.inputs && Object.hasOwn(i.inputs, key) && choices.includes(i.inputs[key]));
+    permit(
+      i.inputs &&
+        Object.hasOwn(i.inputs, key) &&
+        typeof i.inputs[key] === 'string' &&
+        choices.includes(i.inputs[key]),
+    );
   }
   const snap = Object.fromEntries(fields.map((k) => [k, run[k] ?? null]));
   return schema.parse({

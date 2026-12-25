@@ -28,6 +28,7 @@ import {
   label,
   requestView,
   slotView,
+  metadata,
   stackSchema,
   summary,
   requireThat,
@@ -135,10 +136,26 @@ export async function inventory(a: Access, area: Area = 'operations') {
       scope.golden = undefined;
       scope.templates = undefined;
     }
+    const incompatible: Array<{ name: string; uid: string; generation: number }> = [];
     const rows = page.items.flatMap((item) => {
       const parsed = stackSchema.safeParse(item);
       if (!parsed.success || parsed.data.metadata.namespace !== namespace) {
         page.partial = true;
+        const identity = z
+          .object({
+            apiVersion: z.literal('iacstack.io/v1alpha1'),
+            kind: z.literal('IaCStack'),
+            metadata,
+          })
+          .safeParse(item);
+        if (
+          area === 'operations' &&
+          identity.success &&
+          identity.data.metadata.namespace === namespace
+        ) {
+          const { name, uid, generation } = identity.data.metadata;
+          incompatible.push({ name, uid, generation });
+        }
         return [];
       }
       const s = parsed.data;
@@ -157,11 +174,23 @@ export async function inventory(a: Access, area: Area = 'operations') {
     return {
       ...scope,
       status: page.partial ? 'Partial' : 'Connected',
-      rows: rows.map(({ deps, ...r }) => ({
-        ...r,
-        dependencies: deps?.filter((d) => known.has(d)),
-        unresolved: deps?.some((d) => !known.has(d)),
-      })),
+      rows: [
+        ...incompatible.map((m) => ({
+          ...scope,
+          ...m,
+          detail: false,
+          state: 'unknown',
+          reason: 'IncompatibleContract',
+          condition: 'Unknown',
+          drift: 'Unknown',
+          policy: 'Unknown',
+        })),
+        ...rows.map(({ deps, ...r }) => ({
+          ...r,
+          dependencies: deps?.filter((d) => known.has(d)),
+          unresolved: deps?.some((d) => !known.has(d)),
+        })),
+      ],
     };
   } catch (e) {
     return {

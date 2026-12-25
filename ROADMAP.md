@@ -1,6 +1,6 @@
 # IaC Stack for Backstage roadmap
 
-These milestones describe plugin scope without committing to release dates. Dynamic cross-stack output bindings remain the sole v0.3.0 item. Features that depend on other products stay unavailable until the relevant contracts and runtime versions are verified.
+These milestones describe plugin scope without committing to release dates. v0.3.0 targets Controller 0.8 compatibility. Dynamic cross-stack output bindings remain deferred without a target release. Features that depend on other products stay unavailable until the relevant contracts and runtime versions are verified.
 
 ## v0.2.6 · Development
 
@@ -66,7 +66,7 @@ For example, when two offerings declare compatible integer fields, bind a single
 
 Keep `secretRef` as an opaque, platform-approved reference carried in a string field with a separate binding policy. Authorize the reference for every consuming target. The plugin never retrieves the secret. Reject plaintext secrets and keep them out of forms, Git, logs and action output.
 
-All v0.2.0 shared parameters are known before rendering. Use `dependsOn` for execution order. Values produced during execution belong to the v0.3.0 plan below.
+All v0.2.0 shared parameters are known before rendering. Use `dependsOn` for execution order. Values produced during execution belong to a future design.
 
 ### Example · Linux Web Server
 
@@ -244,7 +244,7 @@ After both npm packages are actually public, verify install from a clean support
 
 **Impact and option for David.** Operators comparing status JSON with the portal can verify the UID but cannot use that field to confirm the attempt. The portal already reads the authoritative API. Document this difference or consider an optional attempt number in CLI JSON for direct comparisons. Preserve absent versus zero and check existing consumers before changing the output schema. No controller, CRD or CLI change is required for this release.
 
-## v0.3.0 · Dynamic cross-stack output bindings
+## Deferred · Dynamic cross-stack output bindings
 
 **Sole planned item.** Let an author declare a reference from a consumer input to a producer output available after apply. For example, `nginx.host ← ec2.private_ip` requests the private address produced by the EC2 stack. The blueprint keeps the dependency on EC2. Preview and Git show the reviewed reference while the value is still unknown.
 

@@ -9,6 +9,7 @@ export interface Group {
   templates?: string[];
 }
 export interface Row extends Group {
+  controls?: Record<string, string>;
   detail?: boolean;
   name: string;
   uid: string;

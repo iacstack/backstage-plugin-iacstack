@@ -466,3 +466,100 @@ test('documented overlay and HTTP entry point work without a cluster and reject 
   assert.equal((await get('catalog/preview', { ...order, destination: 'orders' })).status, 403);
   assert.equal((await get('catalog/preview', order)).status, 200);
 });
+
+test('native destination pins gate typed YAML, source and independent submission', async () => {
+  const { repo, files, writes } = lab();
+  const def = {
+    ...offering,
+    version: 'v2',
+    apiVersion: 'portal.iacstack.io/v1alpha3',
+    wireProfile: 'native-json-v1',
+    allowedOverrides: { enabled: { enum: [false, true] } },
+    source: {
+      ...source,
+      repository: 'https://github.com/example/playbooks',
+      path: 'playbooks/nginx',
+      release: 'v1',
+      engine: 'argo',
+    },
+    schema: {
+      ...empty,
+      properties: {
+        enabled: { type: 'boolean' },
+        label: { type: 'string' },
+        replicas: { type: 'integer' },
+        tags: { type: 'object', enum: [{ team: 'payments' }] },
+        ports: { type: 'array', enum: [[443, 8443]] },
+      },
+    },
+    contexts: {},
+    lifecycle: { deletionPolicy: 'Retain' },
+    reconciliation: { mode: 'Continuous', driftCheckInterval: '6h', driftCheckMode: 'ReadOnly' },
+  } as Definition;
+  const ref = refOf(def);
+  files.set(pathFor(def), stringify(def));
+  const pin = { ...ref, title: def.title, commit: 'b'.repeat(40) };
+  const runtime = {
+    revision: 'b'.repeat(64),
+    controller: 'a'.repeat(64),
+    runner: 'c'.repeat(64),
+    crds: 'd'.repeat(64),
+    bundle: '4c62eccfcdbca44203a382d88a0aa4dbacabc3c3e5b5434443d802139d753c8c',
+    readersVerified: true,
+    engines: ['argo'],
+    checker: true,
+    offerings: [ref.digest],
+    overrideOfferings: [ref.digest],
+  };
+  const cfg = catalogs[0];
+  const access = (enabled: boolean) => {
+    const settings = readSettings(
+      new ConfigReader({
+        iacstack: {
+          catalogs: [
+            {
+              ...cfg,
+              registry: { entries: [pin], bindings: [def.kind === 'Offering' && def.source] },
+              destinations: cfg.destinations.map((d) =>
+                enabled ? { ...d, nativeRuntime: runtime } : d,
+              ),
+            },
+          ],
+        },
+      }),
+    );
+    return session(
+      settings,
+      'user:default/payment',
+      new Set(['consume']),
+      new Set(['group:default/payment']),
+    );
+  };
+  const inputs = {
+    enabled: false,
+    label: '007',
+    replicas: 0,
+    tags: { team: 'payments' },
+    ports: [443, 8443],
+  };
+  const payload = {
+    ...order,
+    ref,
+    values: Object.fromEntries(Object.entries(inputs).map(([k, v]) => ['instance.' + k, v])),
+  };
+  await assert.rejects(preview(access(false), payload, repo));
+  const reviewed = await preview(access(true), payload, repo);
+  const stack = parse(reviewed.files[0].content);
+  assert.deepEqual(stack.spec.inputs, inputs);
+  assert.deepEqual(stack.spec.allowedOverrides, def.allowedOverrides);
+  assert.equal(stack.spec.sourceRef.version, source.revision);
+  assert.equal(stack.spec.reconciliation.driftCheckMode, 'ReadOnly');
+  assert.equal(stack.spec.wireProfile, undefined);
+  await libraryPreview(access(true), payload, repo, false, { stamp: reviewed.stamp, task: 'one' });
+  assert.deepEqual(writes, ['payment-infra']);
+  runtime.overrideOfferings = [];
+  await assert.rejects(preview(access(true), payload, repo));
+  runtime.overrideOfferings = [ref.digest];
+  runtime.checker = false;
+  await assert.rejects(preview(access(true), payload, repo));
+});

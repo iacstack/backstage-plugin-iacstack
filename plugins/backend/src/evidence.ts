@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { tasksFor, taskLog } from './tekton';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import {
@@ -158,6 +159,7 @@ export async function history(c: Client, s: Stack) {
 export async function workflow(c: Client, s: Stack, uid: string) {
   permit(c.allowed('execution'));
   const x = s.status.execution;
+  supported(x?.workflowUID !== uid || !x.integration?.engine || x.integration.engine === 'argo');
   const ref =
     x?.workflowUID === uid
       ? { namespace: x.integration?.namespace, name: x.workflow }
@@ -173,6 +175,22 @@ export async function workflow(c: Client, s: Stack, uid: string) {
   return w;
 }
 export async function steps(c: Client, s: Stack, uid: string) {
+  if (
+    s.status.execution?.workflowUID === uid &&
+    s.status.execution?.integration?.engine === 'tekton'
+  ) {
+    const tasks = await tasksFor(c, s, uid);
+    return tasks.map(({ id, name, type, phase, started, finished, logs }) => ({
+      id,
+      name,
+      type,
+      phase,
+      started,
+      finished,
+      logs,
+      artifacts: [],
+    }));
+  }
   const w = await workflow(c, s, uid);
   return Object.entries(w.status.nodes ?? {})
     .filter(([id, n]) => id === n.id)
@@ -244,6 +262,15 @@ const pod = z.object({
   }),
 });
 export async function evidence(c: Client, s: Stack, uid: string, id: string, name?: string) {
+  if (
+    s.status.execution?.workflowUID === uid &&
+    s.status.execution?.integration?.engine === 'tekton'
+  ) {
+    supported(!name);
+    const content = safeText(await taskLog(c, s, uid, id));
+    supported(Buffer.byteLength(content) <= 49152);
+    return { content, truncated: false };
+  }
   const w = await workflow(c, s, uid),
     m = w.metadata,
     n = w.status.nodes?.[id];
@@ -304,9 +331,10 @@ export async function review(c: Client, s: Stack, g: Gate) {
   );
   permit(
     target &&
-      Object.entries(target.values).every(([key, allowed]) =>
-        allowed.includes(x?.intent?.inputs?.[key] ?? ''),
-      ),
+      Object.entries(target.values).every(([key, allowed]) => {
+        const value = x?.intent?.inputs?.[key];
+        return typeof value === 'string' && allowed.includes(value);
+      }),
   );
   supported(
     integration?.approvalRequest && integration.templateRef && integration.serviceAccountName,
