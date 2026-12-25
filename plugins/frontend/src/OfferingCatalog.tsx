@@ -74,6 +74,7 @@ type Base = Meta & {
 };
 type Offering = Base & {
   wireProfile?: 'native-json-v1';
+  allowedOverrides?: Record<string, { enum: Value[] }>;
   lifecycle?: { deletionPolicy: 'Retain' };
   reconciliation?: {
     mode: 'OnDemand' | 'Continuous';
@@ -95,6 +96,7 @@ type Form = {
     version: string;
     schema: Schema;
     dependsOn: string[];
+    reconciliation?: Offering['reconciliation'];
   }[];
 };
 type Detail = {
@@ -367,6 +369,21 @@ function OrderForm({
           <small>
             {n.dependsOn.length ? 'After ' + n.dependsOn.join(', ') : 'No dependencies'}
           </small>
+          {n.reconciliation && (
+            <p>
+              {n.reconciliation.mode === 'OnDemand'
+                ? 'Idle on registration. Only an individual request can start work.'
+                : 'Initial sync may write.'}
+              {n.reconciliation.driftCheckMode &&
+                ' ' +
+                  n.reconciliation.driftCheckMode +
+                  ' every ' +
+                  n.reconciliation.driftCheckInterval +
+                  '.'}
+              {n.reconciliation.driftCheckMode === 'Reconcile' &&
+                ' Check the repair window and review policy before submission.'}
+            </p>
+          )}
           {group(n.name, n.schema)}
         </div>
       ))}
@@ -408,7 +425,55 @@ function OrderForm({
     </section>
   );
 }
-function SchemaEditor({ schema, update }: { schema: Schema; update: (s: Schema) => void }) {
+function Choices({
+  values,
+  write,
+  kind,
+}: {
+  values?: Value[];
+  write: (values: Value[]) => void;
+  kind: Property['type'];
+}) {
+  const [text, set] = useState(JSON.stringify(values ?? []));
+  const [invalid, mark] = useState(false);
+  return (
+    <label>
+      Allowed {kind} values · JSON list
+      <textarea
+        value={text}
+        aria-invalid={invalid}
+        onChange={(e) => {
+          set(e.target.value);
+          try {
+            const v: unknown = JSON.parse(e.target.value);
+            if (
+              !Array.isArray(v) ||
+              !v.length ||
+              v.length > 16 ||
+              v.some((x) => !x || typeof x !== 'object' || (kind === 'array') !== Array.isArray(x))
+            )
+              throw Error();
+            write(v);
+            mark(false);
+          } catch {
+            mark(true);
+            write([]);
+          }
+        }}
+      />
+      {invalid && <span role="alert">Enter 1–16 matching JSON choices before preview.</span>}
+    </label>
+  );
+}
+function SchemaEditor({
+  schema,
+  update,
+  native = false,
+}: {
+  schema: Schema;
+  update: (s: Schema) => void;
+  native?: boolean;
+}) {
   const [draft, setDraft] = useState(''),
     [type, setType] = useState<Property['type']>('string');
   const names = Object.keys(schema.properties);
@@ -430,6 +495,12 @@ function SchemaEditor({ schema, update }: { schema: Schema; update: (s: Schema) 
             <option>string</option>
             <option>integer</option>
             <option>boolean</option>
+            {native && (
+              <>
+                <option>array</option>
+                <option>object</option>
+              </>
+            )}
           </select>
         </label>
         <button
@@ -509,34 +580,40 @@ function SchemaEditor({ schema, update }: { schema: Schema; update: (s: Schema) 
                   </label>
                 ))
               ) : null}
-              <label>
-                Allowed values · comma separated
-                <input
-                  defaultValue={p.enum?.join(', ') ?? ''}
-                  onChange={(e) =>
-                    write({
-                      enum: e.target.value
-                        ? e.target.value
-                            .split(',')
-                            .map((v) => v.trim())
-                            .map((v) =>
-                              p.type === 'integer' && /^-?\d+$/.test(v)
-                                ? Number(v)
-                                : p.type === 'boolean' && ['true', 'false'].includes(v)
-                                  ? v === 'true'
-                                  : v,
-                            )
-                        : undefined,
-                    })
-                  }
-                />
-              </label>
-              <Input
-                name={k + ' default'}
-                prop={{ ...p, title: undefined, default: undefined }}
-                value={p.default}
-                write={(v) => write({ default: v })}
-              />
+              {p.type === 'object' || p.type === 'array' ? (
+                <Choices kind={p.type} values={p.enum} write={(v) => write({ enum: v })} />
+              ) : (
+                <>
+                  <label>
+                    Allowed values · comma separated
+                    <input
+                      defaultValue={p.enum?.join(', ') ?? ''}
+                      onChange={(e) =>
+                        write({
+                          enum: e.target.value
+                            ? e.target.value
+                                .split(',')
+                                .map((v) => v.trim())
+                                .map((v) =>
+                                  p.type === 'integer' && /^-?\d+$/.test(v)
+                                    ? Number(v)
+                                    : p.type === 'boolean' && ['true', 'false'].includes(v)
+                                      ? v === 'true'
+                                      : v,
+                                )
+                            : undefined,
+                        })
+                      }
+                    />
+                  </label>
+                  <Input
+                    name={k + ' default'}
+                    prop={{ ...p, title: undefined, default: undefined }}
+                    value={p.default}
+                    write={(v) => write({ default: v })}
+                  />
+                </>
+              )}
             </div>
             <button
               onClick={() =>
@@ -610,6 +687,7 @@ function Designer({
                 ),
               },
               dependsOn: [],
+              reconciliation: d.reconciliation,
             },
           ],
         }
@@ -624,6 +702,7 @@ function Designer({
               offering: m.id,
               version: m.version,
               dependsOn: n.dependsOn,
+              reconciliation: m.reconciliation,
               schema: {
                 ...schema,
                 properties: Object.fromEntries(
@@ -752,6 +831,7 @@ function Designer({
                 const v = e.target.value;
                 const next = { ...d };
                 if (v === 'legacy') {
+                  delete next.allowedOverrides;
                   delete next.lifecycle;
                   delete next.wireProfile;
                   delete next.reconciliation;
@@ -764,21 +844,51 @@ function Designer({
                     v === 'OnDemand'
                       ? { mode: 'OnDemand' }
                       : v === 'Reconcile' || v === 'ReadOnly'
-                        ? { mode: 'Continuous', driftCheckMode: v, driftCheckInterval: '6h' }
+                        ? {
+                            mode: 'Continuous',
+                            driftCheckMode: v,
+                            driftCheckInterval: d.reconciliation?.driftCheckInterval ?? '6h',
+                          }
                         : { mode: 'Continuous' };
                 }
                 set(next);
               }}
             >
-              <option value="legacy">Legacy text</option>
+              <option value="legacy" disabled={!!d.wireProfile}>
+                Legacy text
+              </option>
               <option value="OnDemand">OnDemand · register only</option>
               <option value="Continuous">Continuous · first sync can write</option>
-              <option value="ReadOnly">Continuous · first sync can write, inspect every 6h</option>
+              <option value="ReadOnly">
+                Continuous · first sync can write, inspect on schedule
+              </option>
               <option value="Reconcile">
-                Continuous · first sync can write, governed repair every 6h
+                Continuous · first sync can write, governed repair on schedule
               </option>
             </select>
           </label>
+          {d.reconciliation?.driftCheckMode && (
+            <label>
+              Check interval (s, m or h)
+              <input
+                value={d.reconciliation.driftCheckInterval ?? ''}
+                onChange={(e) =>
+                  set({
+                    ...d,
+                    reconciliation: { ...d.reconciliation!, driftCheckInterval: e.target.value },
+                  })
+                }
+              />
+            </label>
+          )}
+          {d.wireProfile && (
+            <p>
+              {d.reconciliation?.mode === 'OnDemand'
+                ? 'Registration only. An individual request starts work.'
+                : 'First sync can write. Review and authorization depend on the pinned workflow.'}{' '}
+              Retain on deletion.
+            </p>
+          )}
           <p>
             Choose a platform-approved source. Changes require Git review and a new catalog pin.
           </p>
@@ -823,8 +933,34 @@ function Designer({
           <p>
             {d.source.repository} <code>{d.source.revision}</code>
           </p>
+          {d.wireProfile && (
+            <fieldset>
+              <legend>Expose enumerated inputs for individual requests</legend>
+              {Object.entries(d.schema.properties)
+                .filter(([k, v]) => v.enum?.length && !d.contexts?.[k])
+                .map(([k, p]) => (
+                  <label key={k}>
+                    <input
+                      type="checkbox"
+                      checked={!!d.allowedOverrides?.[k]}
+                      onChange={(e) => {
+                        const rules = { ...d.allowedOverrides };
+                        if (e.target.checked) rules[k] = { enum: p.enum! };
+                        else delete rules[k];
+                        set({
+                          ...d,
+                          allowedOverrides: Object.keys(rules).length ? rules : undefined,
+                        });
+                      }}
+                    />
+                    {k} · requires independent destination authorization
+                  </label>
+                ))}
+            </fieldset>
+          )}
           <h4>Parameters</h4>
           <SchemaEditor
+            native={!!d.wireProfile}
             schema={d.schema}
             update={(schema) =>
               set({
@@ -957,6 +1093,14 @@ function Designer({
                     <label key={k}>
                       <input
                         type="checkbox"
+                        disabled={
+                          !node.dependsOn.includes(k) &&
+                          d.stacks.some(
+                            (v) =>
+                              v.name === k &&
+                              modules[moduleKey(v.offering)]?.reconciliation?.mode === 'OnDemand',
+                          )
+                        }
                         checked={node.dependsOn.includes(k)}
                         onChange={(e) =>
                           change({
@@ -1383,7 +1527,13 @@ export function OfferingCatalog({
             dependsOn: [],
           });
         }
-        set({ ...draft, stacks: nodes });
+        set({
+          ...draft,
+          apiVersion: Object.values(items).some((o) => o.wireProfile)
+            ? 'portal.iacstack.io/v1alpha3'
+            : draft.apiVersion,
+          stacks: nodes,
+        });
         cache(items);
         select(false);
         return;

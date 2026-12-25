@@ -24,6 +24,7 @@ type Change = {
 };
 export type EvidenceRef = { number: number; head: string; task: string };
 export type Review = {
+  resolveRelease?(repository: string, release: string): Promise<string>;
   verify?(ref: EvidenceRef, merged: string): Promise<boolean>;
   manifest?(name: string, commit: string): Promise<string>;
   revision?(): Promise<string>;
@@ -218,6 +219,19 @@ export function repository(config: Config): Repository {
         return data.tree;
       };
       return {
+        async resolveRelease(repository, release) {
+          const u = new URL(repository);
+          permit(u.origin === 'https://' + host && u.protocol === 'https:');
+          const [, owner, repo] = u.pathname.split('/');
+          const source = { owner, repo };
+          const { data } = await api.rest.git.getRef({ ...source, ref: 'tags/' + release });
+          requireThat(data.ref === 'refs/tags/' + release);
+          if (data.object.type === 'commit') return sha.parse(data.object.sha);
+          requireThat(data.object.type === 'tag');
+          const tag = await api.rest.git.getTag({ ...source, tag_sha: sha.parse(data.object.sha) });
+          requireThat(tag.data.tag === release && tag.data.object.type === 'commit');
+          return sha.parse(tag.data.object.sha);
+        },
         async verify(r, merged) {
           const { data: p } = await api.rest.pulls.get({ ...target, pull_number: r.number });
           return (
@@ -401,6 +415,13 @@ export function repository(config: Config): Repository {
       return sha.parse(r.commit.id);
     };
     return {
+      async resolveRelease(repository, release) {
+        const u = new URL(repository);
+        permit(u.origin === 'https://' + host && u.protocol === 'https:');
+        const tag = await api.Tags.show(u.pathname.slice(1), release);
+        requireThat(tag.name === release);
+        return sha.parse(tag.commit.id);
+      },
       async verify(r, merged) {
         const mr = await api.MergeRequests.show(project, r.number);
         return (

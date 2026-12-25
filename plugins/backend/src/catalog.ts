@@ -302,6 +302,7 @@ export function formOf(r: Resolution) {
     offering: n.module.id,
     version: n.module.version,
     dependsOn: n.dependsOn,
+    ...('wireProfile' in n.module ? { reconciliation: n.module.reconciliation } : {}),
     schema: exposed(
       n.module.schema,
       Object.keys(n.parameters).filter((k) => 'expose' in n.parameters[k]),
@@ -554,6 +555,18 @@ async function previewChecked(
   } else {
     r = await reopen(a, input.ref, scm);
     files = render(a, r, input);
+  }
+  // Resolve only server-approved tuples. Re-run for every Scaffolder submission.
+  for (const module of r.modules.values()) {
+    if ('wireProfile' in module) {
+      supported(scm.resolveRelease);
+      const { repository, release, revision } = module.source;
+      requireThat(
+        (await scm.resolveRelease(repository, release)) === revision,
+        409,
+        'SourceRevisionChanged',
+      );
+    }
   }
   for (const pin of [...r.pins, ...(original?.pins ?? [])]) {
     requireThat(sha256(await scm.read(pathFor(pin), sourceRevision)) === pin.digest);

@@ -146,6 +146,7 @@ function lab() {
   const writes: string[] = [];
   const heads = { source: 'b'.repeat(40), target: 'c'.repeat(40) };
   const repo: Repository = async (scope) => ({
+    resolveRelease: async () => source.revision,
     revision: async () => (scope.purpose === 'design' ? heads.source : heads.target),
     read: async (file) => {
       assert.equal(scope.catalog?.repository, 'products');
@@ -557,9 +558,82 @@ test('native destination pins gate typed YAML, source and independent submission
   assert.equal(stack.spec.wireProfile, undefined);
   await libraryPreview(access(true), payload, repo, false, { stamp: reviewed.stamp, task: 'one' });
   assert.deepEqual(writes, ['payment-infra']);
+  const moved: Repository = async (scope) => ({
+    ...(await repo(scope)),
+    resolveRelease: async () => 'f'.repeat(40),
+  });
+  await assert.rejects(
+    libraryPreview(access(true), payload, moved, false, { stamp: reviewed.stamp, task: 'moved' }),
+  );
+  assert.deepEqual(writes, ['payment-infra']);
   runtime.overrideOfferings = [];
   await assert.rejects(preview(access(true), payload, repo));
   runtime.overrideOfferings = [ref.digest];
   runtime.checker = false;
   await assert.rejects(preview(access(true), payload, repo));
+});
+
+test('Studio reopens native pins, edits every profile and keeps earlier versions immutable', async () => {
+  const { repo, files } = lab();
+  const native = { ...source, engine: 'argo', release: 'v1' };
+  const def = {
+    ...offering,
+    version: 'v2',
+    apiVersion: 'portal.iacstack.io/v1alpha3',
+    wireProfile: 'native-json-v1',
+    source: native,
+    contexts: {},
+    schema: empty,
+    reconciliation: { mode: 'OnDemand' },
+    lifecycle: { deletionPolicy: 'Retain' },
+  } as Definition;
+  const ref = refOf(def);
+  files.set(pathFor(def), stringify(def));
+  const cfg = catalogs[0];
+  const settings = readSettings(
+    new ConfigReader({
+      iacstack: {
+        catalogs: [
+          {
+            ...cfg,
+            registry: {
+              bindings: [source, native],
+              entries: [
+                ...cfg.registry.entries,
+                { ...ref, title: def.title, commit: 'b'.repeat(40) },
+              ],
+            },
+          },
+        ],
+      },
+    }),
+  );
+  const author = session(settings, 'user:default/designer', new Set(['design']), new Set());
+  const view = libraryView(author.libraries![0]);
+  const opened = await details(view, ref, await repo(view.scope));
+  assert.deepEqual(opened.definition, def);
+  const legacy = await details(view, refOf(offering), await repo(view.scope));
+  assert.equal(legacy.definition?.apiVersion, 'portal.iacstack.io/v1alpha2');
+  for (const reconciliation of [
+    { mode: 'OnDemand' },
+    { mode: 'Continuous' },
+    ...['ReadOnly', 'Reconcile'].map((driftCheckMode) => ({
+      mode: 'Continuous',
+      driftCheckMode,
+      driftCheckInterval: '2h',
+    })),
+  ]) {
+    const definition = { ...opened.definition, version: 'v3', reconciliation };
+    const inp = { ...draft, definition, base: ref };
+    const simulated = await libraryPreview(
+      author,
+      { ...inp, service: 'demo', values: {} },
+      repo,
+      true,
+    );
+    assert.deepEqual(parse(simulated.files[0].content).spec.reconciliation, reconciliation);
+    const edit = await preview(author, inp, repo);
+    assert.deepEqual(parse(edit.files[0].content).reconciliation, reconciliation);
+  }
+  await assert.rejects(preview(author, { ...draft, definition: def, base: ref }, repo));
 });
