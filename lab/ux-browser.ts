@@ -76,10 +76,14 @@ export function startUx() {
   return {
     async api(_user: string, path: string) {
       const [a] = access([scope], 'user:default/' + actor, new Set(['fleet', 'design', 'consume']));
-      if (path === 'fleet')
+      if (path.split('?')[0] === 'fleet')
         return {
           status: 200,
-          data: { observedAt, groups: [{ ...group, status: 'Connected', rows, golden: offer(a) }] },
+          data: {
+            observedAt,
+            areas: ['operations', actor === 'squad' ? 'catalog' : 'studio'],
+            groups: [{ ...group, status: 'Connected', rows, golden: offer(a) }],
+          },
         };
       if (path === 'golden/golden/day2-operations?name=commerce&version=v1' && a.allowed('consume'))
         return { status: 200, data: inspectBlueprint(scope, definition) };
@@ -159,7 +163,7 @@ export function startUx() {
       }
       await drift.selectOption('');
       console.log('PASS English local timestamps under pt-BR, drift evidence and fleet filters');
-      await click('Golden Paths');
+      await click('Infrastructure Catalog');
       await click('commerce · v1');
       const service = page.getByLabel('Service name');
       await service.fill('orders');
@@ -207,7 +211,7 @@ export function startUx() {
       );
       actor = 'designer';
       await page.goto(url);
-      await click('Golden Paths');
+      await click('Golden Path Studio');
       await page.getByLabel('Blueprint name').fill('commerce');
       await click('Network');
       await click('EC2');

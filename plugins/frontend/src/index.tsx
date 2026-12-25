@@ -11,10 +11,12 @@ import { useEntity } from '@backstage/plugin-catalog-react';
 import { stringifyEntityRef } from '@backstage/catalog-model';
 import { Layers3 } from 'lucide-react';
 import { useCallback } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Portal } from './Portal.js';
 import './style.css';
 
 export function Infrastructure({ entity }: { entity?: string }) {
+  const [params, setParams] = useSearchParams();
   const discovery = useApi(discoveryApiRef),
     api = useApi(fetchApiRef);
   const call = useCallback(
@@ -54,7 +56,21 @@ export function Infrastructure({ entity }: { entity?: string }) {
     },
     [discovery, api],
   );
-  return <Portal call={call} entity={entity} />;
+  const values = params.getAll('area');
+  const area = entity || !values.length ? 'operations' : values.length === 1 ? values[0] : '';
+  return (
+    <Portal
+      key={area + ':' + (entity ?? '')}
+      call={call}
+      entity={entity}
+      area={area}
+      navigate={(next) => {
+        const query = new URLSearchParams(params);
+        query.set('area', next);
+        setParams(query);
+      }}
+    />
+  );
 }
 export function EntityInfrastructure() {
   const { entity } = useEntity();

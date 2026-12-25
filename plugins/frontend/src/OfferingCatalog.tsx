@@ -56,6 +56,7 @@ type Stack = {
   dependsOn: string[];
 };
 type Source = {
+  engine?: string;
   repository: string;
   path: string;
   workflow: string;
@@ -494,6 +495,7 @@ function Designer({
   );
   const node = d.kind === 'GoldenPath' ? d.stacks[selected] : undefined;
   const module = node && modules[moduleKey(node.offering)];
+  const [bindingFilter, filterBindings] = useState('');
   const rename = edited ?? node?.name ?? '';
   const change = (patch: Partial<Stack>) => {
     if (d.kind === 'GoldenPath')
@@ -594,6 +596,21 @@ function Designer({
       </details>
       {d.kind === 'Offering' ? (
         <>
+          <h4>Execution binding</h4>
+          <p>
+            Choose a platform-approved source. Changes require Git review and a new catalog pin.
+          </p>
+          {(data?.bindings.length ?? 0) > 8 && (
+            <label>
+              Find a binding
+              <input
+                type="search"
+                value={bindingFilter}
+                onChange={(e) => filterBindings(e.target.value)}
+                placeholder="Module, engine or workflow"
+              />
+            </label>
+          )}
           <label>
             Approved module and workflow
             <select
@@ -606,11 +623,19 @@ function Designer({
               <option value={-1} disabled>
                 Choose a binding…
               </option>
-              {data?.bindings.map((v, i) => (
-                <option key={i} value={i}>
-                  {v.path} · {v.workflow} · {v.release ?? v.revision.slice(0, 12)}
-                </option>
-              ))}
+              {data?.bindings.map(
+                (v, i) =>
+                  (JSON.stringify(v) === JSON.stringify(d.source) ||
+                    [v.path, v.engine, v.workflow, v.repository, v.release, v.revision]
+                      .join(' ')
+                      .toLowerCase()
+                      .includes(bindingFilter.trim().toLowerCase())) && (
+                    <option key={i} value={i}>
+                      {v.path} · {v.engine && v.engine + ' · '}
+                      {v.workflow} · {v.release ?? v.revision.slice(0, 12)}
+                    </option>
+                  ),
+              )}
             </select>
           </label>
           <p>
@@ -656,8 +681,9 @@ function Designer({
               </h4>
               <small>Offering SHA-256 {node.offering.digest}</small>
               <p>
-                {module.source.path} · {module.source.workflow} ·{' '}
-                {module.source.release ?? 'Pinned commit'} <code>{module.source.revision}</code>
+                {module.source.path} · {module.source.engine && module.source.engine + ' · '}
+                {module.source.workflow} · {module.source.release ?? 'Pinned commit'}{' '}
+                <code>{module.source.revision}</code>
               </p>
               <div className="ia-line">
                 <label>

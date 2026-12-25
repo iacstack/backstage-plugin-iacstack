@@ -196,7 +196,7 @@ export async function startGolden() {
         page.screenshot({ path: join(out, name + '.png'), fullPage: true });
       const open = async () => {
         if (actor === 'squad') await page.goto(url);
-        await click('Golden Paths');
+        await click(actor === 'designer' ? 'Golden Path Studio' : 'Infrastructure Catalog');
       };
       const send = async () => {
         page.once('dialog', (d) =>

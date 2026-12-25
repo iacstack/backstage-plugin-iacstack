@@ -35,6 +35,7 @@ export const binding = z
       .max(160)
       .regex(/^modules\/[a-z0-9][a-z0-9_-]*(?:\/[a-z0-9][a-z0-9_-]*)*$/),
     revision: sha,
+    engine: slug.optional(),
     workflow: label,
     release: z
       .string()
