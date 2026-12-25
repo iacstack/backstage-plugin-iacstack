@@ -130,7 +130,7 @@ export function eligible(
   c: Client,
   s: Stack,
   version: string | undefined,
-  op: 'run' | 'reconcile' | 'review' | 'decide' | 'check',
+  op: 'run' | 'reconcile' | 'review' | 'decide' | 'check' | 'retry',
 ) {
   if (version === controllerVersion) return op !== 'check' && !!target(c, s) && !!capabilities(s);
   if (version !== 'v0.8.0') return false;
@@ -158,6 +158,15 @@ export function eligible(
     s.spec.lifecycle?.destroy
   )
     return false;
+  if (op === 'retry')
+    return !!(
+      a.retry &&
+      x?.integration &&
+      (x.integration.engine ?? (x.integration.templateRef ? 'argo' : undefined)) === a.engine &&
+      !!x.intentHash &&
+      x.integration.controllerClaim === true &&
+      x.integration.authorizationRequired !== false
+    );
   if (op === 'check') return a.check && !!a.resolutionHash && summary(s).mode === 'Continuous';
   if (op === 'review' || op === 'decide')
     return !!(
@@ -335,12 +344,24 @@ export async function immutable(
   );
   return { name, uid: obj.metadata.uid, state: 'Submitted' };
 }
-export async function prepareRetry(c: Client, s: Stack, execution: unknown) {
+function retryOptions(c: Client, s: Stack, version: string) {
+  if (version === 'v0.8.0') {
+    supported(eligible(c, s, version, 'retry'));
+    return nativeOptions(c, s);
+  }
+  supported(version === controllerVersion && capabilities(s)?.retry === true);
+  return options(c, s, controllerVersion);
+}
+export async function prepareRetry(
+  c: Client,
+  s: Stack,
+  execution: unknown,
+  version = controllerVersion,
+) {
   permit(
     c.allowed('detail') && c.allowed('execution') && c.allowed('requests') && c.allowed('retry'),
   );
-  supported(capabilities(s)?.retry === true);
-  const spec = retrySpec(s, execution, options(c, s, controllerVersion));
+  const spec = retrySpec(s, execution, retryOptions(c, s, version));
   const name = 'retry-' + spec.workflow;
   permit(
     (await authorized(c, 'create', retryResource)) &&
@@ -353,15 +374,16 @@ export async function execute(c: Client, name: string, raw: unknown) {
   permit(c.allowed('detail') && c.allowed(body.action));
   const { stack: s, execution } = await readStack(c, name);
   if (body.action === 'retry') {
-    supported((await runtime(c)) === controllerVersion);
+    const version = await runtime(c);
+    supported(version === controllerVersion || version === 'v0.8.0');
     requireThat(snapshot(s) === body.snapshot);
-    const q = await prepareRetry(c, s, execution);
+    const q = await prepareRetry(c, s, execution, version);
     requireThat(isDeepStrictEqual(q.previous, body.previous));
     const fresh = await readStack(c, name);
     requireThat(
       snapshot(fresh.stack) === body.snapshot &&
         isDeepStrictEqual(
-          retrySpec(fresh.stack, fresh.execution, options(c, fresh.stack, controllerVersion)),
+          retrySpec(fresh.stack, fresh.execution, retryOptions(c, fresh.stack, version)),
           q.spec,
         ),
     );

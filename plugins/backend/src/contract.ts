@@ -241,7 +241,7 @@ const states = new Map(
 export function code(s?: string) {
   return s && /^[A-Za-z0-9_.:-]{1,128}$/.test(s) ? s : undefined;
 }
-export function boundReview(s: Stack) {
+export function boundReview(s: Stack, now = Date.now()) {
   const { metadata: m, status: t } = s,
     x = t.execution,
     g = x?.approval;
@@ -264,6 +264,14 @@ export function boundReview(s: Stack) {
   return (
     b.success &&
     !m.deletionTimestamp &&
+    !x.finishedAt &&
+    g.pending &&
+    x.phase === 'Waiting' &&
+    x.approvalState === 'Pending' &&
+    g.workflow === x.workflow &&
+    g.intentHash === x.intentHash &&
+    x.intent.stack === m.name &&
+    x.intent.namespace === m.namespace &&
     !x.observationEndedAt &&
     !x.acceptedApproval &&
     x.intent.uid === m.uid &&
@@ -277,7 +285,7 @@ export function boundReview(s: Stack) {
     b.data.planID === g.planID &&
     b.data.nodeID === g.nodeID &&
     Date.parse(b.data.expiresAt) === Date.parse(g.expiresAt) &&
-    Date.parse(g.expiresAt) > Date.now() &&
+    Date.parse(g.expiresAt) > now &&
     t.conditions.some(
       (c) =>
         c.type === 'ExecutionWaiting' &&

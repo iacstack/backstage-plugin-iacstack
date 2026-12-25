@@ -21,6 +21,7 @@ import {
   input,
   eligible,
   runSpec,
+  prepareRetry,
 } from '../plugins/backend/src/commands';
 import { retryView } from '../plugins/backend/src/router';
 
@@ -446,6 +447,25 @@ test('native runtime requires operation grant and preserves a typed override, ch
   assert.equal(receipt.uid, 'check-1');
   assert.equal((record!.spec as { operation: string }).operation, 'Check');
   await assert.rejects(execute(c, 'worker', { ...command, overrides: {} }));
+  const effective = { ...intent, inputs: { enabled: true } };
+  const failed = {
+    ...run,
+    intent: effective,
+    intentHash: retryDigest(effective),
+    integration: {
+      ...run.integration,
+      controllerClaim: true,
+    },
+  };
+  const prior = stackSchema.parse({ ...obj, status: { ...obj.status, execution: failed } });
+  await assert.rejects(prepareRetry(c, prior, failed, 'v0.8.0'));
+  target.native.operations = ['retry'];
+  const retry = await prepareRetry(c, prior, failed, 'v0.8.0');
+  assert.equal(retry.spec.intentHash, failed.intentHash);
+  assert.equal((await retryView(c, prior, failed, 'v0.8.0')).state, 'Eligible');
+  assert.ok(!('runtimeOverrides' in retry.spec));
+  target.native.values = { enabled: [false] };
+  await assert.rejects(prepareRetry(c, prior, failed, 'v0.8.0'));
   target.native.operations = ['run'];
   await assert.rejects(execute(c, 'worker', command));
   assert.equal(posts, 1);

@@ -1,4 +1,4 @@
-import { eligible, nativeOptions } from './commands';
+import { eligible as allowedOperation, nativeOptions } from './commands';
 import { checkedJson } from './offering';
 import { trace } from './trace';
 import { policyReport } from './evidence';
@@ -87,11 +87,18 @@ export function permitsArea(a: Access, area: Area) {
         a.allowed('decide') &&
         !!a.scope.argo &&
         a.scope.artifacts.length > 0 &&
-        a.grant.targets.some((t) => t.authorizedRunner === controllerVersion)
+        a.grant.targets.some(
+          (t) =>
+            t.authorizedRunner === controllerVersion ||
+            (t.authorizedRunner === 'v0.8.0' &&
+              t.native?.engine === 'argo' &&
+              t.native.operations.includes('review') &&
+              t.native.operations.includes('decide')),
+        )
       );
   }
 }
-export function pendingTarget(c: Client, s: Stack) {
+export function pendingTarget(c: Client, s: Stack, version = controllerVersion) {
   const row = summary(s);
   if (
     row.state !== 'approval' ||
@@ -99,7 +106,7 @@ export function pendingTarget(c: Client, s: Stack) {
     s.metadata.deletionTimestamp ||
     s.spec.suspend ||
     s.spec.lifecycle?.destroy ||
-    !target(c, s)
+    (version === 'v0.8.0' ? !allowedOperation(c, s, version, 'decide') : !target(c, s))
   )
     return false;
   // Reuse the decision preconditions. No artifact or plan bytes enter the queue.
@@ -127,8 +134,9 @@ export async function inventory(a: Access, area: Area = 'operations') {
   };
   try {
     const c = await client(a);
+    const reviewVersion = area === 'review' ? await discover(c) : undefined;
     if (area === 'review') {
-      supported(await compatible(c));
+      supported(reviewVersion === controllerVersion || reviewVersion === 'v0.8.0');
       permit(
         (await authorized(c, 'create', resources.approval)) &&
           (await authorized(c, 'get', resources.approval)),
@@ -162,7 +170,7 @@ export async function inventory(a: Access, area: Area = 'operations') {
         return [];
       }
       const s = parsed.data;
-      if (area === 'review' && !pendingTarget(c, s)) return [];
+      if (area === 'review' && !pendingTarget(c, s, reviewVersion)) return [];
       return [
         {
           ...summary(s),
@@ -233,13 +241,14 @@ export async function retryView(
   execution: unknown,
   version: Awaited<ReturnType<typeof discover>>,
 ) {
-  if (version !== controllerVersion)
+  if (version !== controllerVersion && version !== 'v0.8.0')
     return {
       state: 'Unavailable',
       reason: 'IncompatibleRuntime',
     };
   if (!c.allowed('execution')) return { state: 'Unavailable', reason: 'Forbidden' };
-  if (!capabilities(s)?.retry) return { state: 'Unavailable', reason: 'CapabilityNotVerified' };
+  if (!(version === 'v0.8.0' ? allowedOperation(c, s, version, 'retry') : capabilities(s)?.retry))
+    return { state: 'Unavailable', reason: 'CapabilityNotVerified' };
   const x = s.status.execution;
   const eligible = x?.retryEligible;
   const reason = code(x?.retryBlockedReason) ?? 'EvidenceUnavailable';
@@ -263,7 +272,7 @@ export async function retryView(
     return { state: eligible === false ? 'Blocked' : 'Unknown', reason, eligible, record };
   }
   try {
-    const q = await prepareRetry(c, s, execution);
+    const q = await prepareRetry(c, s, execution, version);
     try {
       const existing = await readRetry(c, s, { name: q.name, binding: q.previous.binding });
       return { state: 'Blocked', reason: 'RetryRequestExists', eligible, record: existing };
@@ -308,7 +317,7 @@ async function detail(c: Client, s: Stack, execution: unknown) {
     if (
       c.allowed('requests') &&
       c.allowed('run') &&
-      eligible(c, s, version, 'run') &&
+      allowedOperation(c, s, version, 'run') &&
       (await authorized(c, 'create', resources.run)) &&
       (await authorized(c, 'get', resources.run))
     ) {
@@ -319,7 +328,7 @@ async function detail(c: Client, s: Stack, execution: unknown) {
       }
     }
     if (
-      eligible(c, s, version, 'reconcile') &&
+      allowedOperation(c, s, version, 'reconcile') &&
       c.allowed('reconcile') &&
       slot &&
       'version' in slot
@@ -334,7 +343,8 @@ async function detail(c: Client, s: Stack, execution: unknown) {
     if (c.argo && c.allowed('execution') && c.allowed('artifact') && c.allowed('review')) {
       try {
         managed =
-          eligible(c, s, version, 'review') && c.scope.artifacts.includes(currentGate(s).artifact);
+          allowedOperation(c, s, version, 'review') &&
+          c.scope.artifacts.includes(currentGate(s).artifact);
       } catch {
         /* no eligible gate */
       }
@@ -382,7 +392,7 @@ async function detail(c: Client, s: Stack, execution: unknown) {
     canReconcile,
     canCheck: !!(
       enabled &&
-      eligible(c, s, version, 'check') &&
+      allowedOperation(c, s, version, 'check') &&
       c.allowed('requests') &&
       c.allowed('check') &&
       (await discover(c, true)) === version &&
@@ -394,7 +404,7 @@ async function detail(c: Client, s: Stack, execution: unknown) {
     managed,
     canDecide:
       managed &&
-      eligible(c, s, version, 'decide') &&
+      allowedOperation(c, s, version, 'decide') &&
       c.allowed('decide') &&
       (await authorized(c, 'create', resources.approval)) &&
       (await authorized(c, 'get', resources.approval)),
@@ -696,14 +706,14 @@ export function router(
         case 'status':
           return detail(c, s, execution);
         case 'retry':
-          supported((await discover(c)) === controllerVersion);
+          supported([controllerVersion, 'v0.8.0'].includes((await discover(c)) ?? ''));
           return readRetry(c, s, receipt.parse(req.query));
         case 'requests':
           return records(c, s);
         case 'history':
           return history(c, s);
         case 'review':
-          permit(eligible(c, s, await discover(c), 'review'));
+          permit(allowedOperation(c, s, await discover(c), 'review'));
           return review(c, s, currentGate(s));
         case 'steps':
           return steps(c, s, dns.parse(req.query.workflow));

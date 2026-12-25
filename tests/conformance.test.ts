@@ -235,3 +235,40 @@ test('check history requires a matching stack, receipt and confirmed closure', (
     undefined,
   );
 });
+
+import { boundReview } from '../plugins/backend/src/contract';
+test('schedule-only changes preserve the shared review, identity or closure changes invalidate it', () => {
+  const bytes = readFileSync(join(import.meta.dirname, '../conformance/review-v1.json'));
+  assert.equal(
+    createHash('sha256').update(bytes).digest('hex'),
+    'b785ee629d4f65e91b6f905891cc47ee85baa0dd54df56ebdaac06722c18a0f9',
+  );
+  const { resource, expected, clock } = JSON.parse(bytes.toString());
+  assert.equal(Object.keys(expected).length, 6);
+  for (const [key, want] of Object.entries(expected)) {
+    const s = stackSchema.parse(resource);
+    let now = Date.parse(clock);
+    switch (key) {
+      case 'expired':
+        now += 3600000;
+        break;
+      case 'revision':
+        s.metadata.annotations = { 'iacstack.io/revision': 'new' };
+        break;
+      case 'stale':
+        s.metadata.generation++;
+        break;
+      case 'uid':
+        s.metadata.uid = 'other';
+        break;
+      case 'terminal':
+        s.status.execution!.finishedAt = '2026-12-25T11:59:59Z';
+        break;
+      case 'schedule':
+        break;
+      default:
+        assert.fail(key);
+    }
+    assert.equal(boundReview(s, now), want, key);
+  }
+});

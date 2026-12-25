@@ -71,7 +71,7 @@ const grant = z
                 integrationHash: z.string().regex(/^[a-f0-9]{64}$/),
                 engine: z.enum(['argo', 'tekton']),
                 operations: z
-                  .array(z.enum(['run', 'reconcile', 'review', 'decide', 'check']))
+                  .array(z.enum(['run', 'reconcile', 'review', 'decide', 'check', 'retry']))
                   .min(1),
                 values: z.record(z.string(), z.array(inputValue).min(1).max(16)),
               })
