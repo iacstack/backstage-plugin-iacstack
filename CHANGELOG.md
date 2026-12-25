@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.2.5 · Unreleased
+
+- Separate Operations, Golden Path Studio, Infrastructure Catalog and Change Review using server-authorized scopes and linkable routes within one Backstage plugin.
+- Show pending managed plans for explicit targets and reuse verified evidence, ticket requirements and the existing decision command.
+- Filter approved source choices and optionally pin an engine identifier in the reviewed binding. Keep existing registry files readable. See the [upgrade notes](docs/areas.md).
+
 ## v0.2.0
 
 Requires IaC Stack Controller v0.6.0. See [verified artifacts and qualification limits](docs/release-0.2.0.md).

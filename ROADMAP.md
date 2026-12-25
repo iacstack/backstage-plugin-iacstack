@@ -1,6 +1,10 @@
 # IaC Stack for Backstage roadmap
 
-These milestones describe plugin scope without committing to release dates. **v0.2.0 covers all remaining roadmap work except dynamic cross-stack output bindings, the sole v0.3.0 item.** Features that depend on other products stay unavailable until the relevant contracts and runtime versions are verified.
+These milestones describe plugin scope without committing to release dates. Dynamic cross-stack output bindings remain the sole v0.3.0 item. Features that depend on other products stay unavailable until the relevant contracts and runtime versions are verified.
+
+## v0.2.5 · Development
+
+Split [four areas](docs/areas.md) by effective grants, add a central managed change queue, simplify registration of a new offering using approved source bindings and preserve the v0.2.0 catalog. See the [local checks](docs/development-0.2.5.md). Controller v0.6.0 remains required. Release qualification is pending.
 
 ## v0.1.0 · Delivered
 

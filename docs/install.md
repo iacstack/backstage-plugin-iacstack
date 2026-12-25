@@ -1,5 +1,7 @@
 # Install in an existing Backstage app
 
+For the **v0.2.5 development branch**, use the two matching local packages in an isolated host. Install the backend first. Share the host's `react-router-dom` ^6.30.0 instance with the frontend. No extra page registrations or group-to-role mapping are needed. Review [area permissions and deep links](areas.md) before enabling the new client. The official archive instructions remain for v0.2.0.
+
 **Plugin v0.2.0.** Requires controller v0.6.0, matching CRDs, a pinned image, a compatible runner and an existing Backstage host using the new frontend and backend systems. Start in an isolated portal with the build instructions below. See the [qualification limits](release-0.2.0.md). The entity extension uses the Catalog React alpha entry point.
 
 ## Controller and runner

@@ -8,6 +8,17 @@ Configure `IACSTACK_CONTROLLER_IMAGE` no backend e a mesma referência na implan
 export IACSTACK_CONTROLLER_IMAGE='ghcr.io/iacstack/iacstack-controller@sha256:d0845b7e6b74953954b714611e6e289a2362ce2a56c3a8525283ac49687cc802'
 ```
 
+## Desenvolvimento da v0.2.5
+
+O mesmo plugin tem [quatro áreas](areas.md) com acesso determinado pelo backend. Instale primeiro o backend de desenvolvimento em um host isolado e depois o frontend com a instância de `react-router-dom` ^6.30.0 do host. O controller permanece na v0.6.0. As instruções de download continuam referentes à v0.2.0 publicada.
+
+- **Operations** abre a frota para quem tem `fleet`. A aba Infrastructure continua na entidade. Grupo e rótulos apenas filtram. Cada operação exige permissão e escopo próprios.
+- **Golden Path Studio** exige `fleet` e `design`. A plataforma autoriza repositório, diretório, SHA, alias de workflow e, opcionalmente, o identificador de engine em `catalog.registry.bindings`. Em **New offering**, selecione o vínculo e cadastre o schema. Por exemplo, crie a oferta `event-stream` com o inteiro `partitions` de 1 a 64 e padrão 3. Confira a prévia e envie a proposta. Após revisão independente e merge, registre em `entries` o commit efetivo e o SHA-256 dos bytes do arquivo. Recarregue a configuração e confira os grants de versão. Repita a revisão para o Golden Path, incluindo as referências exatas das ofertas em `requires`. **New version** preserva a versão anterior.
+- **Infrastructure Catalog** exige `fleet` e `consume` para o registro versionado. Pesquise por metadados, selecione uma versão, confira os YAMLs e acompanhe a proposta pelo link da tarefa do Scaffolder. Após sincronização, use Operations e Requests conforme os grants. As ofertas vêm do Git autorizado. As instâncias vêm do cluster.
+- **Change Review** reúne planos pendentes dos alvos permitidos. Filtre por escopo, abra o plano e confira tentativa, evidência, Plan ID e CHG. A decisão exige permissões de leitura e decisão, identidade mapeada, RBAC e estado atual. Um escopo parcial não representa a fila global.
+
+Consulte as [capturas e os limites dos testes locais](development-0.2.5.md). A homologação e a publicação da v0.2.5 seguem pendentes.
+
 ## Instalar e autorizar
 
 Use o Backstage com os sistemas novos de frontend e backend. Com Node 24.15 ou superior na linha 24, siga a [instalação completa](install.md). No checkout revisado, execute os comandos abaixo.
@@ -27,7 +38,7 @@ Use login verificável, política de permissões e [RBAC mínimo](install.md#aut
 ## Criar e solicitar um Linux Web Server
 
 1. Cadastre o [template protegido](../examples/golden.yaml) e configure o [catálogo de ofertas](catalog.md). Use o conteúdo de [registry.yaml](../examples/catalog/registry.yaml) em `catalog.registry` no destino. Troque os repositórios e SHAs de exemplo pelos aprovados. Valide o SHA-256 de cada arquivo no commit revisado. Restrinja versões por usuário em `catalogVersions`. Uma lista vazia não autoriza versões. Sem a lista, o papel acessa o catálogo registrado no escopo.
-2. Em **IaC Stack → Golden Paths**, pesquise as ofertas e monte o grafo. No exemplo, a VM antecede os agentes, que antecedem o NGINX. Os dois playbooks têm campos diferentes. Fixe o disco e exponha a porta. O hostname compartilhado aparece uma única vez. Equipe e ambiente vêm do servidor. Valores inteiros e booleanos viram strings em `spec.inputs`. Use apenas referências opacas autorizadas para segredos.
+2. Na v0.2.0, em **IaC Stack → Golden Paths**, pesquise as ofertas e monte o grafo. No exemplo, a VM antecede os agentes, que antecedem o NGINX. Os dois playbooks têm campos diferentes. Fixe o disco e exponha a porta. O hostname compartilhado aparece uma única vez. Equipe e ambiente vêm do servidor. Valores inteiros e booleanos viram strings em `spec.inputs`. Use apenas referências opacas autorizadas para segredos.
 3. Para editar, selecione a versão exata. **Preview as squad** simula a solicitação com o mesmo renderizador e as permissões de quem projeta. Somente o fluxo normal de **Preview files → Submit for review** envia uma tarefa. Compare as linhas alteradas e revise o arquivo da nova versão. A versão anterior fica intacta. Após revisão e merge independentes, registre o commit e o digest aprovados. O catálogo antigo continua disponível mediante configuração explícita. Compare os YAMLs antes de migrar.
 4. Como solicitante, selecione uma oferta ou Golden Path e informe apenas os campos liberados. Revise os arquivos em `infra/<cluster>/<namespace>/`. O Scaffolder abre uma proposta de Git. Qualquer mudança de base ou conteúdo exige nova revisão. O sincronizador da plataforma entrega a revisão aprovada ao cluster. O controller executa as dependências. O portal não faz apply nem merge.
 5. Em **My Squad**, confira o grupo autenticado e expanda o cluster para ver os namespaces. **All authorized** respeita os limites do backend. Em uma entidade do Catalog, abra **Infrastructure**. A topologia distingue dependência declarada de bloqueio observado. A aba **Execution** apresenta etapas, logs e evidências permitidas. O histórico respeita a retenção e a primeira tentativa é 0.
