@@ -1,3 +1,4 @@
+import { verifyInline } from './argoInline';
 import { createHash } from 'node:crypto';
 import { tasksFor, taskLog, publishedReview } from './tekton';
 import { isDeepStrictEqual } from 'node:util';
@@ -35,7 +36,9 @@ const workflowSchema = z.object({
   metadata,
   spec: z.object({
     arguments: params,
-    workflowTemplateRef: z.object({ name: label }),
+    workflowTemplateRef: z
+      .object({ name: label, clusterScope: z.literal(false).optional() })
+      .optional(),
     serviceAccountName: label,
   }),
   status: z.object({
@@ -87,7 +90,15 @@ function bound(s: Stack, raw: unknown, namespace: string) {
         m.namespace === x.integration?.namespace &&
         e.intentHash === x.intentHash,
     );
-  return { w, e };
+  const hint = m.annotations?.['iacstack.io/native-binding'];
+  const current = m.uid === x?.workflowUID;
+  const reference = w.spec.workflowTemplateRef;
+  if (reference) {
+    requireThat(hint === undefined && (!current || x?.integration?.registration === undefined));
+    return { w: { ...w, template: reference.name }, e };
+  }
+  const template = verifyInline(s, raw, hint, current, namespace, m.name, e.intentHash);
+  return { w: { ...w, template }, e };
 }
 function path(namespace: string) {
   return '/apis/argoproj.io/v1alpha1/namespaces/' + label.parse(namespace) + '/workflows';
@@ -348,7 +359,11 @@ export async function review(c: Client, s: Stack, g: Gate) {
   const values = gate?.inputs?.parameters.filter((p) => p.name === 'iacstack-approval-request');
   requireThat(
     w.spec.serviceAccountName === integration.serviceAccountName &&
-      w.spec.workflowTemplateRef.name === integration.templateRef &&
+      w.template === integration.templateRef &&
+      (w.spec.workflowTemplateRef !== undefined ||
+        (g.workflowUID === x?.workflowUID &&
+          w.template === s.spec.workflowRef?.name &&
+          !!g.preview)) &&
       gate?.id === g.nodeID &&
       gate.type === 'Suspend' &&
       gate.phase === 'Running' &&

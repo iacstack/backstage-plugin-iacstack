@@ -36,3 +36,9 @@ A caller selects authorized offerings and destinations. The backend reads review
 The published v0.2.0 targets only controller v0.6.0, with the exact official mapping documented in [qualification](release-0.2.0.md). Lab results do not certify production compatibility. Argo Workflow evidence is the supported adapter; controller Tekton support does not imply portal Tekton evidence or decisions. Future adapter work requires explicit design and qualification. No Grafana/Policy Gate dependency, new CRD, state database, arbitrary executable form or automatic version upgrade.
 
 See [qualification runbook](qualification-runbook.md) for CI/release and [EKS smoke](eks-smoke.md) for opt-in cloud transport checks.
+
+## Reading retained Argo evidence in the v0.3 development branch
+
+Operations and Review share [one Workflow reader](../plugins/backend/src/evidence.ts). A referenced run names its template in `spec.workflowTemplateRef`. A native registration carries a frozen [inline definition](../plugins/backend/src/argoInline.ts). For the current attempt its annotation must agree with the Controller snapshot, including the template UID, account UID, mapping and digest. Earlier attempts use their own retained binding in the authorized execution namespace. The reader checks the original intent, attempt name and definition digest without looking up the live template. Missing evidence can make history partial.
+
+Review still requires the current managed gate, published artifact and matching preview for native registrations. The receipt uses the existing actor, stack version, gate and content. After a local build, run `npx --offline tsx --test tests/argo-inline-http.ts` for the compiled GET routes with a local fixture. This verifies the read path only. See [ADR 0004](adr/0004-evidence-and-topology.md).

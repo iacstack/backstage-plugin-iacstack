@@ -102,6 +102,13 @@ const execution = z.object({
       controllerClaim: z.boolean().optional(),
       sha256: digest.optional(),
       templateRef: dns.optional(),
+      // Retain the frozen Argo mapping for evidence validation only.
+      registration: z.unknown().optional(),
+      intent: z.unknown().optional(),
+      state: z.unknown().optional(),
+      authorization: z.unknown().optional(),
+      result: z.unknown().optional(),
+      resolvedSource: z.unknown().optional(),
       serviceAccountName: dns.optional(),
       authorizationRequired: z.boolean().optional(),
       approvalRequest: z.string().optional(),
