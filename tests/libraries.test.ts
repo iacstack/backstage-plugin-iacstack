@@ -637,3 +637,141 @@ test('Studio reopens native pins, edits every profile and keeps earlier versions
   }
   await assert.rejects(preview(author, { ...draft, definition: def, base: ref }, repo));
 });
+
+test('Payments Linux Web Server v1 verifies three independent releases on both engines', async () => {
+  for (const engine of ['argo', 'tekton'] as const) {
+    const { files, repo, writes } = lab();
+    const common = { version: 'v1', apiVersion: 'portal.iacstack.io/v1alpha3' as const };
+    const defs = [
+      ['compute', 'terraform-infra', 'aws/ec2'],
+      ['agents', 'ansible-automation', 'playbooks/install-agents'],
+      ['nginx', 'platform-scripts', 'operations/configure-nginx'],
+      ['inspect', 'platform-scripts', 'operations/http-check'],
+    ].map(
+      ([id, repoName, location], i) =>
+        ({
+          ...common,
+          kind: 'Offering' as const,
+          wireProfile: 'native-json-v1' as const,
+          id,
+          title: id,
+          source: {
+            repository: 'https://github.com/example/' + repoName,
+            release: 'v1',
+            revision: 'abc'[Math.min(2, i)].repeat(40),
+            engine,
+            path: location,
+            workflow: engine + '-' + id,
+          },
+          schema: {
+            ...empty,
+            properties: { server: { type: 'string' as const, pattern: '^[a-z-]+$' } },
+            required: ['server'],
+          },
+          contexts: {},
+          lifecycle: { deletionPolicy: 'Retain' },
+          reconciliation:
+            i === 3
+              ? { mode: 'OnDemand' }
+              : i === 2
+                ? { mode: 'Continuous', driftCheckInterval: '2h', driftCheckMode: 'ReadOnly' }
+                : { mode: 'Continuous' },
+        }) as Definition,
+    );
+    const children = defs.slice(0, 3);
+    const composite = {
+      ...common,
+      kind: 'GoldenPath',
+      id: 'linux-web-server',
+      title: 'Linux Web Server',
+      shared: empty,
+      stacks: children.map((d, i) => ({
+        name: d.id,
+        offering: refOf(d),
+        dependsOn: i ? [defs[i - 1].id] : [],
+        parameters: { server: { fixed: 'payments-web' } },
+      })),
+    } as Definition;
+    const all = [...defs, composite];
+    for (const d of all) files.set(pathFor(d), stringify(d));
+    const sources = defs.map((d) => {
+      if (d.kind !== 'Offering') throw Error();
+      return d.source;
+    });
+    const registered: Repository = async (scope) => ({
+      ...(await repo(scope)),
+      resolveRelease: async (repository, release) => {
+        const selected = sources.find((s) => s.repository === repository && s.release === release);
+        assert.ok(selected);
+        return selected.revision;
+      },
+    });
+    const cfg = catalogs[0];
+    const settings = readSettings(
+      new ConfigReader({
+        iacstack: {
+          catalogs: [
+            {
+              ...cfg,
+              registry: {
+                bindings: sources,
+                entries: all.map((d) => ({
+                  ...refOf(d),
+                  title: d.title,
+                  commit: 'b'.repeat(40),
+                  ...(d === composite ? { requires: children.map(refOf) } : {}),
+                })),
+              },
+              destinations: cfg.destinations.map((d) =>
+                d.id === 'payment'
+                  ? {
+                      ...d,
+                      nativeRuntime: {
+                        revision: 'b'.repeat(64),
+                        controller: 'a'.repeat(64),
+                        runner: 'c'.repeat(64),
+                        crds: 'd'.repeat(64),
+                        bundle: '4c62eccfcdbca44203a382d88a0aa4dbacabc3c3e5b5434443d802139d753c8c',
+                        readersVerified: true,
+                        engines: [engine],
+                        checker: true,
+                        offerings: defs.map((d) => refOf(d).digest),
+                      },
+                    }
+                  : d,
+              ),
+            },
+          ],
+        },
+      }),
+    );
+    const access = (team: string) =>
+      session(
+        settings,
+        'user:default/' + team,
+        new Set(['consume']),
+        new Set(['group:default/' + team]),
+      );
+    const input = { ...order, ref: refOf(composite), values: {} };
+    await assert.rejects(preview(access('orders'), input, registered));
+    const result = await preview(access('payment'), input, registered);
+    const stacks = result.files.map((f) => parse(f.content));
+    assert.equal(stacks.length, 3);
+    for (const [index, s] of stacks.entries()) {
+      assert.equal(s.spec.sourceRef.version, sources[index].revision);
+      assert.equal(s.spec.reconciliation.mode, 'Continuous');
+      assert.equal(s.spec.inputs.server, 'payments-web');
+      assert.deepEqual(
+        (s.spec.dependsOn ?? []).map((r: { name: string }) => r.name),
+        index ? [stacks[index - 1].metadata.name] : [],
+      );
+    }
+    const proc = await preview(
+      access('payment'),
+      { ...order, ref: refOf(defs[3]), values: { 'instance.server': 'payments-web' } },
+      registered,
+    );
+    assert.equal(parse(proc.files[0].content).spec.reconciliation.mode, 'OnDemand');
+    assert.deepEqual(writes, []);
+  }
+});
