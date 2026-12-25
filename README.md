@@ -1,5 +1,7 @@
 # IaC Stack for Backstage
 
+**In development · v0.2.6** incorporates the four [permission-scoped areas](docs/areas.md) from the unpublished v0.2.5 work. [Central Git catalogs](docs/central-catalog.md) let designers work without Kubernetes access. Squads choose a deployment destination at request time. See [local checks and screenshots](docs/development-0.2.6.md) and the [configuration example](examples/central-catalog.yaml). The download instructions below still refer to v0.2.0.
+
 [Installation](docs/install.md) · [Português](docs/pt-BR.md) · [Offering catalog](docs/catalog.md) · [Qualification](docs/release-0.2.0.md) · [Roadmap](ROADMAP.md) · [Architecture](docs/architecture.md) · [CI/CD and qualification](docs/ci-cd.md) · [ADRs](docs/adr/README.md)
 
 **v0.2.0 requires [IaC Stack Controller v0.6.0](https://github.com/iacstack/iac-stack-controller/releases/tag/v0.6.0).** Use the [exact controller image](docs/install.md#controller-and-runner) and verify [qualification and distribution status](docs/release-0.2.0.md) before deploying. The [v0.1.0 release](docs/release-0.1.0.md) remains separate.

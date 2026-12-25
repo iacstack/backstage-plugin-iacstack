@@ -45,13 +45,68 @@ import {
 } from './commands';
 import { readRetry, receipt } from './retry';
 import { goldenInput } from './blueprint';
-import { authorizeCatalog, catalogPreview, details, search, simulate } from './catalog';
+import { describe, Session, selectLibrary } from './libraries';
+import {
+  libraryPreview,
+  libraryView,
+  authorizeCatalog,
+  catalogPreview,
+  details,
+  search,
+  simulate,
+} from './catalog';
 import { offer, preview, form, destination } from './golden';
 import type { Repository } from './scm';
 import { unavailable } from './scm';
 import { current, evidence, history, review, steps } from './evidence';
 
-export async function inventory(a: Access) {
+export const areas = ['operations', 'studio', 'catalog', 'review'] as const;
+type Area = (typeof areas)[number];
+export function permitsArea(a: Access, area: Area) {
+  if (!a.allowed('fleet')) return false;
+  switch (area) {
+    case 'operations':
+      return true;
+    case 'studio':
+      return offer(a)?.mode === 'design';
+    case 'catalog':
+      return (
+        offer(a)?.mode === 'consume' ||
+        !!(a.allowed('template') && a.scope.catalog?.templates.length)
+      );
+    case 'review':
+      return (
+        a.allowed('detail') &&
+        a.allowed('execution') &&
+        a.allowed('artifact') &&
+        a.allowed('review') &&
+        a.allowed('decide') &&
+        !!a.scope.argo &&
+        a.scope.artifacts.length > 0 &&
+        a.grant.targets.some((t) => t.authorizedRunner === controllerVersion)
+      );
+  }
+}
+export function pendingTarget(c: Client, s: Stack) {
+  const row = summary(s);
+  if (
+    row.state !== 'approval' ||
+    row.current === false ||
+    s.metadata.deletionTimestamp ||
+    s.spec.suspend ||
+    s.spec.lifecycle?.destroy ||
+    !target(c, s)
+  )
+    return false;
+  // Reuse the decision preconditions. No artifact or plan bytes enter the queue.
+  try {
+    return c.scope.artifacts.includes(currentGate(s).artifact);
+  } catch {
+    return false;
+  }
+}
+export async function inventory(a: Access, area: Area = 'operations') {
+  permit(permitsArea(a, area));
   const { cluster, namespace, team, entities, environment } = a.scope;
   const scope = {
     mine: a.mine,
@@ -68,6 +123,13 @@ export async function inventory(a: Access) {
   };
   try {
     const c = await client(a);
+    if (area === 'review') {
+      supported(await compatible(c));
+      permit(
+        (await authorized(c, 'create', resources.approval)) &&
+          (await authorized(c, 'get', resources.approval)),
+      );
+    }
     const page = await list(c.call, c.base + resources.stack);
     if ((scope.golden || scope.templates?.length) && !(await compatible(c))) {
       scope.golden = undefined;
@@ -80,6 +142,7 @@ export async function inventory(a: Access) {
         return [];
       }
       const s = parsed.data;
+      if (area === 'review' && !pendingTarget(c, s)) return [];
       return [
         {
           ...summary(s),
@@ -109,13 +172,28 @@ export async function inventory(a: Access) {
     };
   }
 }
-async function fleet(scopes: Access[]) {
-  const visible = scopes.filter((a) => a.allowed('fleet'));
-  permit(visible.length);
+async function fleet(p: Session, requested: unknown) {
+  const scopes = p.access,
+    catalogs = (p.libraries ?? []).map(describe);
+  const keyOf = (mode: string) => (mode === 'design' ? 'studio' : 'catalog');
+  const allowedAreas = areas.filter(
+    (key) => scopes.some((a) => permitsArea(a, key)) || catalogs.some((c) => keyOf(c.mode) === key),
+  );
+  const area = z.enum(areas).optional().parse(requested) ?? allowedAreas[0];
+  permit(area && allowedAreas.includes(area));
+  const selected = catalogs.filter((c) => keyOf(c.mode) === area);
+  // Central browsing needs no cluster list or token. Keep older destinations separate.
+  const visible = selected.length ? [] : scopes.filter((a) => permitsArea(a, area));
   const groups = [];
   for (let i = 0; i < visible.length; i += 4)
-    groups.push(...(await Promise.all(visible.slice(i, i + 4).map(inventory))));
-  return { observedAt: new Date().toISOString(), groups };
+    groups.push(...(await Promise.all(visible.slice(i, i + 4).map((a) => inventory(a, area)))));
+  return {
+    observedAt: new Date().toISOString(),
+    groups,
+    areas: allowedAreas,
+    area,
+    catalogs: selected,
+  };
 }
 export async function retryView(
   c: Client,
@@ -336,7 +414,7 @@ const params = z.object({
     'commands',
   ]),
 });
-type Principal = { user: string; access: Access[] };
+type Principal = Session;
 export function router(
   authenticate: (req: Request) => Promise<Principal>,
   repo: Repository,
@@ -394,7 +472,21 @@ export function router(
   }
   r.get(
     '/v1/fleet',
-    route((p) => fleet(p.access)),
+    route((p, req) => fleet(p, req.query.area)),
+  );
+  r.get(
+    '/v1/libraries/:id/:view',
+    route(async (p, req) => {
+      const grant = selectLibrary(p, req.params.id);
+      const a = libraryView(grant);
+      if (req.params.view === 'search') return search(a, req.query);
+      if (req.params.view === 'bindings') {
+        permit(a.allowed('design'));
+        return { bindings: grant.config.registry.bindings };
+      }
+      valid(req.params.view === 'details');
+      return details(a, req.query, await repo(a.scope));
+    }),
   );
   r.get(
     '/v1/catalog/:cluster/:ns/:view',
@@ -402,7 +494,8 @@ export function router(
       const a = p.access.find(
         (v) => v.scope.cluster === req.params.cluster && v.scope.namespace === req.params.ns,
       );
-      permit(a);
+      permit(a && (permitsArea(a, 'studio') || permitsArea(a, 'catalog')));
+      if (req.params.view === 'bindings') permit(a.allowed('design'));
       const c = await client(a);
       await authorizeCatalog(c);
       if (req.params.view === 'search') return search(a, req.query);
@@ -418,10 +511,17 @@ export function router(
     '/v1/catalog/:action',
     route(async (p, req) => {
       valid(req.is('application/json') && req.get('x-iacstack-action') === 'confirm');
+      if (req.body && Object.hasOwn(req.body, 'catalog')) {
+        valid(['preview', 'simulate'].includes(req.params.action));
+        return libraryPreview(p, req.body, repo, req.params.action === 'simulate');
+      }
       const a = p.access.find(
         (v) => v.scope.cluster === req.body.cluster && v.scope.namespace === req.body.namespace,
       );
-      permit(a);
+      permit(a && (permitsArea(a, 'studio') || permitsArea(a, 'catalog')));
+      if (req.params.action === 'simulate' || req.body.mode === 'design')
+        permit(a.allowed('design'));
+      if (req.body.mode === 'consume') permit(a.allowed('consume'));
       const c = await client(a);
       await authorizeCatalog(c);
       const scm = await repo(a.scope);

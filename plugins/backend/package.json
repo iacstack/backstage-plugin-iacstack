@@ -1,6 +1,6 @@
 {
   "name": "@iacstack/backstage-plugin-iacstack-backend",
-  "version": "0.2.0",
+  "version": "0.2.6",
   "description": "IaC Stack Kubernetes broker and governed Scaffolder actions for the new Backstage backend",
   "license": "Apache-2.0",
   "repository": {

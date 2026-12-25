@@ -1,5 +1,9 @@
 # Architecture
 
+## v0.2.6 development boundary
+
+[ADR 0010](adr/0010-independent-catalog.md) adds a central path alongside the original scope-bound configuration. The HTTP broker and Scaffolder resolve the same host principal, permissions, catalog rule and public context. Design reads and proposes against the definition repository. Consumption reads that repository and proposes against a separately pinned destination base. The renderer validates typed primitives and delegates the wire format to a [versioned encoder](../plugins/backend/src/wire.ts). Central paths never construct a Kubernetes client. [Configuration and migration](central-catalog.md) cover old pins and merge checks.
+
 IaC Stack for Backstage is an opt-in client of existing Kubernetes contracts and host services. See [RFC-004](https://github.com/iacstack/iac-stack-controller/blob/main/docs/design/rfc-004-backstage-integration.md), the [ADR index](adr/README.md) and [roadmap](../ROADMAP.md). This document maps responsibilities; [installation](install.md) and release evidence govern support.
 
 ```mermaid

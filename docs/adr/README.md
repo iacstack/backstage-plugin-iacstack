@@ -12,5 +12,7 @@ Retrospective records documented on **2026-12-24**. The decision's status descri
 | [0006](0006-runtime-qualification.md) | Version-specific runtime compatibility and release gates | Accepted |
 | [0007](0007-dynamic-output-bindings.md) | Defer dynamic cross-stack output bindings | Deferred |
 | [0008](0008-single-release-path.md) | Immutable GitHub Actions candidate and same-byte promotion | Accepted |
+| [0009](0009-authorized-areas.md) | Authorized operations, studio, catalog and review areas | Proposed |
+| [0010](0010-independent-catalog.md) | Independent Git catalogs and typed input boundary | Proposed |
 
 For new architecture-affecting work, read relevant records and contracts during design. Create a Proposed record for a significant choice, obtain maintainer approval before marking Accepted, and verify adherence during qualification and documentation review. Keep implementation and promotion evidence separate. Preserve accepted history; when a decision changes, add a successor and link it from the superseded record instead of silently rewriting it. Do not include credentials, private evidence, or private approval records here.

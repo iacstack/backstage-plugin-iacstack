@@ -1,0 +1,61 @@
+# Backend overlay example. Replace all example Git coordinates and commits.
+# Supply the same configuration to the HTTP plugin and the Scaffolder module.
+iacstack:
+  catalogs:
+    - id: platform
+      source:
+        provider: github
+        host: github.com
+        owner: example
+        repository: catalog
+        branch: main
+      module: https://github.com/example/modules
+      registry:
+        entries: []
+        bindings:
+          - repository: https://github.com/example/modules
+            path: modules/messages
+            revision: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+            engine: opentofu
+            workflow: messages
+      samples:
+        business_unit: sample
+        project: preview
+      destinations:
+        - id: payment
+          provider: github
+          host: github.com
+          owner: example
+          repository: payment-infra
+          branch: main
+          root: infra/apps
+          cluster: local
+          namespace: payment-prd
+          context:
+            business_unit: payment
+        - id: orders
+          provider: github
+          host: github.com
+          owner: example
+          repository: orders-infra
+          branch: main
+          root: infra/apps
+          cluster: local
+          namespace: orders-prd
+          context:
+            business_unit: orders
+      grants:
+        - subject: user:default/designer
+          mode: design
+        - subject: group:default/payment
+          mode: consume
+          destinations: [payment]
+          context:
+            project: checkout
+          catalogVersions: [Offering/queue/v1]
+        - subject: group:default/orders
+          mode: consume
+          destinations: [orders]
+          context:
+            project: fulfillment
+          catalogVersions: [Offering/queue/v1]

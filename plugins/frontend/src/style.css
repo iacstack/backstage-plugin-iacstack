@@ -1,3 +1,36 @@
+.ia-root .ia-areas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 12px;
+  margin: 14px 0 18px;
+}
+.ia-root .ia-areas button {
+  border-color: transparent;
+  background: transparent;
+}
+.ia-root .ia-areas button[aria-current],
+.ia-root .ia-areas button:hover {
+  color: var(--blue);
+  background: var(--tint);
+}
+.ia-review-heading {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  margin: 18px 0;
+}
+.ia-root .ia-review-heading h3 {
+  margin: 0 0 4px;
+}
+.ia-review-heading > svg {
+  color: var(--blue);
+}
+.ia-root .ia-intro {
+  max-width: 88ch;
+  line-height: 1.6;
+}
 .gp .gp-target,
 .gp .gp-field,
 .gp .gp-fields,
@@ -742,6 +775,17 @@
 .of-order .gp-fields,
 .of-schema .gp-fields {
   margin: 12px 0;
+}
+.ia-root .of-schema > .ia-line > label {
+  flex-direction: column;
+  align-items: stretch;
+  flex: 0 1 190px;
+}
+.of-schema > .ia-line {
+  align-items: flex-end;
+}
+.ia-root .of-schema > .ia-line > button {
+  margin-bottom: 4px;
 }
 .ia-root .of-graph {
   display: flex;

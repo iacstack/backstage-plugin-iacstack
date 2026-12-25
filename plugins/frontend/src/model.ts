@@ -32,7 +32,35 @@ export interface Row extends Group {
   unresolved?: boolean;
   generation: number;
 }
-export type Fleet = { groups: (Group & { status: string; rows?: Row[] })[]; observedAt: string };
+export const areaNames = {
+  operations: 'Operations',
+  studio: 'Golden Path Studio',
+  catalog: 'Infrastructure Catalog',
+  review: 'Change Review',
+} as const;
+export type Area = keyof typeof areaNames;
+export type Library = {
+  id: string;
+  mode: 'design' | 'consume';
+  repository?: string;
+  branch?: string;
+  contextKeys?: string[];
+  destinations?: {
+    id: string;
+    cluster: string;
+    namespace: string;
+    root: string;
+    repository: string;
+    branch: string;
+  }[];
+};
+export type Fleet = {
+  area?: Area;
+  catalogs?: Library[];
+  areas?: Area[];
+  groups: (Group & { status: string; rows?: Row[] })[];
+  observedAt: string;
+};
 export type Call = (path: string, body?: unknown, signal?: AbortSignal) => Promise<unknown>;
 export type Attempt = {
   name?: string;

@@ -1,6 +1,14 @@
 # IaC Stack for Backstage roadmap
 
-These milestones describe plugin scope without committing to release dates. **v0.2.0 covers all remaining roadmap work except dynamic cross-stack output bindings, the sole v0.3.0 item.** Features that depend on other products stay unavailable until the relevant contracts and runtime versions are verified.
+These milestones describe plugin scope without committing to release dates. Dynamic cross-stack output bindings remain the sole v0.3.0 item. Features that depend on other products stay unavailable until the relevant contracts and runtime versions are verified.
+
+## v0.2.6 · Development
+
+This version incorporates the entire unpublished v0.2.5 checkpoint below. [Central Git catalogs](docs/central-catalog.md) separate authoring and consumption from operational access. Explicit schema and context bindings govern all versioned inputs. [Development evidence](docs/development-0.2.6.md) and integrated qualification remain separate. Wait for official controller v0.7 artifacts before testing that runtime. No independent v0.2.5 release is planned.
+
+## v0.2.5 · Incorporated development checkpoint
+
+Split [four areas](docs/areas.md) by effective grants, add a central managed change queue, simplify registration of a new offering using approved source bindings and preserve the v0.2.0 catalog. See the [local checks](docs/development-0.2.5.md). Controller v0.6.0 remains required. Release qualification is pending.
 
 ## v0.1.0 · Delivered
 

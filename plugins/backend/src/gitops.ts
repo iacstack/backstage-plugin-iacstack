@@ -105,6 +105,17 @@ export async function openProposal(
   supported(await compatible(c));
   if (mode !== 'design')
     for (const f of files) await missing(c.call, c.base + resources.stack + '/' + f.name);
+  return publishFiles(s, files, task, scm, mode, base);
+}
+export async function publishFiles(
+  s: { cluster?: string; namespace?: string; team?: string; environment?: string; actor?: string },
+  files: { name: string; path: string; content: string }[],
+  task: string,
+  scm: Review,
+  mode: 'design' | 'consume' | 'template',
+  base?: string,
+) {
+  valid(/^[A-Za-z0-9_-]{1,128}$/.test(task));
   const paths = files.map((f) => f.path);
   const head = 'iacstack/' + hash(mode === 'template' ? paths : paths.sort()).slice(0, 32);
   const reserved = new Set(paths);
@@ -115,7 +126,12 @@ export async function openProposal(
     mode === 'design'
       ? (files[0].path.startsWith('offerings/') ? 'Propose offering ' : 'Propose Golden Path ') +
         files[0].path
-      : ('Request ' + files.map((f) => f.name).join(', ') + ' in ' + s.environment).slice(0, 196);
+      : (
+          'Request ' +
+          files.map((f) => f.name).join(', ') +
+          ' in ' +
+          (s.environment ?? s.namespace)
+        ).slice(0, 196);
   const url = await scm.publish({
     ...(base ? { base } : {}),
     files,
@@ -123,8 +139,8 @@ export async function openProposal(
     title,
     reserved: [...reserved],
     description:
-      'Requested through Backstage by team ' +
-      s.team +
+      'Requested through Backstage by ' +
+      (s.actor ?? 'team ' + s.team) +
       '. Task ' +
       task +
       '. Review target and ownership before merging. Synchronization and execution are tracked separately.',

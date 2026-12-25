@@ -4,7 +4,9 @@ import {
   createTemplateAction,
   scaffolderActionsExtensionPoint,
 } from '@backstage/plugin-scaffolder-node';
-import { client, settings, access, permit, Access } from './access';
+import { session, readSettings, Session, verifiedOwnership } from './libraries';
+import { libraryPreview } from './catalog';
+import { client, permit, Access } from './access';
 import { order, propose } from './gitops';
 import { repository, Repository } from './scm';
 import { proposeGolden } from './golden';
@@ -12,7 +14,7 @@ import type { BackstageCredentials } from '@backstage/backend-plugin-api';
 import { allowed } from './index';
 
 export function goldenAction(
-  resolve: (credentials: BackstageCredentials) => Promise<Access[]>,
+  resolve: (credentials: BackstageCredentials) => Promise<Access[] | Session>,
   repo: Repository,
 ) {
   return createTemplateAction({
@@ -28,13 +30,25 @@ export function goldenAction(
     async handler(ctx) {
       try {
         permit(!ctx.isDryRun && ctx.templateInfo?.entityRef === 'template:default/iacstack-golden');
-        const scopes = await resolve(await ctx.getInitiatorCredentials());
-        const result = await proposeGolden(
-          scopes,
-          { payload: checkedJson(ctx.input.payload), stamp: ctx.input.stamp },
-          ctx.task.id,
-          (s) => repo(s, ctx),
-        );
+        const principal = await resolve(await ctx.getInitiatorCredentials());
+        const payload = checkedJson(ctx.input.payload);
+        const bound: Repository = (s) => repo(s, ctx);
+        const result =
+          !Array.isArray(principal) &&
+          payload &&
+          typeof payload === 'object' &&
+          Object.hasOwn(payload, 'catalog')
+            ? await libraryPreview(principal, payload, bound, false, {
+                task: ctx.task.id,
+                stamp: ctx.input.stamp,
+              })
+            : await proposeGolden(
+                Array.isArray(principal) ? principal : principal.access,
+                { payload, stamp: ctx.input.stamp },
+                ctx.task.id,
+                bound,
+              );
+        permit('url' in result);
         ctx.output('url', result.url);
         ctx.output('expected', result.expected);
       } catch {
@@ -55,10 +69,11 @@ export default createBackendModule({
         config: coreServices.rootConfig,
         auth: coreServices.auth,
         policy: coreServices.permissions,
+        userInfo: coreServices.userInfo,
         actions: scaffolderActionsExtensionPoint,
       },
-      async init({ config, auth, policy, actions }) {
-        const scopes = settings.parse(config.get('iacstack.scopes'));
+      async init({ config, auth, policy, userInfo, actions }) {
+        const configAccess = readSettings(config);
         const repo = repository(config);
         async function resolve(credentials: BackstageCredentials) {
           permit(
@@ -67,10 +82,13 @@ export default createBackendModule({
               credentials.principal.userEntityRef !== 'user:default/guest' &&
               config.getOptionalBoolean('permission.enabled') === true,
           );
-          return access(
-            scopes,
-            credentials.principal.userEntityRef,
+          const user = credentials.principal.userEntityRef;
+          const info = await userInfo.getUserInfo(credentials).catch(() => undefined);
+          return session(
+            configAccess,
+            user,
             await allowed(policy, credentials),
+            verifiedOwnership(configAccess, user, info),
           );
         }
         actions.addActions(
@@ -98,7 +116,7 @@ export default createBackendModule({
                 );
                 permit(product);
                 const params = order.parse(ctx.input);
-                const destinations = (await resolve(credentials)).filter(
+                const destinations = (await resolve(credentials)).access.filter(
                   (a) =>
                     a.allowed('template') &&
                     a.scope.environment === params.environment &&
