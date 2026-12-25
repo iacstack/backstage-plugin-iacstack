@@ -4,7 +4,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { canonical, validMap } from '../plugins/backend/src/native';
-import { stackSchema } from '../plugins/backend/src/contract';
+import { stackSchema, observedDrift } from '../plugins/backend/src/contract';
 
 test('pinned v1 inputs, canonical bytes and case inventory', () => {
   const root = join(import.meta.dirname, '..', 'conformance');
@@ -145,4 +145,44 @@ test('Tekton task, step and log are scoped to one parent, child and pod', async 
   assert.equal((await evidence(c, s, 'w', 'task')).content, 'Notification unavailable');
   task.metadata.uid = 'replaced';
   await assert.rejects(steps(c, s, 'w'));
+});
+
+test('drift observation requires matching closed receipt and fresh coverage', () => {
+  const now = '2026-12-25T12:00:00Z',
+    at = Date.parse(now),
+    resolutionHash = 'a'.repeat(64);
+  const s = stackSchema.parse({
+    ...stack,
+    spec: { ...stack.spec, reconciliation: { driftCheckInterval: '1h' } },
+    status: {
+      ...stack.status,
+      observedGeneration: 1,
+      capabilities: { ...stack.status.capabilities, check: true, resolutionHash },
+      check: {
+        phase: 'Succeeded',
+        closure: 'Confirmed',
+        uid: 'check',
+        resolutionHash,
+        reason: 'ChangesDetected',
+        baseWorkflowUID: 'w',
+        finishedAt: now,
+      },
+      driftObservation: {
+        version: 'v1',
+        reason: 'Confirmed',
+        state: 'Detected',
+        continuity: true,
+        source: 'Check',
+        stackUID: 's',
+        observedGeneration: 1,
+        evidenceUID: 'check',
+        lastObservedAt: now,
+        firstDetectedAt: '2026-12-24T10:00:00Z',
+      },
+    },
+  });
+  assert.equal(observedDrift(s, at), 'Detected');
+  assert.equal(observedDrift(s, at + 3600000), 'Unknown');
+  s.status.check = { phase: 'Reserved' };
+  assert.equal(observedDrift(s, at), 'Unknown');
 });

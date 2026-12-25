@@ -65,6 +65,7 @@ const capabilitiesSchema = z.object({
   managedApproval: z.boolean().optional(),
   retry: z.boolean(),
   check: z.boolean(),
+  resolutionHash: digest.optional(),
   reviewDigest: z.boolean(),
 });
 const gate = z.object({
@@ -179,6 +180,8 @@ export const stackSchema = z.object({
       lastSuccessTime: timestamp.optional(),
       lastDriftTime: timestamp.optional(),
       driftPending: z.boolean().optional(),
+      driftObservation: z.unknown().optional(),
+      check: z.unknown().optional(),
       lastReconcileRequest: z
         .object({
           uid: id,
@@ -248,6 +251,7 @@ export function boundReview(s: Stack) {
     .object({
       version: z.literal('v1'),
       state: z.literal('Current'),
+      reason: z.literal('Bound'),
       stackUID: id,
       sequence: z.number().int().positive().safe(),
       observedGeneration: z.number(),
@@ -283,6 +287,79 @@ export function boundReview(s: Stack) {
     )
   );
 }
+const observation = z.object({
+  version: z.literal('v1'),
+  state: z.enum(['Detected', 'InSync']),
+  reason: z.literal('Confirmed'),
+  source: z.enum(['Check', 'Reconcile']),
+  observedGeneration: z.number().int().positive(),
+  stackUID: id,
+  evidenceUID: id,
+  firstDetectedAt: timestamp.optional(),
+  lastObservedAt: timestamp,
+  continuity: z.boolean(),
+});
+const checkReceipt = z.object({
+  uid: id,
+  phase: z.literal('Succeeded'),
+  closure: z.literal('Confirmed'),
+  reason: z.enum(['ChangesDetected', 'NoChanges']),
+  baseWorkflowUID: id,
+  finishedAt: timestamp,
+  resolutionHash: digest,
+});
+
+export function observedDrift(s: Stack, now = Date.now()) {
+  const { metadata: m, status: t } = s,
+    x = t.execution,
+    i = x?.intent;
+  const d = observation.safeParse(t.driftObservation);
+  if (
+    !d.success ||
+    !x?.workflowUID ||
+    !i ||
+    m.deletionTimestamp ||
+    m.generation !== t.observedGeneration ||
+    d.data.stackUID !== m.uid ||
+    d.data.observedGeneration !== m.generation ||
+    i.uid !== m.uid ||
+    i.namespace !== m.namespace ||
+    i.stack !== m.name ||
+    i.revisionAnnotation !== stackRef(s).revisionAnnotation ||
+    z.object({ phase: z.literal('Reserved') }).safeParse(t.check).success
+  )
+    return 'Unknown';
+  const v = d.data;
+  if (v.source === 'Check') {
+    const q = checkReceipt.safeParse(t.check);
+    if (
+      !q.success ||
+      q.data.uid !== v.evidenceUID ||
+      q.data.finishedAt !== v.lastObservedAt ||
+      q.data.baseWorkflowUID !== x.workflowUID ||
+      q.data.resolutionHash !== t.capabilities?.resolutionHash ||
+      (q.data.reason === 'ChangesDetected') !== (v.state === 'Detected')
+    )
+      return 'Unknown';
+  } else if (x.workflowUID !== v.evidenceUID || x.runRequest || i.runRequest) return 'Unknown';
+  const last = Date.parse(v.lastObservedAt),
+    first = Date.parse(v.firstDetectedAt ?? '');
+  if (
+    !Number.isFinite(last) ||
+    last > now ||
+    (v.state === 'Detected' && (!Number.isFinite(first) || first > last))
+  )
+    return 'Unknown';
+  const interval = /^([1-9][0-9]{0,4})([smh])$/.exec(
+    s.spec.reconciliation?.driftCheckInterval ?? '',
+  );
+  const ms = interval
+    ? Number(interval[1]) * ({ s: 1000, m: 60000, h: 3600000 }[interval[2]] ?? 0)
+    : 0;
+  if (ms && now >= last + ms) return 'Unknown';
+  return v.state;
+}
+
 function controls(s: Stack) {
   const x = s.status.execution,
     b = x?.integration,
@@ -335,6 +412,7 @@ function controls(s: Stack) {
           ? 'Current'
           : 'Unavailable',
     integrity: b.reviewDigest ? 'Digest required' : 'Unknown',
+    observation: observedDrift(s),
     cadence: r?.driftCheckSchedule ? 'Cron' : r?.driftCheckInterval ? 'Interval' : 'Not configured',
     remediation:
       r?.driftCheckMode === 'ReadOnly'
@@ -386,11 +464,13 @@ export function summary(s: Stack) {
     drift:
       current === false
         ? 'Stale'
-        : state === 'drift' || t.driftPending === true
-          ? 'Detected'
-          : t.driftPending === false
-            ? 'Not reported'
-            : 'Unknown',
+        : t.driftObservation !== undefined
+          ? observedDrift(s)
+          : state === 'drift' || t.driftPending === true
+            ? 'Detected'
+            : t.driftPending === false
+              ? 'Not reported'
+              : 'Unknown',
     driftPending: t.driftPending,
     workflow: spec.workflowRef?.name ?? x?.integration?.name,
     workflowName: x?.workflow,
