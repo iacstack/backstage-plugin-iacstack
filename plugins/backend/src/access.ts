@@ -476,10 +476,20 @@ export async function authorized(c: Client, verb: string, resource: string, name
     return false;
   }
 }
+// Legacy release pins remain the sole inputs to the published-image check.
 export const controllerVersion = 'v0.6.0';
 export const candidateRevision = 'ec20cee51f28b1d1ff482939f8c433f3ed59cad6';
 export const candidateImage =
   'ghcr.io/iacstack/iacstack-controller@sha256:d0845b7e6b74953954b714611e6e289a2362ce2a56c3a8525283ac49687cc802';
+// Metadata only. Native deployments supply their own verified pins.
+export const controllerCompatibility = Object.freeze({
+  legacy: Object.freeze({
+    version: controllerVersion,
+    revision: candidateRevision,
+    image: candidateImage,
+  }),
+  native: Object.freeze({ version: 'v0.8.0', status: 'development' }),
+});
 export const retryResource = 'iacstackretryrequests';
 export const retryKind = 'IaCStackRetryRequest';
 export async function compatible(c: Client) {
@@ -490,7 +500,7 @@ export const checkResource = 'iacstackcheckrequests';
 export async function runtime(c: Client, forCheck = false) {
   const d = c.scope.deployment;
   const native =
-    d.version === 'v0.8.0' &&
+    d.version === controllerCompatibility.native.version &&
     d.native?.readersVerified === true &&
     d.image?.endsWith('@sha256:' + d.native.controllerSHA256);
   if (!native && (d.version !== controllerVersion || !d.image || d.image !== candidateImage))
@@ -567,7 +577,7 @@ export async function runtime(c: Client, forCheck = false) {
       retry.verbs?.includes('get') &&
       retry.verbs.includes('create')
     )
-      return native ? 'v0.8.0' : controllerVersion;
+      return native ? controllerCompatibility.native.version : controllerVersion;
   } catch {
     return;
   }

@@ -8,7 +8,10 @@ import express from 'express';
 import { inlineFixture, reader, previewText } from './argo-inline-fixture';
 import { stack, workflow } from './evidence-fixture';
 
-const compiled = createRequire(process.cwd() + '/plugins/backend/dist/index.js');
+// Also exercise the same routes from an extracted local npm pack installation.
+const compiled = createRequire(
+  process.env.IACSTACK_TEST_BACKEND_ENTRY ?? process.cwd() + '/plugins/backend/dist/index.js',
+);
 const api: typeof import('../plugins/backend/src/access') = compiled('./access');
 const { router }: typeof import('../plugins/backend/src/router') = compiled('./router');
 
@@ -17,6 +20,7 @@ test('compiled Operations and Review GET routes use the frozen Argo attempt', as
   const { s, w } = inlineFixture();
   const earlier = inlineFixture(1, 'previous', 'earlier');
   let c = reader(s, [w, earlier.w]);
+  assert.equal(await api.runtime(c), 'v0.8.0');
   t.mock.method(api, 'client', async (a: typeof c) => {
     assert.equal(a.grant.identity, 'portal:reviewer');
     return c;

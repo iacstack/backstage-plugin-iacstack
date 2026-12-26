@@ -11,6 +11,7 @@ import { Failure } from './contract';
 import { router } from './router';
 import { repository } from './scm';
 export { permissions };
+export { controllerCompatibility } from './access';
 
 export async function allowed(service: PermissionsService, credentials: BackstageCredentials) {
   const results = await service.authorize(
