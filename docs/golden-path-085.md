@@ -2,6 +2,8 @@
 
 **Plugin v0.3.0.** Veja as [notas e limites da versão](release-0.3.0.md). O [exemplo de catálogo](../examples/golden-path-085/app-config.yaml) usa repositórios e hashes fictícios. O teste local exercita o código do [Controller 0.8.5](https://github.com/iacstack/iac-stack-controller/tree/3234ab12ce710f58af09a306e59cb2697152bfac) com dados em memória. A instalação com workflows reais precisa de homologação.
 
+Baixe a [prévia interativa](media/v030/Golden-Path.html) e abra o arquivo localmente. Selecione VPC, EC2 ou NGINX para comparar o YAML de cada etapa. A prévia inclui a captura do Studio e funciona offline.
+
 ## O que a squad recebe
 
 Para a solicitação `web`, a squad informa o nome da instância, confirma o CIDR e escolhe o tipo da EC2. O Studio permite fixar valores, usar defaults, expor parâmetros, compartilhar campos, usar contexto ou escolher uma saída de uma dependência. O formulário da squad exibe apenas os parâmetros expostos. A prévia traz três arquivos no mesmo namespace. Uma proposta Git inclui todos eles.
@@ -38,6 +40,10 @@ spec:
       output: host_vars
 ```
 
+## Tipos no CRD público
+
+No perfil nativo, `spec.inputs` é um objeto JSON. O valor de `listen_port: 80` é inteiro. Aspas em `"80"` mudariam o tipo para string. O mapa de strings pertence ao perfil legado. A [referência pública](https://github.com/iacstack/iac-stack-controller/blob/v0.8.5/website/content/docs/reference/iacstack-api.pt-br.md#L145), o [CRD](https://github.com/iacstack/iac-stack-controller/blob/v0.8.5/config/crd/iacstack.yaml#L97-L137) e o [CRD do chart](https://github.com/iacstack/iac-stack-controller/blob/v0.8.5/charts/iacstack-controller/crds/iacstack.yaml#L97-L137) da v0.8.5 já descrevem valores JSON. Confira se o CRD instalado corresponde à versão pública antes da homologação.
+
 ## Regras de composição
 
 - A extensão exige `portal.iacstack.io/v1alpha3` e ofertas `native-json-v1` nas duas pontas. As intenções continuam em `iacstack.io/v1alpha1`. O formato v1alpha2 permanece separado.
@@ -58,7 +64,21 @@ O Controller aguarda o produtor pronto e a publicação válida, resolve as refe
 
 Em [Operations](install.md), configure o deployment e `authorizedRunner` para `v0.8.5` com os pins nativos verificados. Para ver os valores, conceda `detail` e `execution` no escopo e inclua `publications` em `targets[].native.operations` da stack exata. Confira UID, geração, engine e hash da integração. Cada permissão de alteração ou aprovação é independente. A visão geral mostra as saídas com sequência, UID do workflow, geração e horário. `Fresh` indica a publicação verificada. `Stale`, `Unavailable` ou `Unverified` ocultam os valores. A prontidão da stack é uma condição separada. Metadados de execução ficam em outra seção e nunca viram inputs ou aprovação.
 
-Antes de promover, valide em sandbox autorizado o PR real, a sincronização, a aprovação do plano correto e a chegada dos valores ao executor. Interrompa um produtor e confirme o bloqueio do consumidor. Recupere a publicação, confira a execução permitida e valide o NGINX. Teste a remoção governada na ordem NGINX → EC2 → VPC, mantendo as referências da última aplicação. O exemplo usa `Retain`. Apagar manifests não destrói os recursos. Nenhum desses passos de infraestrutura é iniciado pelo teste local.
+Antes de promover, valide em sandbox autorizado o PR real, a sincronização, a aprovação do plano correto e a chegada dos valores ao executor. Interrompa um produtor e confirme o bloqueio do consumidor. Recupere a publicação, confira a execução permitida e valide o NGINX. O teste local usa os três YAMLs em memória e não executa ações de infraestrutura.
+
+## Remoção e disponibilidade dos inputs
+
+O plugin gera `spec.lifecycle.deletionPolicy: Retain` no exemplo. Se o GitOps apagar os objetos ao remover os arquivos, a infraestrutura continua existindo. Uma solicitação explícita de `spec.lifecycle.destroy: true` é uma operação separada.
+
+Se a plataforma adotar `deletionPolicy: Destroy`, revise e sincronize a política antes de solicitar a exclusão. Faça a remoção em ordem inversa e confirme cada etapa.
+
+1. Remova `web-nginx` primeiro. Preserve a EC2, a conectividade, os outputs e a configuração necessária ao playbook até concluir o teardown.
+2. Após confirmar a destruição do consumidor, remova `web-ec2`. Mantenha a rede e suas dependências até concluir a remoção da instância.
+3. Remova `web-vpc` por último. Confira o resultado no provedor.
+
+O [Controller bloqueia a remoção do produtor](https://github.com/iacstack/iac-stack-controller/blob/v0.8.5/internal/controller/model.go#L262-L310) enquanto um consumidor no grafo ainda não tiver uma confirmação atual de `Destroyed`. Preserve `dependsOn` até o fim. Uma destruição confirmada limpa a publicação do produtor.
+
+Para o teardown, o Controller [restaura os inputs da última aplicação bem-sucedida](https://github.com/iacstack/iac-stack-controller/blob/v0.8.5/internal/controller/input_refs.go#L85-L117) a partir de `status.lastEffectiveIntent`. Isso preserva o IP e as variáveis usados pelo NGINX mesmo se a publicação da EC2 já estiver desatualizada. A máquina precisa continuar acessível. Mantenha `sourceRef`, `inputRefs` e inputs literais compatíveis com o último apply. Sem o registro correspondente, um novo destroy com referências fica bloqueado.
 
 ## Reproduzir localmente
 

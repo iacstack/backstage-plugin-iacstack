@@ -2,9 +2,11 @@ package controller
 
 import (
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/yaml"
@@ -29,6 +31,18 @@ func TestPortalGoldenPath085(t *testing.T) {
 		o.SetGeneration(1)
 		if _, err = Intent(&o); err != nil {
 			t.Fatal(name, err)
+		}
+		s, err := specOf(&o)
+		if err != nil || s.Reconciliation.Mode != "Continuous" || s.Lifecycle.DeletionPolicy != "Retain" {
+			t.Fatal(name, "expected Continuous and Retain", err)
+		}
+		outputs := map[string][]string{
+			"web-vpc": {"vpc_id", "subnet_id", "security_group_ids"},
+			"web-ec2": {"instance_id", "private_ip", "host_vars"},
+		}
+		metadata := map[string][]string{"web-nginx": {"BUILD_ID"}}
+		if !slices.Equal(s.Outputs, outputs[name]) || !slices.Equal(s.ExecutionData, metadata[name]) {
+			t.Fatal(name, "unexpected public outputs or execution metadata")
 		}
 		all = append(all, o)
 	}
@@ -81,7 +95,50 @@ func TestPortalGoldenPath085(t *testing.T) {
 	if _, err := resolve(2); err == nil {
 		t.Fatal("released stale EC2 output")
 	}
-	// Call the controller's Intent entry point once per destroy, in reverse order.
+	// Deleting a Retain object must leave infrastructure alone. Exercise
+	// Destroy separately on copies with no live publications available.
+	now := metav1.Now()
+	deleting := make([]unstructured.Unstructured, len(all))
+	for i := range all {
+		o := all[i].DeepCopy()
+		o.SetDeletionTimestamp(&now)
+		if retained, err := Intent(o); err != nil || retained["operation"] != "retain" {
+			t.Fatal("expected retain", i, err)
+		}
+		obj(obj(o.Object["spec"])["lifecycle"])["deletionPolicy"] = "Destroy"
+		o.Object["status"] = M{}
+		if i > 0 {
+			if _, err := Intent(o); err == nil {
+				t.Fatal("destroy without matching applied inputs", i)
+			}
+			o.Object["status"] = M{"lastEffectiveIntent": []M{nil, ec2, nginx}[i]}
+		}
+		deleting[i] = *o
+	}
+	// Model finalizer completion by removing only the unblocked leaf.
+	for len(deleting) > 0 {
+		last := len(deleting) - 1
+		for i := range deleting {
+			o := &deleting[i]
+			s, err := specOf(o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := "DependencyBlocked"
+			if i == last {
+				want = ""
+			}
+			if got := dependencyReason(deleting, o, s, "destroy"); got != want {
+				t.Fatalf("%s with %d remaining: got %q, want %q", o.GetName(), len(deleting), got, want)
+			}
+		}
+		intent, err := Intent(&deleting[last])
+		if err != nil || intent["operation"] != "destroy" || (last == 2 && obj(intent["inputs"])["host"] != "10.42.0.7") {
+			t.Fatal("delete with Destroy", last, err)
+		}
+		deleting = deleting[:last]
+	}
+	// Explicit lifecycle.destroy also restores the last effective inputs.
 	for _, i := range []int{2, 1, 0} {
 		obj(all[i].Object["spec"])["lifecycle"] = M{"destroy": true}
 		if i > 0 {
@@ -98,5 +155,5 @@ func TestPortalGoldenPath085(t *testing.T) {
 			t.Fatal("destroy lost subnet")
 		}
 	}
-	t.Log("3 rendered objects accepted; typed values, provenance, missing/stale blocking and destroy snapshot passed")
+	t.Log("3 rendered objects accepted; typed values, provenance, missing/stale blocking, Retain, reverse Destroy and snapshot restoration passed")
 }

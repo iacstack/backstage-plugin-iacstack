@@ -20,8 +20,16 @@ Use the matching frontend and backend `0.3.0` archives from this release. Verify
 
 ## Validation and limits
 
-Local development checks passed with Node 24.15.0, 144 Node tests, an additional compiled HTTP test, two Chrome fixtures, lint, build, release guards and archive verification. The browser test selected VPC, EC2 and NGINX, checked typed choices, renamed a source and simulated the squad form. The three rendered manifests passed the in-memory integration test against Controller commit `3234ab12ce710f58af09a306e59cb2697152bfac`. The 27 selected Go tests covered composition, incomplete and stale output blocking, approvals and destroy snapshots.
+**Validated against Controller v0.8.5 code.** The three rendered manifests exercised `inputRefs`, `outputs`, `executionData` and `reconciliation.mode: Continuous` in memory at [commit 3234ab1](https://github.com/iacstack/iac-stack-controller/tree/3234ab12ce710f58af09a306e59cb2697152bfac). The [published CRD](https://github.com/iacstack/iac-stack-controller/blob/v0.8.5/config/crd/iacstack.yaml#L97-L137) supports native JSON inputs, including integer `listen_port: 80`. The Go tests checked typed values, incomplete and stale publication blocking, provenance, approval logic, retention and reverse destroy order.
 
-The automated Kind lane exercises the legacy pinned runtime. Its scope excludes live native infrastructure. Independent host installation and rollback, live provider reviews, GitOps synchronization, AWS provisioning, Ansible connectivity and real teardown remain to be qualified. Use an isolated environment for adoption. The example uses `Retain`.
+The example uses `Retain`. With `Destroy`, finish `web-nginx` before `web-ec2`, then remove `web-vpc`. Keep the EC2 instance, network and output declarations intact through the playbook teardown. The Controller restores the consumer's last successfully applied inputs from `status.lastEffectiveIntent` without fetching new producer values.
 
-The runtime dependency audit reported eight moderate findings through PrismJS and UUID. The full development audit also flagged React Router 6.30.6 at high severity. The host supplies the router peer and must assess its installed version before rollout. The package pair does not bundle the development router. No forced dependency upgrades or audit exclusions were applied.
+Local checks included Node 24.15.0, 144 Node tests, a compiled HTTP test, Chrome fixtures, Backstage navigation and history, lint, build, release guards, archive verification and 27 selected Go tests. Browser and Controller checks used local fixtures.
+
+**Next step — real-cluster E2E qualification.** Verify Git review, synchronization, plan approval, AWS provisioning, Ansible connectivity and configuration, recovery and teardown. Independent host installation, upgrade and rollback are also pending. The automated Kind lane covers the pinned legacy runtime. Keep native adoption in an isolated environment until the live workflow passes.
+
+## Dependency audit
+
+The development host now uses React Router 7.18.8 to address [GHSA-x8j4-g9rr-8j87](https://github.com/advisories/GHSA-x8j4-g9rr-8j87). The plugin uses the Backstage navigation APIs and no longer requires Router 6 directly. Some Backstage packages still declare 6.x peers. Check the consuming app's own router and adapter before rollout. Installing these packages does not update that app's router.
+
+The full lockfile audit reported 27 moderate and one low entry. With development dependencies omitted, eight moderate entries remained through [PrismJS](https://github.com/advisories/GHSA-x7hr-w5r2-h6wg) and [UUID](https://github.com/advisories/GHSA-w5hq-g745-h8pq). See the [dependency review](https://github.com/iacstack/backstage-plugin-iacstack/blob/v0.3.0/CHANGELOG.md#dependency-review). Neither audit reported a high or critical finding. No forced upgrades or audit exclusions were applied.

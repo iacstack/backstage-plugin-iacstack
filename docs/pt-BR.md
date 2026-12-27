@@ -2,7 +2,9 @@
 
 ## v0.3.0
 
-Consulte as [notas e limites da versão](release-0.3.0.md) e instale os dois pacotes da mesma versão.
+Consulte as [notas e limites da versão](release-0.3.0.md) e instale os dois pacotes da mesma versão. A navegação usa as APIs do Backstage. Verifique o roteador do host conforme o [guia de instalação](install.md).
+
+Com `native-json-v1`, `spec.inputs` preserva valores JSON. A porta `listen_port: 80` é um inteiro. Com `Retain`, excluir a stack preserva a infraestrutura. Com `Destroy`, conclua a remoção de web-nginx antes da web-ec2 e da web-vpc.
 
 O [guia de composição com o Controller 0.8.5](golden-path-085.md) mostra como ligar VPC, EC2 e Ansible no Studio e conferir as saídas na operação. O exemplo usa repositórios e revisões fictícios. A homologação em ambiente real continua pendente.
 
@@ -14,7 +16,7 @@ A v0.2.6 incorpora as quatro áreas da etapa anterior. Não haverá publicação
 2. Em **Golden Path Studio**, escolha o catálogo se houver vários. Informe ID, versão, título e vínculo autorizado. A classificação é opcional. O schema pode ficar vazio. Para o composto, selecione ofertas com versão e digest, declare dependências e escolha os campos fixos, expostos, compartilhados, padrão ou de contexto. Simule e envie para revisão Git. Registre o SHA real do merge, digest dos bytes originais e filhos autorizados somente após revisão independente.
 3. Em **Infrastructure Catalog**, conceda `iacstack.consume` e um grant por usuário ou grupo verificado. Liste os destinos e versões permitidos, incluindo os filhos. Duas regras para a mesma pessoa no mesmo catálogo bloqueiam a solicitação. Um destino único é resolvido automaticamente. Quando há vários, o solicitante escolhe entre os autorizados.
 4. Configure chaves públicas e valores de demonstração em `samples`. Atribua os valores reais pelo destino e pelo grant, sem duplicar chaves. Por exemplo, `contexts: {owner: business_unit}` liga o campo ao servidor. Um campo público chamado `namespace` continua sendo dado do módulo. A identidade do objeto é separada. Use `namePattern` e `displayPattern` com marcadores como `{context.business_unit}-{instance}-{node}`.
-5. Antes de migrar, compare os YAMLs. A nova versão não injeta parâmetros. Se o módulo depender de `owner`, `service` ou `environment`, declare-os em uma nova versão revisada. Mantenha os pins anteriores intactos. O contrato atual continua emitindo `map[string]string`. Não são aceitos objetos e listas como valores de inputs. A homologação com o Controller v0.7 aguarda a publicação oficial.
+5. Antes de migrar, compare os YAMLs. A nova versão não injeta parâmetros. Se o módulo depender de `owner`, `service` ou `environment`, declare-os em uma nova versão revisada. Mantenha os pins anteriores intactos. O contrato legado v1alpha2 emite `map[string]string`. A composição nativa usa v1alpha3.
 
 A v0.2.0 exige o **[IaC Stack Controller v0.6.0](https://github.com/iacstack/iac-stack-controller/releases/tag/v0.6.0)**. A homologação usou os sete CRDs, o chart OCI e a imagem oficial fixada por digest nos dois contextos. Confira a [qualificação e os limites](release-0.2.0.md) e a [instalação do controller](install.md#controller-and-runner). A [v0.1.0 publicada](release-0.1.0.md) permanece separada.
 
@@ -26,7 +28,7 @@ export IACSTACK_CONTROLLER_IMAGE='ghcr.io/iacstack/iacstack-controller@sha256:d0
 
 ## Desenvolvimento da v0.2.5
 
-O mesmo plugin tem [quatro áreas](areas.md) com acesso determinado pelo backend. Instale primeiro o backend de desenvolvimento em um host isolado e depois o frontend com a instância de `react-router-dom` ^6.30.0 do host. O controller permanece na v0.6.0. As instruções de download continuam referentes à v0.2.0 publicada.
+O mesmo plugin tem [quatro áreas](areas.md) com acesso determinado pelo backend. Para a versão atual, siga o [guia de instalação](install.md). O controller permanece na v0.6.0. As instruções de download continuam referentes à v0.2.0 publicada.
 
 - **Operations** abre a frota para quem tem `fleet`. A aba Infrastructure continua na entidade. Grupo e rótulos apenas filtram. Cada operação exige permissão e escopo próprios.
 - **Golden Path Studio** exige `fleet` e `design`. A plataforma autoriza repositório, diretório, SHA, alias de workflow e, opcionalmente, o identificador de engine em `catalog.registry.bindings`. Em **New offering**, selecione o vínculo e cadastre o schema. Por exemplo, crie a oferta `event-stream` com o inteiro `partitions` de 1 a 64 e padrão 3. Confira a prévia e envie a proposta. Após revisão independente e merge, registre em `entries` o commit efetivo e o SHA-256 dos bytes do arquivo. Recarregue a configuração e confira os grants de versão. Repita a revisão para o Golden Path, incluindo as referências exatas das ofertas em `requires`. **New version** preserva a versão anterior.

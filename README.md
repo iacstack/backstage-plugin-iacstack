@@ -2,6 +2,10 @@
 
 **v0.3.0** · [Release notes and validation scope](docs/release-0.3.0.md) · [Compose VPC → EC2 → Ansible with Controller 0.8.5](docs/golden-path-085.md). The [sample catalog](examples/golden-path-085/app-config.yaml) uses illustrative pins.
 
+[Preview the three manifests offline](docs/media/v030/Golden-Path.html) · Download the HTML and open it locally. The example uses simulated data and makes no requests.
+
+![Golden Path Studio connecting VPC outputs to EC2 inputs](docs/media/v030/builder.png)
+
 [Central Git catalogs](docs/central-catalog.md) let designers work without Kubernetes access. Squads choose a deployment destination at request time. See the [permission-scoped areas](docs/areas.md) and [migration guide](docs/central-catalog.md#migration).
 
 [Installation](docs/install.md) · [Português](docs/pt-BR.md) · [Offering catalog](docs/catalog.md) · [Qualification](docs/release-0.2.0.md) · [Roadmap](ROADMAP.md) · [Architecture](docs/architecture.md) · [CI/CD and qualification](docs/ci-cd.md) · [ADRs](docs/adr/README.md)

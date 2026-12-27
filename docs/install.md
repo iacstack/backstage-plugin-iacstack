@@ -1,6 +1,6 @@
 # Install in an existing Backstage app
 
-**Plugin v0.3.0.** Start with a matching package pair in an isolated host. Use the host's `react-router-dom` ^6.30.0 instance. Review the [release scope](release-0.3.0.md) and [central catalog migration](central-catalog.md#migration). For native composition use [Controller v0.8.5 and verified pins](golden-path-085.md) with the [native runtime matrix](design/catalog-v1alpha3.md). The v0.6.0 image below is only for the legacy lane.
+**Plugin v0.3.0.** Start with a matching package pair in an isolated host. The frontend uses Backstage navigation hooks. Audit the host router separately. Review the [release scope](release-0.3.0.md) and [central catalog migration](central-catalog.md#migration). For native composition use [Controller v0.8.5 and verified pins](golden-path-085.md) with the [native runtime matrix](design/catalog-v1alpha3.md). The v0.6.0 image below is only for the legacy lane.
 
 **Plugin v0.2.0.** Requires controller v0.6.0, matching CRDs, a pinned image, a compatible runner and an existing Backstage host using the new frontend and backend systems. Start in an isolated portal with the build instructions below. See the [qualification limits](release-0.2.0.md). The entity extension uses the Catalog React alpha entry point.
 
@@ -37,7 +37,7 @@ npm test
 npm pack --workspaces
 ```
 
-The two archives are named `iacstack-backstage-plugin-iacstack-0.3.0.tgz` and `iacstack-backstage-plugin-iacstack-backend-0.3.0.tgz`. Copy them into a private local folder accessible to the app's package manager. In the example below replace /tmp/plugins with the absolute path. Install React 18, React DOM 18 and React Router 6 as supplied by the app.
+The two archives are named `iacstack-backstage-plugin-iacstack-0.3.0.tgz` and `iacstack-backstage-plugin-iacstack-backend-0.3.0.tgz`. Copy them into a private local folder accessible to the app's package manager. In the example below replace /tmp/plugins with the absolute path. Use React and React DOM from the host. The frontend no longer requires a direct React Router peer. The local Backstage fixture uses React 18.3.1 and React Router 7.18.8. Some Backstage packages still declare React Router 6 peers. Check the host's supported adapter, peer ranges and resolved versions before rollout. Installing this plugin does not patch the host. Verify all router copies against [GHSA-x8j4-g9rr-8j87](https://github.com/advisories/GHSA-x8j4-g9rr-8j87) and test entity navigation, query parameters and browser history in the target app.
 
 ```sh
 yarn --cwd packages/app add file:/tmp/plugins/iacstack-backstage-plugin-iacstack-0.3.0.tgz

@@ -4,6 +4,12 @@
 
 - Compose native public outputs in Golden Path Studio using Controller v0.8.5. Preserve lists and objects, validate direct dependency bindings and project authorized publication state.
 - Add version-specific native operation checks, typed requests, frozen inline Argo evidence and scoped Tekton review support. See [release notes and limitations](docs/release-0.3.0.md).
+- Preserve JSON types such as `listen_port: 80`. Document `Retain`, reverse dependency blocking for `Destroy` and reuse of the consumer's last successful apply. The three example manifests were checked against Controller v0.8.5 code. Real-cluster Git review, approval, AWS and Ansible qualification is pending.
+
+### Dependency review
+
+- Fixed [GHSA-x8j4-g9rr-8j87](https://github.com/advisories/GHSA-x8j4-g9rr-8j87) in the development host by pinning React Router and React Router DOM to 7.18.8. The plugin uses Backstage navigation APIs and drops its direct Router 6 peer. Audit each consuming host separately.
+- `npm audit --omit=dev` reported **eight moderate entries in the runtime tree**, including affected parent packages. Two upstream advisories account for them. Backstage Catalog and Core Components pull in the syntax highlighter, Refractor and [PrismJS 1.27.0](https://github.com/advisories/GHSA-x7hr-w5r2-h6wg). Material Table Core pulls in [UUID 3.4.0](https://github.com/advisories/GHSA-w5hq-g745-h8pq). Neither is a direct plugin dependency. Both audits passed the high/critical threshold. Track compatible upstream updates and recheck the host lockfile before rollout.
 
 ### Incorporated v0.2.6 work
 
