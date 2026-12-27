@@ -3,6 +3,14 @@ import { resolve } from 'node:path';
 import assert from 'node:assert/strict';
 import { startLab } from '../demo/lab';
 
+// Requests can include a check and a run with the same resource name.
+export async function expectOriginalFailedRun(page: Page) {
+  const original = page.locator('.ia-step').filter({
+    has: page.getByText('Run first-run', { exact: true }),
+  });
+  await original.getByText('Failed', { exact: true }).waitFor();
+}
+
 // No mutation endpoint is exposed on the read-only demo server. Only this
 // isolated Playwright page forwards the single confirmed command to the host.
 export async function retryBrowser(
