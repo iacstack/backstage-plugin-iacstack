@@ -14,7 +14,15 @@ import {
   compatible,
 } from '../plugins/backend/src/access';
 import { retrySpec, retryIdentity, retryDigest, readRetry } from '../plugins/backend/src/retry';
-import { execute, readStack, snapshot, input } from '../plugins/backend/src/commands';
+import {
+  execute,
+  readStack,
+  snapshot,
+  input,
+  eligible,
+  runSpec,
+  prepareRetry,
+} from '../plugins/backend/src/commands';
 import { retryView } from '../plugins/backend/src/router';
 
 const intent = {
@@ -358,4 +366,107 @@ test('the pinned retry profile refuses missing, active or uncertain closure even
     assert.notEqual((await retryView(c, candidate, x, controllerVersion)).state, 'Eligible');
     assert.equal(creates.length, 0);
   }
+});
+
+test('native runtime requires operation grant and preserves a typed override, check recovers its own receipt', async () => {
+  const { c } = fixture();
+  const obj = {
+    ...raw,
+    spec: {
+      ...raw.spec,
+      inputs: { enabled: false },
+      allowedOverrides: { enabled: { enum: [false, true] } },
+    },
+    status: {
+      ...raw.status,
+      observedGeneration: 3,
+      capabilities: { ...raw.status.capabilities, check: true, resolutionHash: run.intentHash },
+    },
+  };
+  const stack = stackSchema.parse(obj);
+  c.scope.deployment.version = 'v0.8.0';
+  c.scope.deployment.native = {
+    readersVerified: true,
+    bundle: '4c62eccfcdbca44203a382d88a0aa4dbacabc3c3e5b5434443d802139d753c8c',
+    revision: 'a'.repeat(40),
+    controllerSHA256: image.split(':')[1],
+    crdsSHA256: 'b'.repeat(64),
+    runnerSHA256: 'c'.repeat(64),
+    integrationHashes: [run.intentHash],
+  };
+  const target = c.grant.targets[0];
+  target.authorizedRunner = 'v0.8.0';
+  target.native = {
+    uid: 'stack-uid',
+    generation: 3,
+    engine: 'argo',
+    operations: ['run', 'check'],
+    integrationHash: run.intentHash,
+    values: { enabled: [false, true] },
+  };
+  assert.equal(await runtime(c), 'v0.8.0');
+  assert.equal(eligible(c, stack, 'v0.8.0', 'run'), true);
+  assert.equal(eligible(c, stack, 'v0.8.0', 'reconcile'), false);
+  assert.deepEqual(runSpec(c, stack, { enabled: false }, 'v0.8.0').runtimeOverrides, {
+    enabled: false,
+  });
+  assert.throws(() => runSpec(c, stack, { enabled: 'false' }, 'v0.8.0'));
+  const call = c.call;
+  let record: Record<string, unknown> | undefined,
+    posts = 0;
+  c.call = (async (path: string, method: string, body: Record<string, unknown>) => {
+    if (path.endsWith('/worker')) return obj;
+    if (path.endsWith('/selfsubjectaccessreviews')) return { status: { allowed: true } };
+    if (path === '/apis/iacstack.io/v1alpha1') {
+      const info = (await call(path)) as { resources: unknown[] };
+      info.resources.push({
+        name: 'iacstackcheckrequests',
+        namespaced: true,
+        kind: 'IaCStackCheckRequest',
+        verbs: ['get', 'create'],
+      });
+      return info;
+    }
+    if (path.includes('/iacstackcheckrequests')) {
+      if (method === 'POST') {
+        posts++;
+        record = { ...body, metadata: { ...(body.metadata as object), uid: 'check-1' } };
+        throw new Failure(503, 'Unavailable');
+      }
+      return record;
+    }
+    return call(path);
+  }) as Client['call'];
+  c.allowed = () => true;
+  const command = {
+    action: 'check',
+    snapshot: snapshot(stack),
+    key: 'c20610f3-1d5c-491e-8484-11692aa2c771',
+  };
+  const receipt = await execute(c, 'worker', command);
+  assert.equal(receipt.uid, 'check-1');
+  assert.equal((record!.spec as { operation: string }).operation, 'Check');
+  await assert.rejects(execute(c, 'worker', { ...command, overrides: {} }));
+  const effective = { ...intent, inputs: { enabled: true } };
+  const failed = {
+    ...run,
+    intent: effective,
+    intentHash: retryDigest(effective),
+    integration: {
+      ...run.integration,
+      controllerClaim: true,
+    },
+  };
+  const prior = stackSchema.parse({ ...obj, status: { ...obj.status, execution: failed } });
+  await assert.rejects(prepareRetry(c, prior, failed, 'v0.8.0'));
+  target.native.operations = ['retry'];
+  const retry = await prepareRetry(c, prior, failed, 'v0.8.0');
+  assert.equal(retry.spec.intentHash, failed.intentHash);
+  assert.equal((await retryView(c, prior, failed, 'v0.8.0')).state, 'Eligible');
+  assert.ok(!('runtimeOverrides' in retry.spec));
+  target.native.values = { enabled: [false] };
+  await assert.rejects(prepareRetry(c, prior, failed, 'v0.8.0'));
+  target.native.operations = ['run'];
+  await assert.rejects(execute(c, 'worker', command));
+  assert.equal(posts, 1);
 });

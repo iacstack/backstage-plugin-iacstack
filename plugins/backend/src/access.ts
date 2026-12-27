@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { inputValue } from './native';
 import { createPermission } from '@backstage/plugin-permission-common';
 import { dns, label, Failure, requireThat } from './contract';
 import { request } from 'node:https';
@@ -20,6 +21,7 @@ const verbs = [
   'retry',
   'review',
   'decide',
+  'check',
   'template',
   'design',
   'consume',
@@ -29,7 +31,7 @@ export const permissions = verbs.map((v) =>
   createPermission({
     name: 'iacstack.' + v,
     attributes: {
-      action: ['run', 'retry', 'decide', 'template', 'design', 'consume'].includes(v)
+      action: ['run', 'check', 'retry', 'decide', 'template', 'design', 'consume'].includes(v)
         ? 'create'
         : v === 'reconcile'
           ? 'update'
@@ -62,6 +64,29 @@ const grant = z
             name: dns,
             workflow: label,
             authorizedRunner: z.string().optional(),
+            native: z
+              .object({
+                uid: z.string().min(1),
+                generation: z.number().int().positive().safe(),
+                integrationHash: z.string().regex(/^[a-f0-9]{64}$/),
+                engine: z.enum(['argo', 'tekton']),
+                operations: z
+                  .array(
+                    z.enum([
+                      'run',
+                      'reconcile',
+                      'review',
+                      'decide',
+                      'check',
+                      'retry',
+                      'publications',
+                    ]),
+                  )
+                  .min(1),
+                values: z.record(z.string(), z.array(inputValue).min(1).max(16)),
+              })
+              .strict()
+              .optional(),
             values: z.record(z.string(), z.array(z.string()).max(100)).default({}),
           })
           .strict(),
@@ -107,6 +132,18 @@ const scope = z
     api: origin,
     caFile: z.string().optional(),
     deployment: z.object({
+      native: z
+        .object({
+          bundle: z.literal('4c62eccfcdbca44203a382d88a0aa4dbacabc3c3e5b5434443d802139d753c8c'),
+          readersVerified: z.literal(true),
+          revision: z.string().regex(/^[a-f0-9]{40}$/),
+          controllerSHA256: z.string().regex(/^[a-f0-9]{64}$/),
+          crdsSHA256: z.string().regex(/^[a-f0-9]{64}$/),
+          runnerSHA256: z.string().regex(/^[a-f0-9]{64}$/),
+          integrationHashes: z.array(z.string().regex(/^[a-f0-9]{64}$/)).min(1),
+        })
+        .strict()
+        .optional(),
       namespace: label,
       name: dns,
       version: z.string(),
@@ -125,6 +162,19 @@ const scope = z
         ),
       )
       .default([]),
+    tektonReviews: z
+      .array(
+        z
+          .object({
+            stackUID: z.string().min(1).max(128),
+            workflowUID: z.string().min(1).max(128),
+            planID: z.string().regex(/^[a-f0-9]{64}$/),
+            content: z.string().min(1).max(262144),
+          })
+          .strict(),
+      )
+      .max(32)
+      .optional(),
     argo: origin.optional(),
     links: z
       .object({
@@ -436,19 +486,42 @@ export async function authorized(c: Client, verb: string, resource: string, name
     return false;
   }
 }
+// Legacy release pins remain the sole inputs to the published-image check.
 export const controllerVersion = 'v0.6.0';
 export const candidateRevision = 'ec20cee51f28b1d1ff482939f8c433f3ed59cad6';
 export const candidateImage =
   'ghcr.io/iacstack/iacstack-controller@sha256:d0845b7e6b74953954b714611e6e289a2362ce2a56c3a8525283ac49687cc802';
+// Metadata only. Native deployments supply their own verified pins.
+export const controllerCompatibility = Object.freeze({
+  legacy: Object.freeze({
+    version: controllerVersion,
+    revision: candidateRevision,
+    image: candidateImage,
+  }),
+  native: Object.freeze({ version: 'v0.8.0', status: 'development' }),
+  composition: Object.freeze({ version: 'v0.8.5', status: 'development' }),
+});
+export function isNative(version?: string): version is 'v0.8.0' | 'v0.8.5' {
+  return (
+    version === controllerCompatibility.native.version ||
+    version === controllerCompatibility.composition.version
+  );
+}
 export const retryResource = 'iacstackretryrequests';
 export const retryKind = 'IaCStackRetryRequest';
 export async function compatible(c: Client) {
   return (await runtime(c)) === controllerVersion;
 }
 // Never infer a controller version from a mutable tag or partial rollout.
-export async function runtime(c: Client) {
+export const checkResource = 'iacstackcheckrequests';
+export async function runtime(c: Client, forCheck = false) {
   const d = c.scope.deployment;
-  if (d.version !== controllerVersion || !d.image || d.image !== candidateImage) return;
+  const native =
+    isNative(d.version) &&
+    d.native?.readersVerified === true &&
+    d.image?.endsWith('@sha256:' + d.native.controllerSHA256);
+  if (!native && (d.version !== controllerVersion || !d.image || d.image !== candidateImage))
+    return;
   try {
     const [raw, discovery] = await Promise.all([
       c.call('/apis/apps/v1/namespaces/' + d.namespace + '/deployments/' + d.name),
@@ -488,6 +561,19 @@ export async function runtime(c: Client) {
         ),
       })
       .parse(discovery);
+    if (
+      forCheck &&
+      (!native ||
+        !api.resources.some(
+          (r) =>
+            r.name === checkResource &&
+            r.namespaced &&
+            r.kind === 'IaCStackCheckRequest' &&
+            r.verbs?.includes('get') &&
+            r.verbs.includes('create'),
+        ))
+    )
+      return;
     const names = api.resources.map((r) => r.name);
     const image = dep.spec.template.spec.containers.find((k) => k.name === 'controller')?.image;
     if (!(
@@ -508,7 +594,7 @@ export async function runtime(c: Client) {
       retry.verbs?.includes('get') &&
       retry.verbs.includes('create')
     )
-      return controllerVersion;
+      return native ? d.version : controllerVersion;
   } catch {
     return;
   }

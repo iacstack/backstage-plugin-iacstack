@@ -1,4 +1,6 @@
+import { verifyInline } from './argoInline';
 import { createHash } from 'node:crypto';
+import { tasksFor, taskLog, publishedReview } from './tekton';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import {
@@ -34,7 +36,9 @@ const workflowSchema = z.object({
   metadata,
   spec: z.object({
     arguments: params,
-    workflowTemplateRef: z.object({ name: label }),
+    workflowTemplateRef: z
+      .object({ name: label, clusterScope: z.literal(false).optional() })
+      .optional(),
     serviceAccountName: label,
   }),
   status: z.object({
@@ -86,7 +90,15 @@ function bound(s: Stack, raw: unknown, namespace: string) {
         m.namespace === x.integration?.namespace &&
         e.intentHash === x.intentHash,
     );
-  return { w, e };
+  const hint = m.annotations?.['iacstack.io/native-binding'];
+  const current = m.uid === x?.workflowUID;
+  const reference = w.spec.workflowTemplateRef;
+  if (reference) {
+    requireThat(hint === undefined && (!current || x?.integration?.registration === undefined));
+    return { w: { ...w, template: reference.name }, e };
+  }
+  const template = verifyInline(s, raw, hint, current, namespace, m.name, e.intentHash);
+  return { w: { ...w, template }, e };
 }
 function path(namespace: string) {
   return '/apis/argoproj.io/v1alpha1/namespaces/' + label.parse(namespace) + '/workflows';
@@ -158,6 +170,7 @@ export async function history(c: Client, s: Stack) {
 export async function workflow(c: Client, s: Stack, uid: string) {
   permit(c.allowed('execution'));
   const x = s.status.execution;
+  supported(x?.workflowUID !== uid || !x.integration?.engine || x.integration.engine === 'argo');
   const ref =
     x?.workflowUID === uid
       ? { namespace: x.integration?.namespace, name: x.workflow }
@@ -173,6 +186,22 @@ export async function workflow(c: Client, s: Stack, uid: string) {
   return w;
 }
 export async function steps(c: Client, s: Stack, uid: string) {
+  if (
+    s.status.execution?.workflowUID === uid &&
+    s.status.execution?.integration?.engine === 'tekton'
+  ) {
+    const tasks = await tasksFor(c, s, uid);
+    return tasks.map(({ id, name, type, phase, started, finished, logs }) => ({
+      id,
+      name,
+      type,
+      phase,
+      started,
+      finished,
+      logs,
+      artifacts: [],
+    }));
+  }
   const w = await workflow(c, s, uid);
   return Object.entries(w.status.nodes ?? {})
     .filter(([id, n]) => id === n.id)
@@ -244,6 +273,15 @@ const pod = z.object({
   }),
 });
 export async function evidence(c: Client, s: Stack, uid: string, id: string, name?: string) {
+  if (
+    s.status.execution?.workflowUID === uid &&
+    s.status.execution?.integration?.engine === 'tekton'
+  ) {
+    supported(!name);
+    const content = safeText(await taskLog(c, s, uid, id));
+    supported(Buffer.byteLength(content) <= 49152);
+    return { content, truncated: false };
+  }
   const w = await workflow(c, s, uid),
     m = w.metadata,
     n = w.status.nodes?.[id];
@@ -304,10 +342,15 @@ export async function review(c: Client, s: Stack, g: Gate) {
   );
   permit(
     target &&
-      Object.entries(target.values).every(([key, allowed]) =>
-        allowed.includes(x?.intent?.inputs?.[key] ?? ''),
-      ),
+      Object.entries(target.values).every(([key, allowed]) => {
+        const value = x?.intent?.inputs?.[key];
+        return typeof value === 'string' && allowed.includes(value);
+      }),
   );
+  if (integration?.engine === 'tekton') {
+    const content = await publishedReview(c, s, g);
+    return reviewReceipt(c, s, g, content);
+  }
   supported(
     integration?.approvalRequest && integration.templateRef && integration.serviceAccountName,
   );
@@ -316,7 +359,11 @@ export async function review(c: Client, s: Stack, g: Gate) {
   const values = gate?.inputs?.parameters.filter((p) => p.name === 'iacstack-approval-request');
   requireThat(
     w.spec.serviceAccountName === integration.serviceAccountName &&
-      w.spec.workflowTemplateRef.name === integration.templateRef &&
+      w.template === integration.templateRef &&
+      (w.spec.workflowTemplateRef !== undefined ||
+        (g.workflowUID === x?.workflowUID &&
+          w.template === s.spec.workflowRef?.name &&
+          !!g.preview)) &&
       gate?.id === g.nodeID &&
       gate.type === 'Suspend' &&
       gate.phase === 'Running' &&
@@ -348,6 +395,9 @@ export async function review(c: Client, s: Stack, g: Gate) {
   requireThat(
     (await workflow(c, s, g.workflowUID)).metadata.resourceVersion === w.metadata.resourceVersion,
   );
+  return reviewReceipt(c, s, g, content);
+}
+function reviewReceipt(c: Client, s: Stack, g: Gate, content: string) {
   return {
     content,
     verified: !!g.preview,

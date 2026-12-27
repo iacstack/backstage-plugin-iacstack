@@ -75,6 +75,124 @@ const values = { 'shared.hostname': 'payment-edge' };
 const consume = { ...target, service: 'payment', values, mode: 'consume', ref: linux };
 const design = { ...target, mode: 'design', base: linux, definition: published };
 const simulation = { ...design, service: 'payment', values };
+test('a new offering and its composite stay undiscoverable until separate reviewed pins', async () => {
+  const source = {
+    ...catalog.bindings[0],
+    path: 'modules/event-stream',
+    engine: 'opentofu',
+    workflow: 'plan-stream',
+  };
+  const data = registry.parse({ ...catalog, bindings: [...catalog.bindings, source] });
+  const local = { ...scope, catalog: { ...scope.catalog!, registry: data } };
+  const author = { ...designer, scope: local },
+    requester = { ...squad, scope: local };
+  const files = new Map<string, string>();
+  const repo = {
+    ...scm,
+    read: async (path: string, sha: string) => files.get(path) ?? scm.read(path, sha),
+  };
+  const meta = {
+    title: 'Event stream',
+    description: 'Provision a partitioned stream',
+    category: 'messaging',
+    technology: 'opentofu',
+    domain: 'payments',
+    owner: 'platform',
+    tags: [],
+    id: 'event-stream',
+    version: 'v1',
+    kind: 'Offering',
+  };
+  const draft = {
+    ...meta,
+    apiVersion: 'portal.iacstack.io/v1alpha2',
+    source,
+    schema: {
+      type: 'object',
+      properties: { partitions: { type: 'integer', minimum: 1, maximum: 64, default: 3 } },
+      required: ['partitions'],
+      additionalProperties: false,
+    },
+  };
+  const proposal = await catalogPreview(
+    author,
+    { ...target, mode: 'design', definition: draft },
+    repo,
+  );
+  assert.equal(proposal.files[0].path, 'offerings/event-stream/v1.yaml');
+  const offer = ref.parse({
+    kind: meta.kind,
+    id: meta.id,
+    version: 'v1',
+    digest: sha256(proposal.files[0].content),
+  });
+  const single = { ...consume, ref: offer, values: {} };
+  files.set(proposal.files[0].path, proposal.files[0].content);
+  assert.equal(search(requester, { q: 'event' }).total, 0);
+  await assert.rejects(catalogPreview(requester, single, repo));
+  const commit = await repo.revision();
+  data.entries.push({ ...meta, ...offer, commit });
+  assert.equal(search(author, { q: 'stream', category: 'messaging' }).total, 1);
+  assert.equal(
+    parse((await catalogPreview(requester, single, repo)).files[0].content).spec.inputs.partitions,
+    '3',
+  );
+  const gp = {
+    ...meta,
+    id: 'event-pipeline',
+    kind: 'GoldenPath',
+    technology: 'composite',
+    title: 'Event pipeline',
+  };
+  const definition = {
+    ...gp,
+    apiVersion: draft.apiVersion,
+    shared: { type: 'object', properties: {}, required: [], additionalProperties: false },
+    stacks: [
+      {
+        name: 'stream',
+        offering: offer,
+        dependsOn: [],
+        parameters: { partitions: { expose: true } },
+      },
+      {
+        name: 'web',
+        offering: pin(2),
+        dependsOn: ['stream'],
+        parameters: { port: { fixed: 8080 }, server_name: { context: 'service' } },
+      },
+    ],
+  };
+  const input = { ...target, mode: 'design', definition };
+  const sample = { service: 'payment-feed', values: { 'stream.partitions': 6 } };
+  const preview = await simulate(author, { ...input, ...sample }, repo);
+  const blueprint = await catalogPreview(author, input, repo);
+  const pair = ref.parse({
+    kind: gp.kind,
+    id: gp.id,
+    version: 'v1',
+    digest: sha256(blueprint.files[0].content),
+  });
+  const order = { ...consume, ...sample, ref: pair };
+  files.set(blueprint.files[0].path, blueprint.files[0].content);
+  await assert.rejects(catalogPreview(requester, order, repo));
+  const next = registry.parse({
+    ...data,
+    entries: [...data.entries, { ...gp, ...pair, commit, requires: [offer, pin(2)] }],
+  });
+  local.catalog.registry = next;
+  assert.equal(search(requester, { q: 'event' }).total, 2);
+  const actual = await catalogPreview(requester, order, repo);
+  assert.deepEqual(actual.files, preview.files);
+  const [stream, web] = actual.files.map((f) => parse(f.content).spec);
+  assert.equal(stream.inputs.partitions, '6');
+  assert.equal(web.inputs.server_name, 'payment-feed');
+  assert.equal(web.inputs.port, '8080');
+  assert.deepEqual(web.dependsOn, [{ name: 'payment-feed-stream' }]);
+  await assert.rejects(
+    catalogPreview(requester, { ...order, values: { ...sample.values, 'web.port': 9000 } }, repo),
+  );
+});
 test('Linux Web Server reopens by exact pin, simulation and consumption use identical files and bounded forms', async () => {
   const a = await reopen(designer, linux, scm);
   assert.equal(stringify(a.def, { lineWidth: 0 }), base);
@@ -102,8 +220,9 @@ test('Linux Web Server reopens by exact pin, simulation and consumption use iden
   assert.equal(web.inputs.server_name, vm.inputs.hostname);
   assert.deepEqual(web.dependsOn, [{ name: 'payment-agents' }]);
   assert.equal(web.inputs.port, '8080');
-  assert.equal(vm.inputs.owner, 'payments');
-  assert.equal(vm.inputs.environment, 'lab');
+  assert.equal(vm.inputs.owner, undefined);
+  assert.equal(vm.inputs.environment, undefined);
+  assert.equal(vm.inputs.service, undefined);
   assert.ok(
     [vm, agents, web].every((v) => Object.values(v.inputs).every((t) => typeof t === 'string')),
   );
@@ -256,7 +375,7 @@ test('closed schemas, safe patterns, YAML and secret references', () => {
   for (const k of [
     'password',
     'script',
-    'owner',
+    'constructor',
     'token',
     'credential_ref',
     'foo_ref',

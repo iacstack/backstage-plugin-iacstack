@@ -1,3 +1,5 @@
+import { eligible as allowedOperation, nativeOptions } from './commands';
+import { publications } from './publications';
 import { checkedJson } from './offering';
 import { trace } from './trace';
 import { policyReport } from './evidence';
@@ -8,11 +10,13 @@ import { z } from 'zod';
 import {
   Access,
   controllerVersion,
+  isNative,
   Client,
   authorized,
   client,
   compatible,
   runtime as discover,
+  checkResource,
   list,
   permit,
   resources,
@@ -27,7 +31,9 @@ import {
   dns,
   label,
   requestView,
+  checkView,
   slotView,
+  metadata,
   stackSchema,
   summary,
   requireThat,
@@ -45,13 +51,76 @@ import {
 } from './commands';
 import { readRetry, receipt } from './retry';
 import { goldenInput } from './blueprint';
-import { authorizeCatalog, catalogPreview, details, search, simulate } from './catalog';
+import { describe, Session, selectLibrary } from './libraries';
+import {
+  libraryPreview,
+  libraryView,
+  authorizeCatalog,
+  catalogPreview,
+  details,
+  search,
+  simulate,
+} from './catalog';
 import { offer, preview, form, destination } from './golden';
 import type { Repository } from './scm';
 import { unavailable } from './scm';
 import { current, evidence, history, review, steps } from './evidence';
 
-export async function inventory(a: Access) {
+export const areas = ['operations', 'studio', 'catalog', 'review'] as const;
+type Area = (typeof areas)[number];
+export function permitsArea(a: Access, area: Area) {
+  if (!a.allowed('fleet')) return false;
+  switch (area) {
+    case 'operations':
+      return true;
+    case 'studio':
+      return offer(a)?.mode === 'design';
+    case 'catalog':
+      return (
+        offer(a)?.mode === 'consume' ||
+        !!(a.allowed('template') && a.scope.catalog?.templates.length)
+      );
+    case 'review':
+      return (
+        a.allowed('detail') &&
+        a.allowed('execution') &&
+        a.allowed('artifact') &&
+        a.allowed('review') &&
+        a.allowed('decide') &&
+        (!!a.scope.argo || !!a.scope.tektonReviews?.length) &&
+        a.scope.artifacts.length > 0 &&
+        a.grant.targets.some(
+          (t) =>
+            t.authorizedRunner === controllerVersion ||
+            (isNative(t.authorizedRunner) &&
+              t.native &&
+              (t.native.engine === 'argo' ? !!a.scope.argo : !!a.scope.tektonReviews?.length) &&
+              t.native.operations.includes('review') &&
+              t.native.operations.includes('decide')),
+        )
+      );
+  }
+}
+export function pendingTarget(c: Client, s: Stack, version = controllerVersion) {
+  const row = summary(s);
+  if (
+    row.state !== 'approval' ||
+    row.current === false ||
+    s.metadata.deletionTimestamp ||
+    s.spec.suspend ||
+    s.spec.lifecycle?.destroy ||
+    (isNative(version) ? !allowedOperation(c, s, version, 'decide') : !target(c, s))
+  )
+    return false;
+  // Reuse the decision preconditions. No artifact or plan bytes enter the queue.
+  try {
+    return c.scope.artifacts.includes(currentGate(s).artifact);
+  } catch {
+    return false;
+  }
+}
+export async function inventory(a: Access, area: Area = 'operations') {
+  permit(permitsArea(a, area));
   const { cluster, namespace, team, entities, environment } = a.scope;
   const scope = {
     mine: a.mine,
@@ -68,18 +137,43 @@ export async function inventory(a: Access) {
   };
   try {
     const c = await client(a);
+    const reviewVersion = area === 'review' ? await discover(c) : undefined;
+    if (area === 'review') {
+      supported(reviewVersion === controllerVersion || isNative(reviewVersion));
+      permit(
+        (await authorized(c, 'create', resources.approval)) &&
+          (await authorized(c, 'get', resources.approval)),
+      );
+    }
     const page = await list(c.call, c.base + resources.stack);
     if ((scope.golden || scope.templates?.length) && !(await compatible(c))) {
       scope.golden = undefined;
       scope.templates = undefined;
     }
+    const incompatible: Array<{ name: string; uid: string; generation: number }> = [];
     const rows = page.items.flatMap((item) => {
       const parsed = stackSchema.safeParse(item);
       if (!parsed.success || parsed.data.metadata.namespace !== namespace) {
         page.partial = true;
+        const identity = z
+          .object({
+            apiVersion: z.literal('iacstack.io/v1alpha1'),
+            kind: z.literal('IaCStack'),
+            metadata,
+          })
+          .safeParse(item);
+        if (
+          area === 'operations' &&
+          identity.success &&
+          identity.data.metadata.namespace === namespace
+        ) {
+          const { name, uid, generation } = identity.data.metadata;
+          incompatible.push({ name, uid, generation });
+        }
         return [];
       }
       const s = parsed.data;
+      if (area === 'review' && !pendingTarget(c, s, reviewVersion)) return [];
       return [
         {
           ...summary(s),
@@ -94,11 +188,23 @@ export async function inventory(a: Access) {
     return {
       ...scope,
       status: page.partial ? 'Partial' : 'Connected',
-      rows: rows.map(({ deps, ...r }) => ({
-        ...r,
-        dependencies: deps?.filter((d) => known.has(d)),
-        unresolved: deps?.some((d) => !known.has(d)),
-      })),
+      rows: [
+        ...incompatible.map((m) => ({
+          ...scope,
+          ...m,
+          detail: false,
+          state: 'unknown',
+          reason: 'IncompatibleContract',
+          condition: 'Unknown',
+          drift: 'Unknown',
+          policy: 'Unknown',
+        })),
+        ...rows.map(({ deps, ...r }) => ({
+          ...r,
+          dependencies: deps?.filter((d) => known.has(d)),
+          unresolved: deps?.some((d) => !known.has(d)),
+        })),
+      ],
     };
   } catch (e) {
     return {
@@ -109,13 +215,28 @@ export async function inventory(a: Access) {
     };
   }
 }
-async function fleet(scopes: Access[]) {
-  const visible = scopes.filter((a) => a.allowed('fleet'));
-  permit(visible.length);
+async function fleet(p: Session, requested: unknown) {
+  const scopes = p.access,
+    catalogs = (p.libraries ?? []).map(describe);
+  const keyOf = (mode: string) => (mode === 'design' ? 'studio' : 'catalog');
+  const allowedAreas = areas.filter(
+    (key) => scopes.some((a) => permitsArea(a, key)) || catalogs.some((c) => keyOf(c.mode) === key),
+  );
+  const area = z.enum(areas).optional().parse(requested) ?? allowedAreas[0];
+  permit(area && allowedAreas.includes(area));
+  const selected = catalogs.filter((c) => keyOf(c.mode) === area);
+  // Central browsing needs no cluster list or token. Keep older destinations separate.
+  const visible = selected.length ? [] : scopes.filter((a) => permitsArea(a, area));
   const groups = [];
   for (let i = 0; i < visible.length; i += 4)
-    groups.push(...(await Promise.all(visible.slice(i, i + 4).map(inventory))));
-  return { observedAt: new Date().toISOString(), groups };
+    groups.push(...(await Promise.all(visible.slice(i, i + 4).map((a) => inventory(a, area)))));
+  return {
+    observedAt: new Date().toISOString(),
+    groups,
+    areas: allowedAreas,
+    area,
+    catalogs: selected,
+  };
 }
 export async function retryView(
   c: Client,
@@ -123,13 +244,14 @@ export async function retryView(
   execution: unknown,
   version: Awaited<ReturnType<typeof discover>>,
 ) {
-  if (version !== controllerVersion)
+  if (version !== controllerVersion && !isNative(version))
     return {
       state: 'Unavailable',
       reason: 'IncompatibleRuntime',
     };
   if (!c.allowed('execution')) return { state: 'Unavailable', reason: 'Forbidden' };
-  if (!capabilities(s)?.retry) return { state: 'Unavailable', reason: 'CapabilityNotVerified' };
+  if (!(isNative(version) ? allowedOperation(c, s, version, 'retry') : capabilities(s)?.retry))
+    return { state: 'Unavailable', reason: 'CapabilityNotVerified' };
   const x = s.status.execution;
   const eligible = x?.retryEligible;
   const reason = code(x?.retryBlockedReason) ?? 'EvidenceUnavailable';
@@ -153,7 +275,7 @@ export async function retryView(
     return { state: eligible === false ? 'Blocked' : 'Unknown', reason, eligible, record };
   }
   try {
-    const q = await prepareRetry(c, s, execution);
+    const q = await prepareRetry(c, s, execution, version);
     try {
       const existing = await readRetry(c, s, { name: q.name, binding: q.previous.binding });
       return { state: 'Blocked', reason: 'RetryRequestExists', eligible, record: existing };
@@ -170,17 +292,18 @@ export async function retryView(
     };
   }
 }
-async function detail(c: Client, s: Stack, execution: unknown) {
+export async function detail(c: Client, s: Stack, execution: unknown, rawSpec: unknown) {
   const name = s.metadata.name;
   const version = await discover(c);
-  const runtime = version === controllerVersion;
-  const caps = runtime ? capabilities(s) : undefined;
+  const native = isNative(version);
+  const runtime = version === controllerVersion || native;
+  const caps = native ? s.status.capabilities : runtime ? capabilities(s) : undefined;
   const enabled =
     !!caps &&
     !s.metadata.deletionTimestamp &&
     !s.spec.lifecycle?.destroy &&
     !s.spec.suspend &&
-    !!target(c, s) &&
+    !!target(c, s, version) &&
     ['Continuous', 'OnDemand'].includes(summary(s).mode);
   let choices,
     canReconcile = false,
@@ -197,26 +320,41 @@ async function detail(c: Client, s: Stack, execution: unknown) {
     if (
       c.allowed('requests') &&
       c.allowed('run') &&
+      allowedOperation(c, s, version, 'run') &&
       (await authorized(c, 'create', resources.run)) &&
       (await authorized(c, 'get', resources.run))
     ) {
       try {
-        choices = options(c, s);
+        choices = native ? nativeOptions(c, s) : options(c, s);
       } catch {
         /* incomplete target inventory */
       }
     }
-    if (c.allowed('reconcile') && slot && 'version' in slot) {
+    if (
+      allowedOperation(c, s, version, 'reconcile') &&
+      c.allowed('reconcile') &&
+      slot &&
+      'version' in slot
+    ) {
       try {
-        runSpec(c, s, {});
+        runSpec(c, s, {}, version);
         canReconcile = await authorized(c, 'patch', resources.slot, name);
       } catch {
         /* base target is outside the grant */
       }
     }
-    if (c.argo && c.allowed('execution') && c.allowed('artifact') && c.allowed('review')) {
+    if (
+      (s.status.execution?.integration?.engine === 'tekton'
+        ? c.scope.tektonReviews?.length
+        : c.argo) &&
+      c.allowed('execution') &&
+      c.allowed('artifact') &&
+      c.allowed('review')
+    ) {
       try {
-        managed = c.scope.artifacts.includes(currentGate(s).artifact);
+        managed =
+          allowedOperation(c, s, version, 'review') &&
+          c.scope.artifacts.includes(currentGate(s).artifact);
       } catch {
         /* no eligible gate */
       }
@@ -243,7 +381,14 @@ async function detail(c: Client, s: Stack, execution: unknown) {
     row: summary(s),
     snapshot: snapshot(s),
     runtime,
+    publications:
+      version === 'v0.8.5' &&
+      c.allowed('execution') &&
+      allowedOperation(c, s, version, 'publications')
+        ? publications(s, rawSpec)
+        : undefined,
     capabilities: caps && {
+      engine: caps.engine,
       alias: caps.alias,
       claim: caps.claimProtocol,
       reviewDigest: caps.reviewDigest,
@@ -262,10 +407,21 @@ async function detail(c: Client, s: Stack, execution: unknown) {
     history: c.allowed('history') && c.allowed('execution'),
     choices,
     canReconcile,
+    canCheck: !!(
+      enabled &&
+      allowedOperation(c, s, version, 'check') &&
+      c.allowed('requests') &&
+      c.allowed('check') &&
+      (await discover(c, true)) === version &&
+      (await authorized(c, 'create', checkResource)) &&
+      (await authorized(c, 'get', checkResource)) &&
+      (await authorized(c, 'list', checkResource))
+    ),
     retry: await retryView(c, s, execution, version),
     managed,
     canDecide:
       managed &&
+      allowedOperation(c, s, version, 'decide') &&
       c.allowed('decide') &&
       (await authorized(c, 'create', resources.approval)) &&
       (await authorized(c, 'get', resources.approval)),
@@ -283,6 +439,20 @@ async function records(c: Client, s: Stack) {
       return [];
     }
   });
+  const checks: NonNullable<ReturnType<typeof checkView>>[] = [];
+  if (c.allowed('check')) {
+    try {
+      permit(await authorized(c, 'list', checkResource));
+      const page = await list(c.call, c.base + checkResource);
+      result.partial ||= page.partial;
+      for (const item of page.items) {
+        const view = checkView(s, item);
+        if (view) checks.push(view);
+      }
+    } catch {
+      result.partial = true;
+    }
+  }
   let decisions;
   if (c.allowed('review')) {
     try {
@@ -315,7 +485,7 @@ async function records(c: Client, s: Stack) {
       result.partial = true;
     }
   }
-  return { requests, decisions, partial: result.partial };
+  return { requests: [...requests, ...checks], decisions, partial: result.partial };
 }
 const params = z.object({
   cluster: label,
@@ -336,7 +506,7 @@ const params = z.object({
     'commands',
   ]),
 });
-type Principal = { user: string; access: Access[] };
+type Principal = Session;
 export function router(
   authenticate: (req: Request) => Promise<Principal>,
   repo: Repository,
@@ -394,7 +564,21 @@ export function router(
   }
   r.get(
     '/v1/fleet',
-    route((p) => fleet(p.access)),
+    route((p, req) => fleet(p, req.query.area)),
+  );
+  r.get(
+    '/v1/libraries/:id/:view',
+    route(async (p, req) => {
+      const grant = selectLibrary(p, req.params.id);
+      const a = libraryView(grant);
+      if (req.params.view === 'search') return search(a, req.query);
+      if (req.params.view === 'bindings') {
+        permit(a.allowed('design'));
+        return { bindings: grant.config.registry.bindings };
+      }
+      valid(req.params.view === 'details');
+      return details(a, req.query, await repo(a.scope));
+    }),
   );
   r.get(
     '/v1/catalog/:cluster/:ns/:view',
@@ -402,7 +586,8 @@ export function router(
       const a = p.access.find(
         (v) => v.scope.cluster === req.params.cluster && v.scope.namespace === req.params.ns,
       );
-      permit(a);
+      permit(a && (permitsArea(a, 'studio') || permitsArea(a, 'catalog')));
+      if (req.params.view === 'bindings') permit(a.allowed('design'));
       const c = await client(a);
       await authorizeCatalog(c);
       if (req.params.view === 'search') return search(a, req.query);
@@ -418,10 +603,17 @@ export function router(
     '/v1/catalog/:action',
     route(async (p, req) => {
       valid(req.is('application/json') && req.get('x-iacstack-action') === 'confirm');
+      if (req.body && Object.hasOwn(req.body, 'catalog')) {
+        valid(['preview', 'simulate'].includes(req.params.action));
+        return libraryPreview(p, req.body, repo, req.params.action === 'simulate');
+      }
       const a = p.access.find(
         (v) => v.scope.cluster === req.body.cluster && v.scope.namespace === req.body.namespace,
       );
-      permit(a);
+      permit(a && (permitsArea(a, 'studio') || permitsArea(a, 'catalog')));
+      if (req.params.action === 'simulate' || req.body.mode === 'design')
+        permit(a.allowed('design'));
+      if (req.body.mode === 'consume') permit(a.allowed('consume'));
       const c = await client(a);
       await authorizeCatalog(c);
       const scm = await repo(a.scope);
@@ -529,17 +721,16 @@ export function router(
           permit(c.allowed('execution') && c.allowed('artifact'));
           return { rules: await policyReport(c, s) };
         case 'status':
-          return detail(c, s, execution);
+          return detail(c, s, execution, rawSpec);
         case 'retry':
-          supported((await discover(c)) === controllerVersion);
+          supported([controllerVersion, 'v0.8.0', 'v0.8.5'].includes((await discover(c)) ?? ''));
           return readRetry(c, s, receipt.parse(req.query));
         case 'requests':
           return records(c, s);
         case 'history':
           return history(c, s);
         case 'review':
-          permit(target(c, s));
-          supported(await compatible(c));
+          permit(allowedOperation(c, s, await discover(c), 'review'));
           return review(c, s, currentGate(s));
         case 'steps':
           return steps(c, s, dns.parse(req.query.workflow));

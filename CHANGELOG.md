@@ -1,5 +1,28 @@
 # Changelog
 
+## v0.3.0
+
+- Compose native public outputs in Golden Path Studio using Controller v0.8.5. Preserve lists and objects, validate direct dependency bindings and project authorized publication state.
+- Add version-specific native operation checks, typed requests, frozen inline Argo evidence and scoped Tekton review support. See [release notes and limitations](docs/release-0.3.0.md).
+- Preserve JSON types such as `listen_port: 80`. Document `Retain`, reverse dependency blocking for `Destroy` and reuse of the consumer's last successful apply. The three example manifests were checked against Controller v0.8.5 code. Real-cluster Git review, approval, AWS and Ansible qualification is pending.
+
+### Dependency review
+
+- Fixed [GHSA-x8j4-g9rr-8j87](https://github.com/advisories/GHSA-x8j4-g9rr-8j87) in the development host by pinning React Router and React Router DOM to 7.18.8. The plugin uses Backstage navigation APIs and drops its direct Router 6 peer. Audit each consuming host separately.
+- `npm audit --omit=dev` reported **eight moderate entries in the runtime tree**, including affected parent packages. Two upstream advisories account for them. Backstage Catalog and Core Components pull in the syntax highlighter, Refractor and [PrismJS 1.27.0](https://github.com/advisories/GHSA-x7hr-w5r2-h6wg). Material Table Core pulls in [UUID 3.4.0](https://github.com/advisories/GHSA-w5hq-g745-h8pq). Neither is a direct plugin dependency. Both audits passed the high/critical threshold. Track compatible upstream updates and recheck the host lockfile before rollout.
+
+### Incorporated v0.2.6 work
+
+- Incorporate all four areas from the v0.2.5 development checkpoint.
+- Author centrally and use one version in multiple GitOps repositories. Grant access by explicit user or verified group plus host permission. Keep operational identity and cluster controls separate.
+- Make classification metadata optional, validate naming patterns, separate trusted context from public fields and serialize only declared inputs. **Migration requires reviewing workflows that relied on implicit inputs.** See the [guide](docs/central-catalog.md#migration).
+
+### Incorporated v0.2.5 work
+
+- Separate Operations, Golden Path Studio, Infrastructure Catalog and Change Review using server-authorized scopes and linkable routes within one Backstage plugin.
+- Show pending managed plans for explicit targets and reuse verified evidence, ticket requirements and the existing decision command.
+- Filter approved source choices and optionally pin an engine identifier in the reviewed binding. Keep existing registry files readable. See the [upgrade notes](docs/areas.md).
+
 ## v0.2.0
 
 Requires IaC Stack Controller v0.6.0. See [verified artifacts and qualification limits](docs/release-0.2.0.md).

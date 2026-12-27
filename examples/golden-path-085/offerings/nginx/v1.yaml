@@ -1,0 +1,34 @@
+apiVersion: portal.iacstack.io/v1alpha3
+version: v1
+kind: Offering
+wireProfile: native-json-v1
+source:
+  repository: https://github.com/example/configuration
+  path: playbooks/nginx
+  revision: cccccccccccccccccccccccccccccccccccccccc
+  engine: argo
+  workflow: ansible-web
+  release: v1.0.0
+lifecycle:
+  deletionPolicy: Retain
+reconciliation:
+  mode: Continuous
+id: nginx
+title: Configure NGINX with Ansible
+schema:
+  type: object
+  additionalProperties: false
+  required:
+    - host
+    - host_vars
+    - listen_port
+  properties:
+    host:
+      type: string
+    host_vars:
+      type: object
+    listen_port:
+      type: integer
+      default: 80
+executionData:
+  - BUILD_ID

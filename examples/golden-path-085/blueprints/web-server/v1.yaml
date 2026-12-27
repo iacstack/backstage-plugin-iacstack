@@ -1,0 +1,64 @@
+apiVersion: portal.iacstack.io/v1alpha3
+version: v1
+kind: GoldenPath
+id: web-server
+title: Web server on EC2
+namePattern: "{instance}-{node}"
+shared:
+  type: object
+  additionalProperties: false
+  required: []
+  properties: {}
+stacks:
+  - name: vpc
+    offering:
+      kind: Offering
+      id: vpc
+      version: v1
+      digest: 6fa337af729f8ec73a2d5605142ee7c6494475412e1db6bc28aba2305ff76168
+    dependsOn: []
+    parameters:
+      cidr:
+        expose: true
+  - name: ec2
+    offering:
+      kind: Offering
+      id: ec2
+      version: v1
+      digest: 867aa544a6488668e61190b21b233e77b083aa37c68a222ee04e43c86745523a
+    dependsOn:
+      - vpc
+    parameters:
+      vpc_id:
+        output:
+          stack: vpc
+          name: vpc_id
+      subnet_id:
+        output:
+          stack: vpc
+          name: subnet_id
+      security_group_ids:
+        output:
+          stack: vpc
+          name: security_group_ids
+      instance_type:
+        expose: true
+  - name: nginx
+    offering:
+      kind: Offering
+      id: nginx
+      version: v1
+      digest: af59c64d3bb6056e9f9871f8f4df3c8e06954c452cf27a0749aa28c3f83875e0
+    dependsOn:
+      - ec2
+    parameters:
+      host:
+        output:
+          stack: ec2
+          name: private_ip
+      host_vars:
+        output:
+          stack: ec2
+          name: host_vars
+      listen_port:
+        useDefault: true

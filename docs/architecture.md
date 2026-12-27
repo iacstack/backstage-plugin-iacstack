@@ -1,5 +1,9 @@
 # Architecture
 
+## v0.2.6 development boundary
+
+[ADR 0010](adr/0010-independent-catalog.md) adds a central path alongside the original scope-bound configuration. The HTTP broker and Scaffolder resolve the same host principal, permissions, catalog rule and public context. Design reads and proposes against the definition repository. Consumption reads that repository and proposes against a separately pinned destination base. The renderer validates typed primitives and delegates the wire format to a [versioned encoder](../plugins/backend/src/wire.ts). Central paths never construct a Kubernetes client. [Configuration and migration](central-catalog.md) cover old pins and merge checks.
+
 IaC Stack for Backstage is an opt-in client of existing Kubernetes contracts and host services. See [RFC-004](https://github.com/iacstack/iac-stack-controller/blob/main/docs/design/rfc-004-backstage-integration.md), the [ADR index](adr/README.md) and [roadmap](../ROADMAP.md). This document maps responsibilities; [installation](install.md) and release evidence govern support.
 
 ```mermaid
@@ -27,8 +31,16 @@ flowchart LR
 | SCM publishing and revalidation | [scaffolder](../plugins/backend/src/scaffolder.ts), [SCM](../plugins/backend/src/scm.ts), [SCM guide](scm.md); frozen target and files, no base writes or automatic merge |
 | Retained history and verified provenance | [evidence](../plugins/backend/src/evidence.ts), [trace](../plugins/backend/src/trace.ts); fail closed, no parallel archive or inferred result |
 
-A caller selects authorized offerings and destinations. The backend reads reviewed immutable Git definitions and source pins, validates typed values with a restricted JSON Schema and renders deterministic string inputs. Golden Paths compose named nodes, shared parameters and declared dependencies, not runtime output values. Preview must match the Git proposal. Human Git review and CD sync are independent; neither equals a controller authorization or apply. Operational commands target only the controller's supported request/decision contract. Unknown observations, partial connectivity and expired evidence remain visible.
+In v0.3 development, [ADR 0012](adr/0012-public-output-composition.md) adds opt-in typed outputs to the central catalog. The [0.8.5 walkthrough](golden-path-085.md) covers the binding and the separate authorized public status projection. The renderer emits same-namespace inputRefs. Resolution belongs to the controller.
+
+In the legacy flow, a caller selects authorized offerings and destinations. The backend reads reviewed immutable Git definitions and source pins, validates typed values with a restricted JSON Schema and renders deterministic string inputs. Golden Paths compose named nodes, shared parameters and declared dependencies, not runtime output values. Preview must match the Git proposal. Human Git review and CD sync are independent; neither equals a controller authorization or apply. Operational commands target only the controller's supported request/decision contract. Unknown observations, partial connectivity and expired evidence remain visible.
 
 The published v0.2.0 targets only controller v0.6.0, with the exact official mapping documented in [qualification](release-0.2.0.md). Lab results do not certify production compatibility. Argo Workflow evidence is the supported adapter; controller Tekton support does not imply portal Tekton evidence or decisions. Future adapter work requires explicit design and qualification. No Grafana/Policy Gate dependency, new CRD, state database, arbitrary executable form or automatic version upgrade.
 
 See [qualification runbook](qualification-runbook.md) for CI/release and [EKS smoke](eks-smoke.md) for opt-in cloud transport checks.
+
+## Reading retained Argo evidence in the v0.3 development branch
+
+Operations and Review share [one Workflow reader](../plugins/backend/src/evidence.ts). A referenced run names its template in `spec.workflowTemplateRef`. A native registration carries a frozen [inline definition](../plugins/backend/src/argoInline.ts). For the current attempt its annotation must agree with the Controller snapshot, including the template UID, account UID, mapping and digest. Earlier attempts use their own retained binding in the authorized execution namespace. The reader checks the original intent, attempt name and definition digest without looking up the live template. Missing evidence can make history partial.
+
+Review still requires the current managed gate, published artifact and matching preview for native registrations. The receipt uses the existing actor, stack version, gate and content. After a local build, run `npx --offline tsx --test tests/argo-inline-http.ts` for the compiled GET routes with a local fixture. This verifies the read path only. See [ADR 0004](adr/0004-evidence-and-topology.md).

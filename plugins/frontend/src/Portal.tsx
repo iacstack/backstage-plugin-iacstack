@@ -23,6 +23,8 @@ import {
   GitPullRequest,
 } from 'lucide-react';
 import {
+  Area,
+  areaNames,
   Call,
   Row,
   Fleet,
@@ -36,6 +38,7 @@ import {
   downstream,
 } from './model.js';
 import { Operations } from './Operations.js';
+import { CentralCatalog } from './OfferingCatalog.js';
 import { GoldenPaths } from './GoldenPaths.js';
 
 export function useRead<T>(call: Call, path: string, tick: number) {
@@ -224,8 +227,44 @@ const filters = [
 ] as const;
 const filterValue = (r: Row, field: (typeof filters)[number]) =>
   field === 'drift' ? driftLabel(r) : r[field];
-export function Portal({ call, entity }: { call: Call; entity?: string }) {
-  const [builder, openBuilder] = useState(false);
+type PortalProps = {
+  explicit?: boolean;
+  call: Call;
+  entity?: string;
+  area?: string;
+  navigate?: (a: Area) => void;
+};
+export function Portal(props: PortalProps) {
+  const [local, go] = useState<Area>('operations');
+  const area = props.area ?? local;
+  if (!Object.prototype.hasOwnProperty.call(areaNames, area))
+    return <p role="alert">Unknown IaC Stack area.</p>;
+  return (
+    <Workspace
+      key={area}
+      call={props.call}
+      entity={props.entity}
+      explicit={props.explicit}
+      area={area as Area}
+      navigate={props.navigate ?? go}
+    />
+  );
+}
+function Workspace({
+  explicit,
+  call,
+  entity,
+  area,
+  navigate,
+}: {
+  call: Call;
+  entity?: string;
+  explicit?: boolean;
+  area: Area;
+  navigate: (a: Area) => void;
+}) {
+  const builder = area === 'studio' || area === 'catalog',
+    review = area === 'review';
   const [tick, setTick] = useState(0),
     [auto, automatic] = useState(true),
     [selected, choose] = useState(''),
@@ -244,9 +283,21 @@ export function Portal({ call, entity }: { call: Call; entity?: string }) {
       return () => clearInterval(id);
     }
   }, [auto]);
-  const { data, error } = useRead<Fleet>(call, 'fleet', tick);
-  const [all, switchScope] = useState(false);
+  const { data, error } = useRead<Fleet>(
+    call,
+    area === 'operations' && !explicit ? 'fleet' : 'fleet?area=' + area,
+    tick,
+  );
+  const landing =
+    !entity && !explicit && area === 'operations' && data?.area && data.area !== 'operations'
+      ? data.area
+      : undefined;
+  useEffect(() => {
+    if (landing) navigate(landing);
+  }, [landing, navigate]);
+  const [all, switchScope] = useState(review || builder);
   const { groups, mapped } = scopeView(data?.groups ?? [], entity, all);
+  const permitted = data?.areas ?? ['operations'];
   const partial = groups.some((g) => g.status !== 'Connected');
   const rows = groups.flatMap((g) => g.rows ?? []);
   const visible = rows.filter(
@@ -258,6 +309,7 @@ export function Portal({ call, entity }: { call: Call; entity?: string }) {
     .filter(metrics[metric][2])
     .sort(
       (a, b) =>
+        (review ? Date.parse(a.deadline ?? '') - Date.parse(b.deadline ?? '') : 0) ||
         Number(!!b.service) - Number(!!a.service) ||
         a.name.localeCompare(b.name) ||
         key(a).localeCompare(key(b)),
@@ -266,21 +318,42 @@ export function Portal({ call, entity }: { call: Call; entity?: string }) {
   const row = rows.find((r) => key(r) === selected);
   const available = groups.some((g) => g.rows);
   const offers = [...new Set(groups.flatMap((g) => g.templates ?? []))];
-  const destinations = groups.filter((g) => g.golden && g.status === 'Connected');
+  const destinations = groups.filter(
+    (g) =>
+      g.golden?.mode === (area === 'studio' ? 'design' : 'consume') && g.status === 'Connected',
+  );
   const select = (r: Row) => {
     choose(key(r));
-    setTab('Overview');
+    setTab(review ? 'Governance' : 'Overview');
     root.current?.scrollIntoView();
   };
   const refresh = () => setTick((n) => n + 1);
+  if (landing) return <p role="status">Opening authorized area…</p>;
+  if (error || (data && !permitted.includes(area)))
+    return (
+      <div className="ia-root">
+        <p role="alert">{error ?? 'Area unavailable for this account.'}</p>
+        {explicit && !entity && (
+          <button
+            onClick={() => {
+              const home = new URL(window.location.href);
+              home.searchParams.delete('area');
+              window.location.assign(home.href);
+            }}
+          >
+            Return to IaC Stack
+          </button>
+        )}
+      </div>
+    );
   return (
     <div className="ia-root" ref={root}>
       <header className="ia-line">
         <div className="ia-logo" aria-hidden="true" />
         <div>
-          <h1>{builder ? 'Golden Paths' : (row?.name ?? 'IaC Stack')}</h1>
+          <h1>{row?.name ?? (area === 'operations' ? 'IaC Stack' : areaNames[area])}</h1>
           <div className="ia-brand">
-            {(row || builder) && (
+            {(row || area !== 'operations') && (
               <>
                 IaC Stack <span>/</span>
               </>
@@ -295,25 +368,39 @@ export function Portal({ call, entity }: { call: Call; entity?: string }) {
           <button onClick={refresh}>
             <RefreshCw /> Refresh
           </button>
-          {destinations.length > 0 && !builder && (
-            <button
-              className="primary"
-              onClick={() => {
-                openBuilder(true);
-                show(false);
-              }}
-            >
-              <Layers3 />
-              Golden Paths
-            </button>
-          )}
-          {!builder && offers.length > 0 && (
+          {area === 'catalog' && offers.length > 0 && (
             <button className="primary" onClick={() => show(!catalog)}>
               <Plus /> Request infrastructure
             </button>
           )}
         </div>
       </header>
+      {data && !entity && (
+        <nav className="ia-areas" aria-label="IaC Stack areas">
+          {(Object.keys(areaNames) as Area[])
+            .filter((k) => permitted.includes(k))
+            .map((k) => {
+              const Icon = {
+                operations: Activity,
+                studio: Layers3,
+                catalog: Boxes,
+                review: ShieldCheck,
+              }[k];
+              return (
+                <button
+                  key={k}
+                  aria-current={area === k ? 'page' : undefined}
+                  onClick={() => {
+                    if (area !== k) navigate(k);
+                  }}
+                >
+                  <Icon />
+                  {areaNames[k]}
+                </button>
+              );
+            })}
+        </nav>
+      )}
       {catalog && (
         <div className="ia-card">
           <h3>Software Templates</h3>
@@ -333,12 +420,34 @@ export function Portal({ call, entity }: { call: Call; entity?: string }) {
           ))}
         </div>
       )}
-      {builder ? (
-        <GoldenPaths groups={destinations} call={call} close={() => openBuilder(false)} />
-      ) : error ? (
-        <p role="alert">{error}</p>
-      ) : !data ? (
-        <p>Reading configured clusters…</p>
+      {!data ? (
+        <p role="status">Reading configured clusters…</p>
+      ) : builder ? (
+        <>
+          <p className="ia-intro">
+            {area === 'studio'
+              ? 'Design versioned offerings and Golden Paths. Register the reviewed Git revision before squads can use it.'
+              : permitted.includes('operations')
+                ? 'Choose an approved version and review its manifests. Track the proposal in Scaffolder and synchronized stacks in Operations.'
+                : 'Choose an approved version and review its manifests. Track the proposal in Scaffolder.'}
+          </p>
+          {partial && (
+            <p role="alert">
+              Some destinations are unavailable. Only connected scopes are selectable.
+            </p>
+          )}
+          {data.catalogs?.length ? (
+            <CentralCatalog catalogs={data.catalogs} call={call} />
+          ) : destinations.length ? (
+            <GoldenPaths groups={destinations} call={call} close={() => navigate('operations')} />
+          ) : (
+            <p role="status">
+              {offers.length
+                ? 'Use Request infrastructure for your approved templates.'
+                : 'No connected catalog destination.'}
+            </p>
+          )}
+        </>
       ) : (
         <>
           <div className="ia-line ia-health">
@@ -387,7 +496,7 @@ export function Portal({ call, entity }: { call: Call; entity?: string }) {
           ) : selected ? (
             <>
               <button onClick={() => choose('')}>
-                <ArrowLeft /> Fleet
+                <ArrowLeft /> {review ? 'Pending changes' : 'Fleet'}
               </button>
               {!row ? (
                 <p>Stack unavailable or replaced. Reopen the current record.</p>
@@ -430,22 +539,35 @@ export function Portal({ call, entity }: { call: Call; entity?: string }) {
             </>
           ) : (
             <>
-              <div className="ia-metrics">
-                {metrics.map(([title, Icon, test], i) => (
-                  <button
-                    key={title}
-                    className={metric === i ? 'selected' : ''}
-                    onClick={() => {
-                      focus(i);
-                      change(0);
-                    }}
-                  >
-                    <Icon />
-                    <strong>{visible.filter(test).length}</strong>
-                    {title}
-                  </button>
-                ))}
-              </div>
+              {review ? (
+                <div className="ia-review-heading">
+                  <ShieldCheck />
+                  <div>
+                    <h3>Pending approvals{available && ' (' + visible.length + ')'}</h3>
+                    <small>
+                      Authorized targets, earliest deadline first. Open a change to verify the plan
+                      and required fields.
+                    </small>
+                  </div>
+                </div>
+              ) : (
+                <div className="ia-metrics">
+                  {metrics.map(([title, Icon, test], i) => (
+                    <button
+                      key={title}
+                      className={metric === i ? 'selected' : ''}
+                      onClick={() => {
+                        focus(i);
+                        change(0);
+                      }}
+                    >
+                      <Icon />
+                      <strong>{visible.filter(test).length}</strong>
+                      {title}
+                    </button>
+                  ))}
+                </div>
+              )}
               <section className="ia-table">
                 <div className="ia-line ia-filter">
                   <label className="ia-search">
@@ -499,7 +621,7 @@ export function Portal({ call, entity }: { call: Call; entity?: string }) {
                           'State',
                           'Drift',
                           'Approval',
-                          'Last check',
+                          review ? 'Deadline' : 'Last check',
                           '',
                         ].map((t) => (
                           <th key={t}>{t}</th>
@@ -553,7 +675,7 @@ export function Portal({ call, entity }: { call: Call; entity?: string }) {
                                 </small>
                               )}
                             </td>
-                            <td>{time(r.lastCheck)}</td>
+                            <td>{time(review ? r.deadline : r.lastCheck)}</td>
                             <td>
                               <button
                                 disabled={!r.detail}
@@ -569,7 +691,11 @@ export function Portal({ call, entity }: { call: Call; entity?: string }) {
                     </tbody>
                   </table>
                 </div>
-                {!subset.length && <p>No matching stacks.</p>}
+                {!subset.length && (
+                  <p>
+                    {review ? 'No matching approvals in observed scopes.' : 'No matching stacks.'}
+                  </p>
+                )}
                 <Pager page={p} total={subset.length} change={change} />
               </section>
             </>

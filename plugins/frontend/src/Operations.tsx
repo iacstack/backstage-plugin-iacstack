@@ -164,7 +164,11 @@ function Requests({ call, base, tick }: { call: Call; base: string; tick: number
               .sort((a, b) => (b.created ?? '').localeCompare(a.created ?? ''))
               .map((r) => (
                 <section key={r.uid} className="ia-step">
-                  <Badge value={r.phase} /> <b>{r.name}</b> · {r.reason ?? 'Awaiting observation'}
+                  <Badge value={r.phase} />{' '}
+                  <b>
+                    {r.kind ?? 'Run'} {r.name}
+                  </b>{' '}
+                  · {r.reason ?? 'Awaiting observation'}
                   <p>
                     Created {time(r.created)} · Accepted {time(r.accepted)} · Started{' '}
                     {time(r.started)} · Finished {time(r.finished)}
@@ -290,7 +294,9 @@ function Actions({
                 'Reuse the frozen inputs of this attempt.',
               ].join('\n')
             : JSON.stringify(body.overrides ?? body.slot ?? body.planID),
-          'Submit one request for controller evaluation? This can cause an infrastructure change.',
+          body.action === 'check'
+            ? 'Request one isolated inspection without provider writes?'
+            : 'Submit one request for controller evaluation? This can cause an infrastructure change.',
         ].join('\n'),
       )
     )
@@ -310,6 +316,7 @@ function Actions({
       report(
         'Submitted ' +
           (r.name ?? 'sequence ' + r.sequence) +
+          (r.uid ? ' · UID ' + r.uid : '') +
           '. Watch Requests and Execution for acceptance and outcome.',
       );
       newKey(crypto.randomUUID());
@@ -329,6 +336,17 @@ function Actions({
       <div role="status">{receipt && tracked.data ? '' : message}</div>
       {tab === 'Requests' && (
         <>
+          <h3>Read-only inspection</h3>
+          {d.canCheck ? (
+            <button disabled={busy} onClick={() => submit({ action: 'check', key: keyId })}>
+              Request check
+            </button>
+          ) : (
+            <p>
+              Check unavailable. A verified checker, current target and separate permission are
+              required.
+            </p>
+          )}
           <h3>Reconcile slot</h3>
           <p>
             {slot?.state ?? 'Unavailable'} · Sequence {slot?.sequence ?? '—'} · Last accepted{' '}
@@ -359,7 +377,9 @@ function Actions({
                   >
                     <option value="">Choose…</option>
                     {list.map((v) => (
-                      <option key={v}>{v}</option>
+                      <option key={JSON.stringify(v)} value={JSON.stringify(v)}>
+                        {JSON.stringify(v)}
+                      </option>
                     ))}
                   </select>
                 </label>
@@ -367,7 +387,15 @@ function Actions({
               <button
                 className="primary"
                 disabled={busy || Object.keys(d.choices).some((k) => !values[k])}
-                onClick={() => submit({ action: 'run', key: keyId, overrides: values })}
+                onClick={() =>
+                  submit({
+                    action: 'run',
+                    key: keyId,
+                    overrides: Object.fromEntries(
+                      Object.entries(values).map(([k, v]) => [k, JSON.parse(v)]),
+                    ),
+                  })
+                }
               >
                 Submit run
               </button>
@@ -486,15 +514,17 @@ export function Operations(props: Props) {
   return (
     <section className="ia-card">
       {!d.runtime && (
-        <p role="alert">Controller v0.6.0 could not be verified. Actions unavailable.</p>
+        <p role="alert">
+          Controller version or deployment could not be verified. Actions unavailable.
+        </p>
       )}
       {tab === 'Overview' && (
         <>
           <h3>Stack details</h3>
           {d.capabilities ? (
             <p>
-              Argo · {d.capabilities.claim} · Retry{' '}
-              {d.capabilities.retry ? 'supported' : 'unavailable'} · Review digest{' '}
+              {d.capabilities.engine === 'tekton' ? 'Tekton' : 'Argo'} · {d.capabilities.claim} ·
+              Retry {d.capabilities.retry ? 'supported' : 'unavailable'} · Review digest{' '}
               {d.capabilities.reviewDigest ? 'required' : 'optional'} · Check{' '}
               {d.capabilities.check ? 'supported' : 'unavailable'}
             </p>
@@ -524,6 +554,41 @@ export function Operations(props: Props) {
               </div>
             ))}
           </div>
+          {d.publications &&
+            Object.entries(d.publications).map(
+              ([key, p]) =>
+                p && (
+                  <section key={key} className="of-section">
+                    <h4>
+                      {key === 'outputs' ? 'Public outputs' : 'Execution metadata'} · {p.state}
+                    </h4>
+                    {key === 'executionData' && (
+                      <small>For information only. This data cannot supply another stack.</small>
+                    )}
+                    {p.source && (
+                      <p>
+                        Generation {p.source.generation} · Sequence {p.source.sequence} ·{' '}
+                        {time(p.source.observedAt)} · Workflow UID{' '}
+                        <code>{p.source.workflowUID}</code>
+                      </p>
+                    )}
+                    <div className="ia-grid">
+                      {p.declared.map((name) => (
+                        <div key={name}>
+                          <small>{name}</small>
+                          <code>
+                            {p.values && Object.hasOwn(p.values, name)
+                              ? JSON.stringify(p.values[name])
+                              : p.state === 'Collected'
+                                ? 'Missing'
+                                : '—'}
+                          </code>
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                ),
+            )}
           {d.source ? (
             <p>
               <a href={d.source.repository}>{d.source.repository}</a> / {d.source.path} ·{' '}
@@ -580,6 +645,19 @@ export function Operations(props: Props) {
 export function Governance({ row: r, managed }: { row: Row; managed: boolean }) {
   return (
     <div className="ia-governance">
+      {r.controls && (
+        <div>
+          <h3>Execution controls</h3>
+          <dl>
+            {Object.entries(r.controls).map(([key, value]) => (
+              <div key={key}>
+                <dt>{key}</dt>
+                <dd>{value}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      )}
       <div>
         <h3>Human review</h3>
         <Badge value={r.approval} />

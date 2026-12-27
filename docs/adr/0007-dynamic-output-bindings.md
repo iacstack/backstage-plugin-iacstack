@@ -30,3 +30,7 @@ Future design must define deterministic binding, authorization, stale/missing va
 ## Related decisions
 
 [ADR 0005](0005-versioned-offerings.md).
+
+Only the version reservation is superseded by [ADR 0011](0011-native-offerings-and-runtime-matrix.md). Deferral remains in force.
+
+- [ADR 0012 · Native public outputs in Golden Paths](0012-public-output-composition.md) · Proposed for Controller 0.8.5.

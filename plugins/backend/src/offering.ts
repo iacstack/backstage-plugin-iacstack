@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { canonical, inputValue, InputValue, publicKey } from './native';
 import { RE2JS } from 're2js';
 import { parseDocument } from 'yaml';
 import { createHash } from 'node:crypto';
@@ -35,6 +36,7 @@ export const binding = z
       .max(160)
       .regex(/^modules\/[a-z0-9][a-z0-9_-]*(?:\/[a-z0-9][a-z0-9_-]*)*$/),
     revision: sha,
+    engine: slug.optional(),
     workflow: label,
     release: z
       .string()
@@ -43,14 +45,24 @@ export const binding = z
       .optional(),
   })
   .strict();
+const nativeBinding = binding
+  .extend({
+    path: z
+      .string()
+      .max(160)
+      .regex(/^[a-z0-9][a-z0-9_-]*(?:\/[a-z0-9][a-z0-9_-]*)*$/),
+    release: binding.shape.release.unwrap(),
+    engine: z.enum(['argo', 'tekton']),
+  })
+  .strict();
 const meta = {
   title,
-  description,
-  category: slug,
-  technology: slug,
-  domain: slug,
-  owner: slug,
-  tags: z.array(slug).max(10),
+  description: description.optional(),
+  category: slug.optional(),
+  technology: slug.optional(),
+  domain: slug.optional(),
+  owner: slug.optional(),
+  tags: z.array(slug).max(10).optional(),
 };
 const pin = ref
   .extend({
@@ -66,12 +78,6 @@ const pin = ref
 export type Pin = z.infer<typeof pin>;
 const unique = (xs: unknown[]) => new Set(xs).size === xs.length;
 const reserved = new Set([
-  'owner',
-  'environment',
-  'service',
-  'namespace',
-  'cluster',
-  'team',
   'identity',
   'destination',
   'workflow',
@@ -101,7 +107,7 @@ const opaque = z.string().regex(/^[a-z0-9][a-z0-9-]{0,61}#[A-Za-z0-9_-]{1,32}$/)
 export const registry = z
   .object({
     entries: z.array(pin).max(5000),
-    bindings: z.array(binding).max(5000),
+    bindings: z.array(z.union([binding, nativeBinding])).max(5000),
     secretRefs: z
       .array(
         z
@@ -131,7 +137,7 @@ export const entitlement = z
 function check(value: unknown): asserts value {
   requireThat(value, 400, 'InvalidDefinition');
 }
-const literal = z.union([
+export const literal = z.union([
   z.boolean(),
   z.number().int().safe(),
   z
@@ -146,9 +152,40 @@ const literal = z.union([
         !/^(?:AKIA|ASIA|gh[pousr]_|glpat-|Bearer |-----BEGIN)/i.test(s),
     ),
 ]);
-export type Literal = z.infer<typeof literal>;
+export type Literal = InputValue;
+function safeCollection(v: InputValue): boolean {
+  if (Array.isArray(v)) return v.every(safeCollection);
+  if (typeof v === 'object')
+    return Object.entries(v).every(
+      ([k, x]) =>
+        name.safeParse(k).success &&
+        !/passw|credential|secret|token|private_?key|access_?key|api_?key|auth|pem|certificate|_ref$/.test(
+          k,
+        ) &&
+        safeCollection(x),
+    );
+  return literal.safeParse(v).success;
+}
+const collection = inputValue.refine((v) => typeof v === 'object' && safeCollection(v));
+const collectionProp = z
+  .object({
+    type: z.enum(['array', 'object']),
+    default: z.never().optional(),
+    title: title.optional(),
+    description: description.optional(),
+    enum: z
+      .array(collection)
+      .min(1)
+      .max(32)
+      .refine((xs) => unique(xs.map(canonical)))
+      .optional(),
+  })
+  .strict();
+
 export const inputKey = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,25}\.[a-z][a-z0-9_]{0,31}$/);
-export const values = z.record(inputKey, literal).refine((m) => Object.keys(m).length <= 256);
+export const values = z
+  .record(inputKey, z.union([literal, collection]))
+  .refine((m) => Object.keys(m).length <= 256);
 const prop = z
   .object({
     type: z.enum(['string', 'integer', 'boolean']),
@@ -161,7 +198,14 @@ const prop = z
     maximum: z.number().int().safe().optional(),
   })
   .strict();
-export type Property = z.infer<typeof prop>;
+export type Property =
+  | z.infer<typeof prop>
+  | (z.infer<typeof collectionProp> & {
+      default?: never;
+      pattern?: never;
+      minimum?: never;
+      maximum?: never;
+    });
 
 function validPattern(rule: string, value?: string) {
   if (!rule.startsWith('^') || !rule.endsWith('$') || /[{}()|]|\\[1-9]|\[\[:/.test(rule))
@@ -174,7 +218,13 @@ function validPattern(rule: string, value?: string) {
   }
 }
 export function fits(p: Property, v: Literal) {
-  if (p.enum && !p.enum.includes(v)) return false;
+  if (p.type === 'array' || p.type === 'object')
+    return (
+      typeof v === 'object' &&
+      Array.isArray(v) === (p.type === 'array') &&
+      !!p.enum?.some((x) => canonical(x) === canonical(v))
+    );
+  if (typeof v === 'object' || (p.enum && !p.enum.some((x) => x === v))) return false;
   if (p.type === 'boolean') return typeof v === 'boolean';
   if (p.type === 'integer')
     return (
@@ -221,18 +271,122 @@ export const schema = z
         fail();
     }
   });
-export type Schema = z.infer<typeof schema>;
-const base = { ...meta, id: slug, version, apiVersion: z.literal('portal.iacstack.io/v1alpha2') };
-export const offering = z
-  .object({ ...base, kind: z.literal('Offering'), source: binding, schema })
+const nativeSchema = z
+  .object({
+    type: z.literal('object'),
+    properties: z.record(name, z.union([prop, collectionProp])),
+    required: z.array(name).max(32).refine(unique),
+    additionalProperties: z.literal(false),
+    title: title.optional(),
+    description: description.optional(),
+  })
+  .strict()
+  .refine((s) => {
+    const properties = Object.fromEntries(
+      Object.entries(s.properties).map(([k, p]) => [
+        k,
+        p.type === 'object' || p.type === 'array' ? { type: 'boolean' } : p,
+      ]),
+    );
+    return (
+      schema.safeParse({ ...s, properties }).success &&
+      Object.values(s.properties).every((p) => p.enum?.every((v) => fits(p, v)) ?? true)
+    );
+  });
+export type Schema = z.infer<typeof schema> | z.infer<typeof nativeSchema>;
+export const contextKey = name.refine(
+  (k) => !/(?:password|secret|credential|token|auth|private_key|_ref$)/.test(k),
+);
+const pattern = z
+  .string()
+  .min(1)
+  .max(128)
+  .regex(/^(?:[a-z0-9-]|\{(?:instance|id|node|context\.[a-z][a-z0-9_]{0,31})\})+$/);
+const displayPattern = z
+  .string()
+  .min(1)
+  .max(128)
+  .regex(/^(?:[A-Za-z0-9_. -]|\{(?:instance|id|node|context\.[a-z][a-z0-9_]{0,31})\})+$/);
+const base = {
+  ...meta,
+  namePattern: pattern.optional(),
+  displayPattern: displayPattern.optional(),
+  id: slug,
+  version,
+  apiVersion: z.literal('portal.iacstack.io/v1alpha2'),
+};
+const legacyOffering = z
+  .object({
+    ...base,
+    kind: z.literal('Offering'),
+    source: binding,
+    schema,
+    contexts: z.record(name, contextKey).optional(),
+  })
   .strict();
+const operational = z.union([
+  z.object({ mode: z.literal('OnDemand') }).strict(),
+  z.object({ mode: z.literal('Continuous') }).strict(),
+  z
+    .object({
+      mode: z.literal('Continuous'),
+      driftCheckMode: z.enum(['ReadOnly', 'Reconcile']),
+      driftCheckInterval: z.string().regex(/^[1-9][0-9]{0,4}[smh]$/),
+    })
+    .strict(),
+]);
+// No enum on a collection means it can only be supplied by a typed output.
+export const outputOnly = (p: Property) => (p.type === 'array' || p.type === 'object') && !p.enum;
+const publicName = name.refine(publicKey);
+const outputs = z
+  .record(
+    publicName,
+    z
+      .object({
+        type: z.enum(['string', 'integer', 'boolean', 'object', 'array']),
+        description: description.optional(),
+      })
+      .strict(),
+  )
+  .refine((m) => Object.keys(m).length > 0 && Object.keys(m).length <= 32);
+const nativeOffering = legacyOffering
+  .extend({
+    apiVersion: z.literal('portal.iacstack.io/v1alpha3'),
+    source: nativeBinding,
+    schema: nativeSchema,
+    outputs: outputs.optional(),
+    executionData: z
+      .array(
+        z
+          .string()
+          .regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/)
+          .refine(publicKey),
+      )
+      .min(1)
+      .max(32)
+      .refine(unique)
+      .optional(),
+    wireProfile: z.literal('native-json-v1'),
+    allowedOverrides: z
+      .record(name, z.object({ enum: z.array(inputValue).min(1).max(16) }).strict())
+      .optional(),
+    reconciliation: operational,
+    lifecycle: z.object({ deletionPolicy: z.literal('Retain') }).strict(),
+  })
+  .strict();
+export const offering = z.union([legacyOffering, nativeOffering]);
 export type Offering = z.infer<typeof offering>;
 const parameter = z.union([
   z.object({ fixed: literal }).strict(),
   z.object({ expose: z.literal(true) }).strict(),
   z.object({ shared: name }).strict(),
-  z.object({ context: z.enum(['owner', 'environment', 'service']) }).strict(),
+  z.object({ context: contextKey }).strict(),
   z.object({ useDefault: z.literal(true) }).strict(),
+]);
+const nativeParameter = z.union([
+  parameter,
+  z.object({ fixed: collection }).strict(),
+  z.object({ output: z.object({ stack: slug, name: publicName }).strict() }).strict(),
 ]);
 const node = z
   .object({
@@ -250,8 +404,20 @@ export const blueprintV2 = z
     stacks: z.array(node).min(1).max(12),
   })
   .strict();
-export type Blueprint = z.infer<typeof blueprintV2>;
-export const definition = z.discriminatedUnion('kind', [offering, blueprintV2]);
+export type Blueprint = z.infer<typeof blueprintV2> | z.infer<typeof blueprintV3>;
+const blueprintV3 = blueprintV2
+  .extend({
+    apiVersion: z.literal('portal.iacstack.io/v1alpha3'),
+    stacks: z
+      .array(node.extend({ parameters: z.record(name, nativeParameter) }).strict())
+      .min(1)
+      .max(12),
+  })
+  .strict();
+export const definition = z.union([
+  z.discriminatedUnion('kind', [legacyOffering, blueprintV2]),
+  z.discriminatedUnion('kind', [nativeOffering, blueprintV3]),
+]);
 export type Definition = z.infer<typeof definition>;
 export function checkKeys(value: unknown, depth = 0) {
   check(depth <= 18);
@@ -293,6 +459,8 @@ export function checkedYaml(raw: string) {
   return definition.parse(js);
 }
 export function checkBinding(source: Offering, policy: z.infer<typeof registry>) {
+  for (const key of Object.keys(source.contexts ?? {}))
+    check(Object.hasOwn(source.schema.properties, key) && !key.endsWith('_ref'));
   check(policy.bindings.some((v) => JSON.stringify(v) === JSON.stringify(source.source)));
   for (const [key, p] of Object.entries(source.schema.properties)) {
     if (key.endsWith('_ref'))
@@ -326,18 +494,46 @@ function compatible(a: Property, b: Property) {
 export function validateGraph(bp: Blueprint, modules: Map<string, Offering>) {
   const pending = new Map(bp.stacks.map((n) => [n.name, n]));
   check(pending.size === bp.stacks.length);
+  const earlier = new Map<string, Offering>();
   const used = new Set<string>();
   for (const n of bp.stacks) {
     check(n.name !== 'shared');
     check(n.dependsOn.every((k) => pending.has(k)));
     const o = modules.get(keyOf(n.offering));
     check(o);
+    if ('wireProfile' in o) check(bp.apiVersion === 'portal.iacstack.io/v1alpha3');
+    for (const dep of n.dependsOn) {
+      const node = pending.get(dep);
+      check(node);
+      const upstream = modules.get(keyOf(node.offering));
+      check(
+        upstream && (!('wireProfile' in upstream) || upstream.reconciliation.mode !== 'OnDemand'),
+      );
+    }
     const fields = o.schema.properties;
     check(Object.keys(n.parameters).length === Object.keys(fields).length);
     for (const [k, p] of Object.entries(fields)) {
       const b = n.parameters[k];
       check(b && Object.hasOwn(n.parameters, k));
-      if ('context' in b) check(p.type === 'string' && !k.endsWith('_ref'));
+      const bound = o.contexts?.[k];
+      if (bound) check('context' in b && b.context === bound);
+      if (outputOnly(p)) check('output' in b || 'useDefault' in b);
+      if ('output' in b) {
+        const { stack, name: output } = b.output;
+        const producer = earlier.get(stack);
+        check('wireProfile' in o && producer && 'wireProfile' in producer);
+        check(n.dependsOn.includes(stack) && producer.outputs?.[output]?.type === p.type);
+        // Controller references carry values, not constraints or override grants.
+        check(
+          publicName.safeParse(k).success &&
+            !o.allowedOverrides?.[k] &&
+            !p.enum &&
+            !('pattern' in p) &&
+            !('minimum' in p) &&
+            !('maximum' in p),
+        );
+      }
+      if ('context' in b) check(!k.endsWith('_ref'));
       if ('fixed' in b) check(fits(p, b.fixed));
       if ('useDefault' in b) check(p.default !== undefined || !o.schema.required.includes(k));
       if ('shared' in b) {
@@ -351,6 +547,7 @@ export function validateGraph(bp: Blueprint, modules: Map<string, Offering>) {
         used.add(b.shared);
       }
     }
+    earlier.set(n.name, o);
   }
   check(Object.keys(bp.shared.properties).every((k) => used.has(k)));
   while (pending.size) {

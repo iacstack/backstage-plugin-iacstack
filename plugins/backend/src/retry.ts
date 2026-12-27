@@ -1,3 +1,4 @@
+import type { InputValue } from './native';
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
@@ -28,7 +29,10 @@ function wire(v: unknown): string {
   requireThat(
     v === null ||
       typeof v === 'boolean' ||
-      Number.isSafeInteger(v) ||
+      (typeof v === 'number' &&
+        Number.isFinite(v) &&
+        Math.abs(v) <= Number.MAX_SAFE_INTEGER &&
+        !Object.is(v, -0)) ||
       (typeof v === 'string' && !/[\ud800-\udfff]/u.test(v)),
   );
   return JSON.stringify(v).replace(
@@ -71,7 +75,7 @@ const schema = z
   })
   .strict();
 
-export function retrySpec(s: Stack, raw: unknown, allowed: Record<string, string[]>) {
+export function retrySpec(s: Stack, raw: unknown, allowed: Record<string, InputValue[]>) {
   const x = s.status.execution,
     i = x?.intent,
     ref = stackRef(s);
@@ -105,7 +109,11 @@ export function retrySpec(s: Stack, raw: unknown, allowed: Record<string, string
   // Authorize the original effective target. Never fall back to today's
   // defaults or accept override data from the browser for a retry.
   for (const [key, choices] of Object.entries(allowed)) {
-    permit(i.inputs && Object.hasOwn(i.inputs, key) && choices.includes(i.inputs[key]));
+    permit(
+      i.inputs &&
+        Object.hasOwn(i.inputs, key) &&
+        choices.some((choice) => isDeepStrictEqual(choice, i.inputs![key])),
+    );
   }
   const snap = Object.fromEntries(fields.map((k) => [k, run[k] ?? null]));
   return schema.parse({

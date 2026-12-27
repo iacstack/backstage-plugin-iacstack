@@ -1,3 +1,5 @@
+import { RE2JS } from 're2js';
+import type { Library } from './model.js';
 import { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
@@ -15,9 +17,9 @@ import { Call, Group } from './model.js';
 import { useRead } from './Portal.js';
 import { Review } from './GoldenPaths.js';
 
-type Value = string | number | boolean;
+type Value = string | number | boolean | Value[] | { [key: string]: Value };
 type Property = {
-  type: 'string' | 'integer' | 'boolean';
+  type: 'string' | 'integer' | 'boolean' | 'array' | 'object';
   title?: string;
   description?: string;
   enum?: Value[];
@@ -35,16 +37,18 @@ type Schema = {
 type Ref = { kind: 'Offering' | 'GoldenPath'; id: string; version: string; digest: string };
 type Meta = {
   title: string;
-  description: string;
-  category: string;
-  domain: string;
-  owner: string;
-  technology: string;
-  tags: string[];
+  description?: string;
+  category?: string;
+  domain?: string;
+  owner?: string;
+  technology?: string;
+  tags?: string[];
 };
 type Entry = Ref & Meta & { deprecated?: boolean };
+type Output = { stack: string; name: string };
 type Binding =
-  | { context: 'owner' | 'environment' | 'service' }
+  | { output: Output }
+  | { context: string }
   | { fixed: Value }
   | { shared: string }
   | { expose: true }
@@ -56,14 +60,36 @@ type Stack = {
   dependsOn: string[];
 };
 type Source = {
+  engine?: string;
   repository: string;
   path: string;
   workflow: string;
   revision: string;
   release?: string;
 };
-type Base = Meta & { apiVersion: string; id: string; version: string };
-type Offering = Base & { kind: 'Offering'; source: Source; schema: Schema };
+type Base = Meta & {
+  namePattern?: string;
+  displayPattern?: string;
+  apiVersion: string;
+  id: string;
+  version: string;
+};
+type Offering = Base & {
+  wireProfile?: 'native-json-v1';
+  outputs?: Record<string, { type: Property['type']; description?: string }>;
+  executionData?: string[];
+  allowedOverrides?: Record<string, { enum: Value[] }>;
+  lifecycle?: { deletionPolicy: 'Retain' };
+  reconciliation?: {
+    mode: 'OnDemand' | 'Continuous';
+    driftCheckMode?: 'ReadOnly' | 'Reconcile';
+    driftCheckInterval?: string;
+  };
+  kind: 'Offering';
+  contexts?: Record<string, string>;
+  source: Source;
+  schema: Schema;
+};
 type Path = Base & { kind: 'GoldenPath'; stacks: Stack[]; shared: Schema };
 type Form = {
   shared?: Schema;
@@ -73,7 +99,9 @@ type Form = {
     offering: string;
     version: string;
     schema: Schema;
+    outputs?: Offering['outputs'];
     dependsOn: string[];
+    reconciliation?: Offering['reconciliation'];
   }[];
 };
 type Detail = {
@@ -82,7 +110,7 @@ type Detail = {
   modules?: Offering[];
   lifecycle: { version: string; newer: boolean; deprecated: boolean | null };
 };
-type Target = { cluster: string; namespace: string };
+type Target = { cluster: string; namespace: string } | { catalog: string };
 type Page = {
   items: Entry[];
   total: number;
@@ -101,31 +129,176 @@ const blank = {
   id: '',
   version: 'v1',
   title: '',
-  description: '',
-  category: 'infrastructure',
-  technology: 'composite',
-  domain: 'platform',
-  owner: 'platform',
-  tags: [],
 };
 const pin = ({ id, version, kind, digest }: Ref) => ({ id, version, kind, digest });
-const route = (target: Target) => 'catalog/' + target.cluster + '/' + target.namespace + '/';
+const route = (target: Target) =>
+  'catalog' in target
+    ? 'libraries/' + target.catalog + '/'
+    : 'catalog/' + target.cluster + '/' + target.namespace + '/';
 const lookup = (t: Target, r: Ref) => route(t) + 'details?' + new URLSearchParams(pin(r));
 const valid = (s: string) => /^[a-z0-9](?:[a-z0-9-]{0,24}[a-z0-9])?$/.test(s);
 const moduleKey = (v: { id: string; version: string }) => v.id + '@' + v.version;
 const moduleMap = (items: Offering[]) => Object.fromEntries(items.map((o) => [moduleKey(o), o]));
+const outputOnly = (p: Property) => (p.type === 'array' || p.type === 'object') && !p.enum;
+const outputID = (o: Output) => o.stack + '.' + o.name;
+const publicKey = (key: string) =>
+  !/credential|passw|secret|token|approval|auth|access_key|private_key|api_key|backend|state_key|statekey|workflow|serviceaccount|service_account|namespace|policy|revision|source|destroy|command|script|shell|tf_args|constructor|prototype|pem|certificate|_ref$/i.test(
+    key,
+  ) && key !== '__proto__';
+function references(n: Stack, name: string) {
+  return Object.values(n.parameters).some((b) => 'output' in b && b.output.stack === name);
+}
+function outputChoices(
+  stacks: Stack[],
+  modules: Record<string, Offering>,
+  node: Stack,
+  key: string,
+) {
+  const consumer = modules[moduleKey(node.offering)],
+    prop = consumer.schema.properties[key];
+  if (
+    !consumer.wireProfile ||
+    consumer.contexts?.[key] ||
+    consumer.allowedOverrides?.[key] ||
+    !publicKey(key) ||
+    prop.enum ||
+    prop.pattern ||
+    prop.minimum !== undefined ||
+    prop.maximum !== undefined
+  )
+    return [];
+  return stacks.slice(0, stacks.indexOf(node)).flatMap((n) => {
+    const producer = modules[moduleKey(n.offering)];
+    if (
+      !node.dependsOn.includes(n.name) ||
+      !producer.wireProfile ||
+      producer.reconciliation?.mode !== 'Continuous'
+    )
+      return [];
+    return Object.entries(producer.outputs ?? {})
+      .filter(([, o]) => o.type === prop.type)
+      .map(([name]) => ({ stack: n.name, name }));
+  });
+}
+function wouldCycle(stacks: Stack[], node: Stack, dependency: string) {
+  const seen = new Set<string>();
+  function visits(name: string): boolean {
+    if (name === node.name) return true;
+    if (seen.has(name)) return false;
+    seen.add(name);
+    return !!stacks.find((n) => n.name === name)?.dependsOn.some(visits);
+  }
+  return visits(dependency);
+}
+function PublicationsEditor({
+  offering,
+  update,
+}: {
+  offering: Offering;
+  update: (o: Offering) => void;
+}) {
+  const [name, setName] = useState(''),
+    [type, setType] = useState<Property['type']>('string');
+  const outputs = offering.outputs ?? {};
+  return (
+    <section className="of-section of-schema">
+      <h4>Public outputs</h4>
+      <p>
+        Declare the JSON type returned by the workflow. Only publish non-sensitive values. Other
+        stacks can use these outputs after a successful run.
+      </p>
+      {Object.entries(outputs).map(([key, o]) => (
+        <div className="ia-line of-field" key={key}>
+          <strong>{key}</strong>
+          <code>{o.type}</code>
+          <span>{o.description}</span>
+          <button
+            aria-label={'Remove output ' + key}
+            onClick={() => {
+              const next = { ...outputs };
+              delete next[key];
+              update({ ...offering, outputs: Object.keys(next).length ? next : undefined });
+            }}
+          >
+            <Trash2 /> Remove
+          </button>
+        </div>
+      ))}
+      <div className="ia-line">
+        <label>
+          Output name
+          <input
+            maxLength={32}
+            value={name}
+            placeholder="subnet_id"
+            onChange={(e) => setName(e.target.value)}
+          />
+        </label>
+        <label>
+          Output type
+          <select value={type} onChange={(e) => setType(e.target.value as Property['type'])}>
+            {['string', 'integer', 'boolean', 'array', 'object'].map((t) => (
+              <option key={t}>{t}</option>
+            ))}
+          </select>
+        </label>
+        <button
+          disabled={
+            Object.keys(outputs).length >= 32 ||
+            !/^[a-z][a-z0-9_]{0,31}$/.test(name) ||
+            !publicKey(name) ||
+            name in outputs
+          }
+          onClick={() => {
+            update({ ...offering, outputs: { ...outputs, [name]: { type } } });
+            setName('');
+          }}
+        >
+          <Plus />
+          Add output
+        </button>
+      </div>
+      {name && !publicKey(name) && (
+        <small role="alert">Choose a public, non-sensitive output name.</small>
+      )}
+      <details>
+        <summary>Public execution metadata · Optional</summary>
+        <label>
+          Environment variable names · comma separated
+          <input
+            placeholder="BUILD_ID, REGION"
+            defaultValue={offering.executionData?.join(', ') ?? ''}
+            onChange={(e) => {
+              const names = e.target.value
+                .split(',')
+                .map((v) => v.trim())
+                .filter(Boolean);
+              update({ ...offering, executionData: names.length ? names : undefined });
+            }}
+          />
+        </label>
+        <small>
+          Informational only. The workflow must opt in to collection. These values cannot supply
+          inputs.
+        </small>
+      </details>
+    </section>
+  );
+}
 function Input({
   name,
   prop,
   value,
   write,
   required,
+  invalid,
 }: {
   name: string;
   prop: Property;
   value?: Value;
   write: (v: Value | undefined) => void;
   required?: boolean;
+  invalid?: boolean;
 }) {
   const choices = prop.enum ?? (prop.type === 'boolean' ? [true, false] : undefined);
   const label = prop.title || name;
@@ -133,10 +306,17 @@ function Input({
     <label>
       {label}
       {required ? ' *' : ''}
+      {invalid && <small role="alert">Check the allowed value and limits.</small>}
       {choices ? (
         <select
           aria-label={name}
-          value={value === undefined ? '' : choices.indexOf(value)}
+          aria-invalid={invalid}
+          aria-required={required}
+          value={
+            value === undefined
+              ? ''
+              : choices.findIndex((x) => JSON.stringify(x) === JSON.stringify(value))
+          }
           onChange={(e) =>
             write(e.target.value === '' ? undefined : choices[Number(e.target.value)])
           }
@@ -146,13 +326,15 @@ function Input({
           </option>
           {choices.map((v, i) => (
             <option key={i} value={i}>
-              {String(v)}
+              {typeof v === 'object' ? JSON.stringify(v) : String(v)}
             </option>
           ))}
         </select>
       ) : (
         <input
           aria-label={name}
+          aria-invalid={invalid}
+          aria-required={required}
           type={prop.type === 'integer' ? 'number' : 'text'}
           step={prop.type === 'integer' ? 1 : undefined}
           min={prop.minimum}
@@ -197,7 +379,35 @@ export function VersionBadges({ status }: { status: Detail['lifecycle'] }) {
     </span>
   );
 }
+function fits(p: Property, v: Value) {
+  if (p.type === 'array' || p.type === 'object')
+    return !!p.enum?.some((x) => JSON.stringify(x) === JSON.stringify(v));
+  if (p.enum && !p.enum.includes(v)) return false;
+  if (p.type === 'boolean') return typeof v === 'boolean';
+  if (p.type === 'integer')
+    return (
+      typeof v === 'number' &&
+      Number.isSafeInteger(v) &&
+      v >= (p.minimum ?? Number.MIN_SAFE_INTEGER) &&
+      v <= (p.maximum ?? Number.MAX_SAFE_INTEGER)
+    );
+  if (
+    typeof v !== 'string' ||
+    v.length > 128 ||
+    !/^[A-Za-z0-9][A-Za-z0-9_./:@# -]*$/.test(v) ||
+    v.includes('..') ||
+    v.includes('://') ||
+    /^(?:AKIA|ASIA|gh[pousr]_|glpat-|Bearer |-----BEGIN)/i.test(v)
+  )
+    return false;
+  try {
+    return !p.pattern || (p.pattern.length <= 96 && RE2JS.compile(p.pattern).matches(v));
+  } catch {
+    return false;
+  }
+}
 function OrderForm({
+  library,
   form,
   call,
   target,
@@ -208,6 +418,7 @@ function OrderForm({
   form: Form;
   call: Call;
   target: Target;
+  library?: Library;
   definition?: Path | Offering;
   base?: Ref;
   selected?: Ref;
@@ -215,7 +426,18 @@ function OrderForm({
   const [service, setService] = useState(''),
     [values, setValues] = useState<Record<string, Value>>({});
   const sample = !!definition;
-  const payload = { ...target, mode: 'consume' as const, ref: selected, service, values };
+  const destinations = library?.destinations ?? [];
+  const [chosen, choose] = useState('');
+  const destination =
+    destinations.length === 1 ? destinations[0] : destinations.find((d) => d.id === chosen);
+  const payload = {
+    ...target,
+    ...(destination ? { destination: destination.id } : {}),
+    mode: 'consume' as const,
+    ref: selected,
+    service,
+    values,
+  };
   const [result, show] = useState<{
     key: string;
     files?: { path: string; content: string }[];
@@ -224,19 +446,33 @@ function OrderForm({
   const [busy, wait] = useState(false);
   const body = { ...target, mode: 'design', definition, base, service, values };
   const key = JSON.stringify(body);
-  let complete = valid(service);
+  let complete = valid(service) && (!library || sample || !!destination);
   const group = (prefix: string, s: Schema) => (
     <div className="gp-fields">
       {Object.entries(s.properties).map(([k, p]) => {
         const id = prefix + '.' + k,
           required = s.required.includes(k) && p.default === undefined;
-        if (required && values[id] === undefined) complete = false;
+        if (outputOnly(p)) {
+          if (required) complete = false;
+          return (
+            <small key={id}>
+              {k} ·{' '}
+              {required
+                ? 'Requires a Golden Path with a dependency output.'
+                : 'Omitted unless connected in a Golden Path.'}
+            </small>
+          );
+        }
+        const v = values[id] ?? p.default;
+        const invalid = v !== undefined && !fits(p, v);
+        if (invalid || (required && v === undefined)) complete = false;
         return (
           <Input
             key={id}
             name={id}
             prop={p}
             required={required}
+            invalid={invalid}
             value={values[id]}
             write={(v) => {
               const next = { ...values };
@@ -253,12 +489,35 @@ function OrderForm({
     <section className="of-order">
       <h3>{sample ? 'Preview as squad · Simulation' : 'Request infrastructure'}</h3>
       {sample && <p>Sample inputs in your design scope. No task, proposal or apply.</p>}
+      {library && !sample && (
+        <div className="gp-target">
+          {destinations.length > 1 && (
+            <label>
+              Destination
+              <select value={chosen} onChange={(e) => choose(e.target.value)}>
+                <option value="">Choose a destination…</option>
+                {destinations.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.id} · {d.cluster}/{d.namespace}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {destination && (
+            <strong>
+              {destination.repository} · {destination.branch} · {destination.root}/
+              {destination.cluster}/{destination.namespace}
+            </strong>
+          )}
+        </div>
+      )}
       <label>
-        Service name
+        {library ? 'Instance name' : 'Service name'}
         <input
           maxLength={26}
           value={service}
-          placeholder="payment-web"
+          placeholder={library ? 'my-instance' : 'payment-web'}
           onChange={(e) => setService(e.target.value)}
         />
       </label>
@@ -276,6 +535,21 @@ function OrderForm({
           <small>
             {n.dependsOn.length ? 'After ' + n.dependsOn.join(', ') : 'No dependencies'}
           </small>
+          {n.reconciliation && (
+            <p>
+              {n.reconciliation.mode === 'OnDemand'
+                ? 'Idle on registration. Only an individual request can start work.'
+                : 'Initial sync may write.'}
+              {n.reconciliation.driftCheckMode &&
+                ' ' +
+                  n.reconciliation.driftCheckMode +
+                  ' every ' +
+                  n.reconciliation.driftCheckInterval +
+                  '.'}
+              {n.reconciliation.driftCheckMode === 'Reconcile' &&
+                ' Check the repair window and review policy before submission.'}
+            </p>
+          )}
           {group(n.name, n.schema)}
         </div>
       ))}
@@ -317,7 +591,55 @@ function OrderForm({
     </section>
   );
 }
-function SchemaEditor({ schema, update }: { schema: Schema; update: (s: Schema) => void }) {
+function Choices({
+  values,
+  write,
+  kind,
+}: {
+  values?: Value[];
+  write: (values: Value[]) => void;
+  kind: Property['type'];
+}) {
+  const [text, set] = useState(JSON.stringify(values ?? []));
+  const [invalid, mark] = useState(false);
+  return (
+    <label>
+      Allowed {kind} values · JSON list
+      <textarea
+        value={text}
+        aria-invalid={invalid}
+        onChange={(e) => {
+          set(e.target.value);
+          try {
+            const v: unknown = JSON.parse(e.target.value);
+            if (
+              !Array.isArray(v) ||
+              !v.length ||
+              v.length > 16 ||
+              v.some((x) => !x || typeof x !== 'object' || (kind === 'array') !== Array.isArray(x))
+            )
+              throw Error();
+            write(v);
+            mark(false);
+          } catch {
+            mark(true);
+            write([]);
+          }
+        }}
+      />
+      {invalid && <span role="alert">Enter 1–16 matching JSON choices before preview.</span>}
+    </label>
+  );
+}
+function SchemaEditor({
+  schema,
+  update,
+  native = false,
+}: {
+  schema: Schema;
+  update: (s: Schema) => void;
+  native?: boolean;
+}) {
   const [draft, setDraft] = useState(''),
     [type, setType] = useState<Property['type']>('string');
   const names = Object.keys(schema.properties);
@@ -339,6 +661,12 @@ function SchemaEditor({ schema, update }: { schema: Schema; update: (s: Schema) 
             <option>string</option>
             <option>integer</option>
             <option>boolean</option>
+            {native && (
+              <>
+                <option>array</option>
+                <option>object</option>
+              </>
+            )}
           </select>
         </label>
         <button
@@ -418,34 +746,52 @@ function SchemaEditor({ schema, update }: { schema: Schema; update: (s: Schema) 
                   </label>
                 ))
               ) : null}
-              <label>
-                Allowed values · comma separated
-                <input
-                  defaultValue={p.enum?.join(', ') ?? ''}
-                  onChange={(e) =>
-                    write({
-                      enum: e.target.value
-                        ? e.target.value
-                            .split(',')
-                            .map((v) => v.trim())
-                            .map((v) =>
-                              p.type === 'integer' && /^-?\d+$/.test(v)
-                                ? Number(v)
-                                : p.type === 'boolean' && ['true', 'false'].includes(v)
-                                  ? v === 'true'
-                                  : v,
-                            )
-                        : undefined,
-                    })
-                  }
-                />
-              </label>
-              <Input
-                name={k + ' default'}
-                prop={{ ...p, title: undefined, default: undefined }}
-                value={p.default}
-                write={(v) => write({ default: v })}
-              />
+              {p.type === 'object' || p.type === 'array' ? (
+                <>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={!p.enum}
+                      onChange={(e) => write({ enum: e.target.checked ? undefined : [] })}
+                    />{' '}
+                    Use a dependency output without predefined choices
+                  </label>
+                  {p.enum && (
+                    <Choices kind={p.type} values={p.enum} write={(v) => write({ enum: v })} />
+                  )}
+                </>
+              ) : (
+                <>
+                  <label>
+                    Allowed values · comma separated
+                    <input
+                      defaultValue={p.enum?.join(', ') ?? ''}
+                      onChange={(e) =>
+                        write({
+                          enum: e.target.value
+                            ? e.target.value
+                                .split(',')
+                                .map((v) => v.trim())
+                                .map((v) =>
+                                  p.type === 'integer' && /^-?\d+$/.test(v)
+                                    ? Number(v)
+                                    : p.type === 'boolean' && ['true', 'false'].includes(v)
+                                      ? v === 'true'
+                                      : v,
+                                )
+                            : undefined,
+                        })
+                      }
+                    />
+                  </label>
+                  <Input
+                    name={k + ' default'}
+                    prop={{ ...p, title: undefined, default: undefined }}
+                    value={p.default}
+                    write={(v) => write({ default: v })}
+                  />
+                </>
+              )}
             </div>
             <button
               onClick={() =>
@@ -468,6 +814,7 @@ function SchemaEditor({ schema, update }: { schema: Schema; update: (s: Schema) 
 }
 
 function Designer({
+  library,
   d,
   base,
   modules,
@@ -477,6 +824,7 @@ function Designer({
   add,
 }: {
   d: Path | Offering;
+  library?: Library;
   base?: Ref;
   modules: Record<string, Offering>;
   set: (d: Path | Offering) => void;
@@ -494,6 +842,7 @@ function Designer({
   );
   const node = d.kind === 'GoldenPath' ? d.stacks[selected] : undefined;
   const module = node && modules[moduleKey(node.offering)];
+  const [bindingFilter, filterBindings] = useState('');
   const rename = edited ?? node?.name ?? '';
   const change = (patch: Partial<Stack>) => {
     if (d.kind === 'GoldenPath')
@@ -509,8 +858,14 @@ function Designer({
               version: d.version,
               offering: d.id,
               title: d.title,
-              schema: d.schema,
+              schema: {
+                ...d.schema,
+                properties: Object.fromEntries(
+                  Object.entries(d.schema.properties).filter(([k]) => !d.contexts?.[k]),
+                ),
+              },
               dependsOn: [],
+              reconciliation: d.reconciliation,
             },
           ],
         }
@@ -525,6 +880,7 @@ function Designer({
               offering: m.id,
               version: m.version,
               dependsOn: n.dependsOn,
+              reconciliation: m.reconciliation,
               schema: {
                 ...schema,
                 properties: Object.fromEntries(
@@ -535,15 +891,42 @@ function Designer({
           }),
         };
   const payload = { ...target, mode: 'design' as const, definition: d, base };
+  const missingOutputs =
+    d.kind === 'Offering'
+      ? []
+      : d.stacks.flatMap((n) =>
+          Object.entries(n.parameters)
+            .filter(([key, b]) => {
+              const o = modules[moduleKey(n.offering)];
+              if ('output' in b)
+                return !outputChoices(d.stacks, modules, n, key).some(
+                  (v) => outputID(v) === outputID(b.output),
+                );
+              return (
+                outputOnly(o.schema.properties[key]) &&
+                !('useDefault' in b && !o.schema.required.includes(key))
+              );
+            })
+            .map(([key]) => n.name + '.' + key),
+        );
+  const missingOutput = missingOutputs.length > 0;
   const enabled =
+    !missingOutput &&
     valid(d.id) &&
     /^v[1-9]\d{0,5}$/.test(d.version) &&
     d.title.trim() !== '' &&
-    d.description.trim() !== '' &&
     (d.kind === 'Offering'
       ? !!d.source.path
       : d.stacks.length > 0 &&
-        d.stacks.every((n) => n.dependsOn.every((v) => names.includes(v)))) &&
+        d.stacks.every(
+          (n) =>
+            n.dependsOn.every((v) => names.includes(v)) &&
+            Object.entries(n.parameters).every(
+              ([key, b]) =>
+                !('fixed' in b) ||
+                fits(modules[moduleKey(n.offering)].schema.properties[key], b.fixed),
+            ),
+        )) &&
     (!base || Number(d.version.slice(1)) > Number(base.version.slice(1)));
   return (
     <section>
@@ -562,38 +945,164 @@ function Designer({
             <input
               disabled={k === 'id' && !!base}
               maxLength={k === 'description' ? 240 : k === 'title' ? 64 : 26}
-              value={d[k]}
-              onChange={(e) => set({ ...d, [k]: e.target.value })}
+              value={d[k] ?? ''}
+              onChange={(e) =>
+                set({
+                  ...d,
+                  [k]: e.target.value || (['version', 'id', 'title'].includes(k) ? '' : undefined),
+                })
+              }
             />
           </label>
         ))}
       </div>
       <details className="of-section">
-        <summary>
-          Catalog details · {d.domain} / {d.technology}
-        </summary>
+        <summary>Catalog details · Optional</summary>
         <div className="gp-fields">
           {(['category', 'technology', 'domain', 'owner'] as const).map((k) => (
             <label key={k}>
               {k}
               <input
-                value={d[k]}
+                value={d[k] ?? ''}
                 maxLength={26}
-                onChange={(e) => set({ ...d, [k]: e.target.value })}
+                onChange={(e) =>
+                  set({
+                    ...d,
+                    [k]:
+                      e.target.value || (['version', 'id', 'title'].includes(k) ? '' : undefined),
+                  })
+                }
               />
             </label>
           ))}
           <label>
             Tags
             <input
-              value={d.tags.join(',')}
-              onChange={(e) => set({ ...d, tags: e.target.value ? e.target.value.split(',') : [] })}
+              value={d.tags?.join(',') ?? ''}
+              onChange={(e) =>
+                set({ ...d, tags: e.target.value ? e.target.value.split(',') : undefined })
+              }
             />
           </label>
         </div>
       </details>
+      <details className="of-section">
+        <summary>Instance naming · Optional</summary>
+        <div className="gp-fields">
+          <label>
+            Stack name pattern
+            <input
+              maxLength={128}
+              value={d.namePattern ?? ''}
+              placeholder={d.kind === 'Offering' ? '{instance}' : '{instance}-{node}'}
+              onChange={(e) => set({ ...d, namePattern: e.target.value || undefined })}
+            />
+          </label>
+          <label>
+            Display name pattern
+            <input
+              maxLength={128}
+              value={d.displayPattern ?? ''}
+              placeholder="Instance display name"
+              onChange={(e) => set({ ...d, displayPattern: e.target.value || undefined })}
+            />
+          </label>
+        </div>
+        <small>
+          Available placeholders ·{' '}
+          {[
+            '{instance}',
+            '{node}',
+            '{id}',
+            ...(library?.contextKeys ?? []).map((k) => '{context.' + k + '}'),
+          ].join(' · ')}
+        </small>
+      </details>
       {d.kind === 'Offering' ? (
         <>
+          <h4>Execution binding</h4>
+          <label>
+            First sync and drift policy
+            <select
+              value={d.reconciliation?.driftCheckMode ?? d.reconciliation?.mode ?? 'legacy'}
+              onChange={(e) => {
+                const v = e.target.value;
+                const next = { ...d };
+                if (v === 'legacy') {
+                  delete next.outputs;
+                  delete next.executionData;
+                  delete next.allowedOverrides;
+                  delete next.lifecycle;
+                  delete next.wireProfile;
+                  delete next.reconciliation;
+                  next.apiVersion = 'portal.iacstack.io/v1alpha2';
+                } else {
+                  next.apiVersion = 'portal.iacstack.io/v1alpha3';
+                  next.wireProfile = 'native-json-v1';
+                  next.lifecycle = { deletionPolicy: 'Retain' };
+                  next.reconciliation =
+                    v === 'OnDemand'
+                      ? { mode: 'OnDemand' }
+                      : v === 'Reconcile' || v === 'ReadOnly'
+                        ? {
+                            mode: 'Continuous',
+                            driftCheckMode: v,
+                            driftCheckInterval: d.reconciliation?.driftCheckInterval ?? '6h',
+                          }
+                        : { mode: 'Continuous' };
+                }
+                set(next);
+              }}
+            >
+              <option value="legacy" disabled={!!d.wireProfile}>
+                Legacy text
+              </option>
+              <option value="OnDemand">OnDemand · register only</option>
+              <option value="Continuous">Continuous · first sync can write</option>
+              <option value="ReadOnly">
+                Continuous · first sync can write, inspect on schedule
+              </option>
+              <option value="Reconcile">
+                Continuous · first sync can write, governed repair on schedule
+              </option>
+            </select>
+          </label>
+          {d.reconciliation?.driftCheckMode && (
+            <label>
+              Check interval (s, m or h)
+              <input
+                value={d.reconciliation.driftCheckInterval ?? ''}
+                onChange={(e) =>
+                  set({
+                    ...d,
+                    reconciliation: { ...d.reconciliation!, driftCheckInterval: e.target.value },
+                  })
+                }
+              />
+            </label>
+          )}
+          {d.wireProfile && (
+            <p>
+              {d.reconciliation?.mode === 'OnDemand'
+                ? 'Registration only. An individual request starts work.'
+                : 'First sync can write. Review and authorization depend on the pinned workflow.'}{' '}
+              Retain on deletion.
+            </p>
+          )}
+          <p>
+            Choose a platform-approved source. Changes require Git review and a new catalog pin.
+          </p>
+          {(data?.bindings.length ?? 0) > 8 && (
+            <label>
+              Find a binding
+              <input
+                type="search"
+                value={bindingFilter}
+                onChange={(e) => filterBindings(e.target.value)}
+                placeholder="Module, engine or workflow"
+              />
+            </label>
+          )}
           <label>
             Approved module and workflow
             <select
@@ -606,18 +1115,104 @@ function Designer({
               <option value={-1} disabled>
                 Choose a binding…
               </option>
-              {data?.bindings.map((v, i) => (
-                <option key={i} value={i}>
-                  {v.path} · {v.workflow} · {v.release ?? v.revision.slice(0, 12)}
-                </option>
-              ))}
+              {data?.bindings.map(
+                (v, i) =>
+                  (JSON.stringify(v) === JSON.stringify(d.source) ||
+                    [v.path, v.engine, v.workflow, v.repository, v.release, v.revision]
+                      .join(' ')
+                      .toLowerCase()
+                      .includes(bindingFilter.trim().toLowerCase())) && (
+                    <option key={i} value={i}>
+                      {v.path} · {v.engine && v.engine + ' · '}
+                      {v.workflow} · {v.release ?? v.revision.slice(0, 12)}
+                    </option>
+                  ),
+              )}
             </select>
           </label>
           <p>
             {d.source.repository} <code>{d.source.revision}</code>
           </p>
+          {d.wireProfile && (
+            <fieldset>
+              <legend>Expose enumerated inputs for individual requests</legend>
+              {Object.entries(d.schema.properties)
+                .filter(([k, v]) => v.enum?.length && !d.contexts?.[k])
+                .map(([k, p]) => (
+                  <label key={k}>
+                    <input
+                      type="checkbox"
+                      checked={!!d.allowedOverrides?.[k]}
+                      onChange={(e) => {
+                        const rules = { ...d.allowedOverrides };
+                        if (e.target.checked) rules[k] = { enum: p.enum! };
+                        else delete rules[k];
+                        set({
+                          ...d,
+                          allowedOverrides: Object.keys(rules).length ? rules : undefined,
+                        });
+                      }}
+                    />
+                    {k} · requires independent destination authorization
+                  </label>
+                ))}
+            </fieldset>
+          )}
+          {d.wireProfile && <PublicationsEditor offering={d} update={set} />}
           <h4>Parameters</h4>
-          <SchemaEditor schema={d.schema} update={(schema) => set({ ...d, schema })} />
+          <SchemaEditor
+            native={!!d.wireProfile}
+            schema={d.schema}
+            update={(schema) =>
+              set({
+                ...d,
+                schema,
+                contexts:
+                  d.contexts &&
+                  Object.fromEntries(
+                    Object.entries(d.contexts).filter(([k]) => Object.hasOwn(schema.properties, k)),
+                  ),
+              })
+            }
+          />
+          {!!library?.contextKeys?.length &&
+            Object.keys(d.schema.properties).some((k) => !k.endsWith('_ref')) && (
+              <section className="of-section">
+                <h4>Parameter bindings</h4>
+                <small>
+                  Context values come from the platform and cannot be changed by the requester.
+                </small>
+                <div className="gp-fields">
+                  {Object.keys(d.schema.properties)
+                    .filter((k) => !k.endsWith('_ref'))
+                    .map((k) => (
+                      <label key={k}>
+                        Binding for {k}
+                        <select
+                          aria-label={'Binding for ' + k}
+                          value={d.contexts?.[k] ?? ''}
+                          onChange={(e) => {
+                            const contexts = { ...d.contexts };
+                            if (e.target.value) contexts[k] = e.target.value;
+                            else delete contexts[k];
+                            set({
+                              ...d,
+                              contexts: Object.keys(contexts).length ? contexts : undefined,
+                            });
+                          }}
+                        >
+                          <option value="">Squad chooses</option>
+                          {library.contextKeys?.map((c) => (
+                            <option key={c} value={c}>
+                              Context · {c}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    ))}
+                </div>
+              </section>
+            )}
         </>
       ) : (
         <>
@@ -631,6 +1226,7 @@ function Designer({
             {d.stacks.map((n, i) => (
               <button
                 key={n.name}
+                aria-pressed={selected === i}
                 className={selected === i ? 'selected' : ''}
                 onClick={() => {
                   select(i);
@@ -642,6 +1238,14 @@ function Designer({
                 <small>
                   {n.dependsOn.length ? 'After ' + n.dependsOn.join(', ') : 'No dependencies'}
                 </small>
+                {Object.entries(n.parameters).map(
+                  ([k, b]) =>
+                    'output' in b && (
+                      <small key={k}>
+                        {outputID(b.output)} → {k}
+                      </small>
+                    ),
+                )}
               </button>
             ))}
           </div>
@@ -656,8 +1260,9 @@ function Designer({
               </h4>
               <small>Offering SHA-256 {node.offering.digest}</small>
               <p>
-                {module.source.path} · {module.source.workflow} ·{' '}
-                {module.source.release ?? 'Pinned commit'} <code>{module.source.revision}</code>
+                {module.source.path} · {module.source.engine && module.source.engine + ' · '}
+                {module.source.workflow} · {module.source.release ?? 'Pinned commit'}{' '}
+                <code>{module.source.revision}</code>
               </p>
               <div className="ia-line">
                 <label>
@@ -672,6 +1277,14 @@ function Designer({
                       stacks: d.stacks.map((n) => ({
                         ...n,
                         name: n === node ? rename : n.name,
+                        parameters: Object.fromEntries(
+                          Object.entries(n.parameters).map(([k, b]) => [
+                            k,
+                            'output' in b && b.output.stack === node.name
+                              ? { output: { ...b.output, stack: rename } }
+                              : b,
+                          ]),
+                        ),
                         dependsOn: n.dependsOn.map((k) => (k === node.name ? rename : k)),
                       })),
                     });
@@ -681,6 +1294,7 @@ function Designer({
                   Rename
                 </button>
                 <button
+                  disabled={d.stacks.some((n) => references(n, node.name))}
                   onClick={() => {
                     set({ ...d, stacks: d.stacks.filter((n) => n !== node) });
                     select(0);
@@ -690,7 +1304,28 @@ function Designer({
                   <Trash2 /> Remove stack
                 </button>
               </div>
+              {module.outputs && (
+                <div className="of-section">
+                  <strong>Public outputs</strong>
+                  <div className="ia-line">
+                    {Object.entries(module.outputs).map(([key, out]) => (
+                      <code key={key} title={out.description}>
+                        {key} · {out.type}
+                      </code>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {d.stacks.some((n) => references(n, node.name)) && (
+                <small>Disconnect downstream inputs before removing this stack.</small>
+              )}
               <h4>Depends on</h4>
+              {module.wireProfile && (
+                <p>
+                  Select earlier dependencies to use their matching outputs. Disconnect an input
+                  before removing its dependency.
+                </p>
+              )}
               <div className="ia-line">
                 {Array.from(new Set([...names, ...node.dependsOn]))
                   .filter((k) => k !== node.name)
@@ -698,6 +1333,17 @@ function Designer({
                     <label key={k}>
                       <input
                         type="checkbox"
+                        disabled={
+                          references(node, k) ||
+                          (!node.dependsOn.includes(k) &&
+                            (wouldCycle(d.stacks, node, k) ||
+                              d.stacks.some(
+                                (v) =>
+                                  v.name === k &&
+                                  modules[moduleKey(v.offering)]?.reconciliation?.mode ===
+                                    'OnDemand',
+                              )))
+                        }
                         checked={node.dependsOn.includes(k)}
                         onChange={(e) =>
                           change({
@@ -718,26 +1364,41 @@ function Designer({
               <h4>Parameters</h4>
               {Object.entries(module.schema.properties).map(([k, p]) => {
                 const b = node.parameters[k];
+                const choices = outputChoices(d.stacks, modules, node, k);
+                const onlyOutput = outputOnly(p);
                 const write = (value: Binding) =>
                   change({ parameters: { ...node.parameters, [k]: value } });
                 return (
                   <div className="ia-line of-field" key={k}>
-                    <strong>{k}</strong>
+                    <strong>
+                      {k} <small>{p.type}</small>
+                    </strong>
+                    {onlyOutput && choices.length === 0 && (
+                      <small>Choose an earlier dependency with a public {p.type} output.</small>
+                    )}
                     <select
+                      disabled={!!module.contexts?.[k]}
                       aria-label={'Binding for ' + k}
                       value={
-                        'expose' in b
-                          ? 'expose'
-                          : 'fixed' in b
-                            ? 'fixed'
-                            : 'context' in b
-                              ? 'context:' + b.context
-                              : 'shared' in b
-                                ? 'shared:' + b.shared
-                                : 'default'
+                        'output' in b
+                          ? 'output:' + outputID(b.output)
+                          : 'expose' in b
+                            ? 'expose'
+                            : 'fixed' in b
+                              ? 'fixed'
+                              : 'context' in b
+                                ? 'context:' + b.context
+                                : 'shared' in b
+                                  ? 'shared:' + b.shared
+                                  : 'default'
                       }
                       onChange={(e) => {
                         const v = e.target.value;
+                        if (v.startsWith('output:')) {
+                          const output = choices.find((o) => 'output:' + outputID(o) === v);
+                          if (output) write({ output });
+                          return;
+                        }
                         write(
                           v === 'expose'
                             ? { expose: true }
@@ -755,21 +1416,37 @@ function Designer({
                               : v === 'default'
                                 ? { useDefault: true }
                                 : v.startsWith('context:')
-                                  ? { context: v.slice(8) as 'owner' | 'environment' | 'service' }
+                                  ? { context: v.slice(8) }
                                   : { shared: v.slice(7) },
                         );
                       }}
                     >
-                      <option value="expose">Squad chooses</option>
-                      <option value="fixed">Fixed</option>
+                      {choices.length > 0 && (
+                        <optgroup label="Dependency outputs">
+                          {choices.map((o) => (
+                            <option key={outputID(o)} value={'output:' + outputID(o)}>
+                              Output · {outputID(o)}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                      <option value="expose">
+                        {onlyOutput ? 'Connect an output…' : 'Squad chooses'}
+                      </option>
+                      {!onlyOutput && <option value="fixed">Fixed</option>}
                       {(p.default !== undefined || !module.schema.required.includes(k)) && (
                         <option value="default">Default or omit</option>
                       )}
-                      {p.type === 'string' &&
+                      {!onlyOutput &&
                         !k.endsWith('_ref') &&
-                        ['service', 'environment', 'owner'].map((c) => (
+                        (library
+                          ? (library.contextKeys ?? [])
+                          : p.type === 'string'
+                            ? ['service', 'environment', 'owner']
+                            : []
+                        ).map((c) => (
                           <option key={c} value={'context:' + c}>
-                            Request · {c}
+                            Context · {c}
                           </option>
                         ))}
                       {Object.entries(d.shared.properties)
@@ -796,13 +1473,20 @@ function Designer({
         </>
       )}
       <div className="ia-line">
-        <button disabled={!d.id} onClick={() => simulate(!preview)}>
+        {missingOutput && (
+          <p role="alert">
+            Connect {missingOutputs.join(', ')} to matching dependency outputs or omit optional
+            fields.
+          </p>
+        )}
+        <button disabled={!d.id || (missingOutput && !preview)} onClick={() => simulate(!preview)}>
           <Eye />
           {preview ? 'Close simulation' : 'Preview as squad'}
         </button>
       </div>
       {preview ? (
         <OrderForm
+          library={library}
           key={JSON.stringify(d)}
           form={form}
           target={target}
@@ -879,7 +1563,7 @@ function Picker({
           />
         </label>
         {Object.entries({ ...(data?.facets ?? facets.current), sort: ['title', 'id', 'version'] })
-          .filter(([k]) => !adding || k !== 'kind')
+          .filter(([k, items]) => items.length && (!adding || k !== 'kind'))
           .map(([key, items]) => (
             <label key={key}>
               {key}
@@ -955,6 +1639,14 @@ function Picker({
                   {Object.entries(f.schema.properties)
                     .map(([k, v]) => k + ' (' + v.type + ')')
                     .join(', ') || 'Fixed values'}
+                  {f.outputs && (
+                    <p>
+                      Public outputs ·{' '}
+                      {Object.entries(f.outputs)
+                        .map(([k, o]) => k + ' (' + o.type + ')')
+                        .join(', ')}
+                    </p>
+                  )}
                 </div>
               ))}
               <details>
@@ -973,7 +1665,9 @@ function Picker({
           return (
             <article key={p.digest} className="of-section">
               <small>
-                {p.kind === 'Offering' ? 'Offering' : 'Golden Path'} · {p.technology} · {p.domain}
+                {[p.kind === 'Offering' ? 'Offering' : 'Golden Path', p.technology, p.domain]
+                  .filter(Boolean)
+                  .join(' · ')}
               </small>
               <h4>{p.title}</h4>
               <small>
@@ -1014,16 +1708,56 @@ function Picker({
     </section>
   );
 }
+export function CentralCatalog({ catalogs, call }: { catalogs: Library[]; call: Call }) {
+  const [id, select] = useState('');
+  const catalog = catalogs.length === 1 ? catalogs[0] : catalogs.find((c) => c.id === id);
+  return (
+    <section className="ia-card gp">
+      <div className="gp-target">
+        {catalogs.length > 1 ? (
+          <label>
+            Catalog
+            <select value={catalog?.id ?? ''} onChange={(e) => select(e.target.value)}>
+              <option value="">Choose a catalog…</option>
+              {catalogs.map((c) => (
+                <option key={c.id}>{c.id}</option>
+              ))}
+            </select>
+          </label>
+        ) : (
+          <strong>Catalog · {catalog?.id}</strong>
+        )}
+        {catalog?.repository && (
+          <span>
+            {catalog.repository} · {catalog.branch}
+          </span>
+        )}
+      </div>
+      {catalog && (
+        <OfferingCatalog
+          key={catalog.id}
+          call={call}
+          library={catalog}
+          design={catalog.mode === 'design'}
+        />
+      )}
+    </section>
+  );
+}
 export function OfferingCatalog({
   group,
+  library,
   call,
   design,
 }: {
-  group: Group;
+  group?: Group;
+  library?: Library;
   call: Call;
   design: boolean;
 }) {
-  const target = { cluster: group.cluster, namespace: group.namespace };
+  const target: Target = library
+    ? { catalog: library.id }
+    : { cluster: group!.cluster, namespace: group!.namespace };
   const [draft, set] = useState<Offering | Path>(),
     [base, from] = useState<Ref>(),
     [modules, cache] = useState<Record<string, Offering>>({}),
@@ -1068,12 +1802,25 @@ export function OfferingCatalog({
             name,
             offering: pin(entries[i]),
             parameters: Object.fromEntries(
-              Object.keys(o.schema.properties).map((k) => [k, { expose: true as const }]),
+              Object.keys(o.schema.properties).map((k) => [
+                k,
+                o.contexts?.[k]
+                  ? { context: o.contexts[k] }
+                  : outputOnly(o.schema.properties[k]) && !o.schema.required.includes(k)
+                    ? { useDefault: true as const }
+                    : { expose: true as const },
+              ]),
             ),
             dependsOn: [],
           });
         }
-        set({ ...draft, stacks: nodes });
+        set({
+          ...draft,
+          apiVersion: Object.values(items).some((o) => o.wireProfile)
+            ? 'portal.iacstack.io/v1alpha3'
+            : draft.apiVersion,
+          stacks: nodes,
+        });
         cache(items);
         select(false);
         return;
@@ -1114,6 +1861,7 @@ export function OfferingCatalog({
             <VersionBadges status={selection.detail.lifecycle} />
           </div>
           <OrderForm
+            library={library}
             selected={selection.pin}
             target={target}
             call={call}
@@ -1122,6 +1870,7 @@ export function OfferingCatalog({
         </>
       ) : draft && !adding ? (
         <Designer
+          library={library}
           d={draft}
           set={set}
           modules={modules}

@@ -3,6 +3,55 @@
 import assert from 'node:assert/strict';
 import type { Page, Request } from 'playwright-core';
 
+// Loopback lab only. The host maps one fixed identity per session, including API
+// requests. Never attach credentials or follow redirects to another origin.
+export async function inspectAreas(
+  page: Page,
+  role: 'design' | 'consume' | 'operator' | 'reviewer',
+) {
+  const url = new URL(page.url());
+  assert.equal(url.hostname, '127.0.0.1');
+  assert.equal(url.pathname, '/iacstack');
+  const secondary = { design: 'studio', consume: 'catalog', operator: '', reviewer: 'review' }[
+    role
+  ];
+  const areas = {
+    studio: 'Golden Path Studio',
+    catalog: 'Infrastructure Catalog',
+    review: 'Change Review',
+  };
+  const nav = page.getByRole('navigation', { name: 'IaC Stack areas' });
+  await nav.waitFor();
+  const expected = [
+    'Operations',
+    ...Object.entries(areas)
+      .filter(([id]) => id === secondary)
+      .map(([, label]) => label),
+  ];
+  assert.deepEqual(await nav.locator('button').allInnerTexts(), expected);
+  const deny = async (path: string, status = 403) => {
+    const res = await page.request.get(url.origin + '/api/iacstack/v1/' + path, {
+      maxRedirects: 0,
+    });
+    assert.equal(res.status(), status);
+    assert.deepEqual(Object.keys(await res.json()), ['error']);
+  };
+  for (const key of Object.keys(areas)) if (key !== secondary) await deny('fleet?area=' + key);
+  await deny('fleet?area=studio&area=review', 400);
+  const route = (area: string) =>
+    page.evaluate((v) => {
+      const u = new URL(location.href);
+      u.searchParams.set('area', v);
+      history.pushState({}, '', u);
+      dispatchEvent(new PopStateEvent('popstate'));
+    }, area);
+  await route(secondary === 'review' ? 'studio' : 'review');
+  await page.getByText('Permission denied.', { exact: true }).waitFor();
+  assert.equal(await nav.count(), 0);
+  await route('operations');
+  await nav.waitFor();
+}
+
 export async function inspectCatalog(page: Page, role: 'design' | 'consume') {
   assert.equal(new URL(page.url()).hostname, '127.0.0.1');
   const button = (name: string) => page.getByRole('button', { name, exact: true });
@@ -13,7 +62,7 @@ export async function inspectCatalog(page: Page, role: 'design' | 'consume') {
   page.on('request', submitted);
   try {
     await page.getByLabel('Search stacks').waitFor();
-    await button('Golden Paths').click();
+    await button(role === 'design' ? 'Golden Path Studio' : 'Infrastructure Catalog').click();
     const q = page.getByLabel('Search offerings');
     await q.fill('linux web server');
     if (role === 'design') {

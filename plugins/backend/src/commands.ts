@@ -1,9 +1,11 @@
+import { protectedKey, canonical, validMap, inputValue, InputValue } from './native';
 import { RE2JS } from 're2js';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import {
   Stack,
   capabilities,
+  boundReview,
   stackRef,
   summary,
   hash,
@@ -21,19 +23,21 @@ import {
   permit,
   valid,
   supported,
-  compatible,
   resources,
   runtime,
   retryKind,
   retryResource,
   controllerVersion,
+  isNative,
+  checkResource,
 } from './access';
 import { retryConfirmation, retrySpec, retryIdentity } from './retry';
 import { review } from './evidence';
 
 const common = { snapshot: digest };
-const data = z.record(z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,63}$/), z.string().max(512));
+const data = z.record(z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,63}$/), inputValue);
 export const input = z.discriminatedUnion('action', [
+  z.object({ ...common, action: z.literal('check'), key: z.string().uuid() }).strict(),
   z
     .object({
       ...common,
@@ -101,8 +105,6 @@ function matches(rule: Stack['spec']['allowedOverrides'][string], value: string)
     return false;
   }
 }
-const protectedKey =
-  /credential|password|secret|token|approval|authorization|access_key|private_key|api_key|backend|state_key|statekey|workflow|serviceaccount|service_account|namespace|policy|revision|source|destroy|command|script|shell|tf_args|constructor|prototype/i;
 export function target(c: Client, s: Stack, runner = controllerVersion) {
   return c.grant.targets.find(
     (t) =>
@@ -118,22 +120,128 @@ export function options(c: Client, s: Stack, runner = controllerVersion) {
   // Closed inventory. Include every overridable input, even for a no-override run.
   for (const [k, rule] of Object.entries(s.spec.allowedOverrides)) {
     permit(!protectedKey.test(k) && Object.hasOwn(t.values, k) && Object.hasOwn(s.spec.inputs, k));
+    permit(typeof s.spec.inputs[k] === 'string');
     values[k] = t.values[k].filter((v) => matches(rule, v));
     permit(values[k].length);
   }
   for (const k of Object.keys(t.values)) permit(Object.hasOwn(values, k));
   return values;
 }
-export function runSpec(c: Client, s: Stack, overrides: Record<string, string>) {
-  const allowed = options(c, s),
+export function eligible(
+  c: Client,
+  s: Stack,
+  version: string | undefined,
+  op: 'run' | 'reconcile' | 'review' | 'decide' | 'check' | 'retry' | 'publications',
+) {
+  if (
+    version !== 'v0.8.5' &&
+    (op === 'publications' ||
+      s.spec.outputs?.length ||
+      s.spec.inputRefs ||
+      s.spec.executionData?.length)
+  )
+    return false;
+  if (version === controllerVersion) return op !== 'check' && !!target(c, s) && !!capabilities(s);
+  if (!isNative(version)) return false;
+  const d = c.scope.deployment,
+    t = target(c, s, version)?.native,
+    a = s.status.capabilities,
+    x = s.status.execution;
+  if (
+    !d?.native?.readersVerified ||
+    d.version !== version ||
+    !t ||
+    !a ||
+    !t.operations.includes(op) ||
+    !d.native.integrationHashes.includes(t.integrationHash) ||
+    t.uid !== s.metadata.uid ||
+    t.generation !== s.metadata.generation ||
+    a.generation !== t.generation ||
+    a.generation !== s.status.observedGeneration ||
+    a.integrationHash !== t.integrationHash ||
+    a.alias !== s.spec.workflowRef?.name ||
+    t.engine !== a.engine ||
+    a.claimProtocol !== 'ControllerClaimV1' ||
+    s.metadata.deletionTimestamp ||
+    s.spec.suspend ||
+    s.spec.lifecycle?.destroy
+  )
+    return false;
+  if (op === 'retry')
+    return !!(
+      a.retry &&
+      x?.integration &&
+      (x.integration.engine ?? (x.integration.templateRef ? 'argo' : undefined)) === a.engine &&
+      !!x.intentHash &&
+      x.integration.controllerClaim === true &&
+      x.integration.authorizationRequired !== false
+    );
+  if (op === 'check') return a.check && !!a.resolutionHash && summary(s).mode === 'Continuous';
+  if (op === 'review' || op === 'decide')
+    return !!(
+      (t.engine === 'argo' ||
+        (a.reviewDigest &&
+          x?.integration?.engine === 'tekton' &&
+          x.integration.reviewDigest &&
+          x.integration.controllerClaim &&
+          x.approval?.preview &&
+          c.scope.tektonReviews?.filter(
+            (p) =>
+              p.stackUID === s.metadata.uid &&
+              p.workflowUID === x.workflowUID &&
+              p.planID === x.approval?.planID,
+          ).length === 1)) &&
+      x?.reviewBinding &&
+      boundReview(s) &&
+      a.managedApproval &&
+      (op === 'review' || t.operations.includes('review'))
+    );
+  return true;
+}
+
+export function nativeOptions(c: Client, s: Stack) {
+  const t = target(c, s, c.scope.deployment.version)?.native;
+  permit(t && isNative(c.scope.deployment.version));
+  const values: Record<string, InputValue[]> = {};
+  const rules = s.spec.allowedOverrides;
+  permit(Object.keys(t.values).length === Object.keys(rules).length);
+  for (const [key, rule] of Object.entries(rules)) {
+    permit(
+      Object.hasOwn(t.values, key) &&
+        Object.hasOwn(s.spec.inputs, key) &&
+        !Object.hasOwn(s.spec.inputRefs ?? {}, key) &&
+        !protectedKey.test(key) &&
+        /^[a-zA-Z][a-zA-Z0-9_]{0,63}$/.test(key) &&
+        !!rule.enum &&
+        rule.pattern === undefined &&
+        rule.maxLength === undefined,
+    );
+    const allowed = new Set(rule.enum!.map(canonical));
+    const base = s.spec.inputs[key];
+    values[key] = t.values[key].filter(
+      (v) =>
+        typeof v === typeof base &&
+        Array.isArray(v) === Array.isArray(base) &&
+        validMap({ [key]: v }, true) &&
+        allowed.has(canonical(v)),
+    );
+    permit(values[key].length > 0);
+  }
+  return values;
+}
+export function runSpec(
+  c: Client,
+  s: Stack,
+  overrides: Record<string, InputValue>,
+  version = controllerVersion,
+) {
+  const allowed = isNative(version) ? nativeOptions(c, s) : options(c, s),
     keys = Object.keys(overrides);
-  valid(
-    keys.length <= 32 && keys.reduce((n, k) => n + Buffer.byteLength(k + overrides[k]), 0) <= 8192,
-  );
+  valid(validMap(overrides, true));
   for (const k of keys) permit(Object.hasOwn(allowed, k));
   for (const [k, choices] of Object.entries(allowed)) {
-    const value = Object.hasOwn(overrides, k) ? overrides[k] : s.spec.inputs[k];
-    permit(choices.includes(value));
+    const v = Object.hasOwn(overrides, k) ? overrides[k] : s.spec.inputs[k];
+    permit(choices.some((choice) => canonical(choice) === canonical(v)));
   }
   return { stackRef: stackRef(s), ...(keys.length ? { runtimeOverrides: overrides } : {}) };
 }
@@ -142,7 +250,19 @@ export function currentGate(s: Stack) {
     g = x?.approval,
     i = x?.intent,
     m = s.metadata;
-  const caps = capabilities(s);
+  const native = s.status.capabilities;
+  const caps =
+    native?.engine === 'tekton' &&
+    native.alias === s.spec.workflowRef?.name &&
+    native.generation === m.generation &&
+    native.claimProtocol === 'ControllerClaimV1' &&
+    native.reviewDigest &&
+    x?.integration?.engine === 'tekton' &&
+    x.integration.controllerClaim &&
+    x.integration.reviewDigest &&
+    x.reviewBinding
+      ? native
+      : capabilities(s);
   supported(caps?.managedApproval === true);
   supported(
     x &&
@@ -166,7 +286,7 @@ export function currentGate(s: Stack) {
       i.namespace === m.namespace &&
       i.stack === m.name &&
       i.operation === 'apply' &&
-      i.generation === m.generation &&
+      boundReview(s) &&
       i.revisionAnnotation === stackRef(s).revisionAnnotation &&
       g.workflow === x.workflow &&
       g.intentHash === x.intentHash &&
@@ -257,12 +377,24 @@ export async function immutable(
   );
   return { name, uid: obj.metadata.uid, state: 'Submitted' };
 }
-export async function prepareRetry(c: Client, s: Stack, execution: unknown) {
+function retryOptions(c: Client, s: Stack, version: string) {
+  if (isNative(version)) {
+    supported(eligible(c, s, version, 'retry'));
+    return nativeOptions(c, s);
+  }
+  supported(version === controllerVersion && capabilities(s)?.retry === true);
+  return options(c, s, controllerVersion);
+}
+export async function prepareRetry(
+  c: Client,
+  s: Stack,
+  execution: unknown,
+  version = controllerVersion,
+) {
   permit(
     c.allowed('detail') && c.allowed('execution') && c.allowed('requests') && c.allowed('retry'),
   );
-  supported(capabilities(s)?.retry === true);
-  const spec = retrySpec(s, execution, options(c, s, controllerVersion));
+  const spec = retrySpec(s, execution, retryOptions(c, s, version));
   const name = 'retry-' + spec.workflow;
   permit(
     (await authorized(c, 'create', retryResource)) &&
@@ -275,15 +407,16 @@ export async function execute(c: Client, name: string, raw: unknown) {
   permit(c.allowed('detail') && c.allowed(body.action));
   const { stack: s, execution } = await readStack(c, name);
   if (body.action === 'retry') {
-    supported((await runtime(c)) === controllerVersion);
+    const version = await runtime(c);
+    supported(version === controllerVersion || isNative(version));
     requireThat(snapshot(s) === body.snapshot);
-    const q = await prepareRetry(c, s, execution);
+    const q = await prepareRetry(c, s, execution, version);
     requireThat(isDeepStrictEqual(q.previous, body.previous));
     const fresh = await readStack(c, name);
     requireThat(
       snapshot(fresh.stack) === body.snapshot &&
         isDeepStrictEqual(
-          retrySpec(fresh.stack, fresh.execution, options(c, fresh.stack, controllerVersion)),
+          retrySpec(fresh.stack, fresh.execution, retryOptions(c, fresh.stack, version)),
           q.spec,
         ),
     );
@@ -292,17 +425,40 @@ export async function execute(c: Client, name: string, raw: unknown) {
       binding: q.previous.binding,
     };
   }
-  permit(target(c, s));
-  supported(capabilities(s));
+  const version = await runtime(c, body.action === 'check');
+  if (!isNative(version)) {
+    permit(target(c, s));
+    supported(capabilities(s));
+  }
+  supported(eligible(c, s, version, body.action));
   requireThat(
     snapshot(s) === body.snapshot &&
       !s.metadata.deletionTimestamp &&
       !s.spec.suspend &&
       !s.spec.lifecycle?.destroy,
   );
-  supported(['OnDemand', 'Continuous'].includes(summary(s).mode) && (await compatible(c)));
+  supported(['OnDemand', 'Continuous'].includes(summary(s).mode));
+  if (body.action === 'check') {
+    const name = 'portal-check-' + hash([c.grant.user, body.key]).slice(0, 46);
+    permit(
+      c.allowed('requests') &&
+        (await authorized(c, 'create', checkResource)) &&
+        (await authorized(c, 'get', checkResource, name)),
+    );
+    const fresh = (await readStack(c, s.metadata.name)).stack;
+    requireThat(snapshot(fresh) === body.snapshot && eligible(c, fresh, version, 'check'));
+    const { alias, intentHash, integrationHash, resolutionHash } = fresh.status.capabilities!;
+    return immutable(c, checkResource, 'IaCStackCheckRequest', name, {
+      operation: 'Check',
+      stackRef: stackRef(fresh),
+      alias,
+      intentHash,
+      integrationHash,
+      resolutionHash,
+    });
+  }
   if (body.action === 'reconcile') {
-    runSpec(c, s, {});
+    runSpec(c, s, {}, version);
     permit(await authorized(c, 'patch', resources.slot, name));
     const path = c.base + resources.slot + '/' + name;
     const v = slotView(s, await c.call(path));
@@ -340,14 +496,14 @@ export async function execute(c: Client, name: string, raw: unknown) {
   if (body.action === 'run') {
     permit(c.allowed('requests'));
     const id = 'portal-' + hash([c.grant.user, body.key]).slice(0, 48);
-    return immutable(c, resource, 'IaCStackRunRequest', id, runSpec(c, s, body.overrides));
+    return immutable(c, resource, 'IaCStackRunRequest', id, runSpec(c, s, body.overrides, version));
   }
   permit(c.allowed('review') && c.allowed('artifact') && c.allowed('execution'));
   const g = currentGate(s);
   const checked = await review(c, s, g);
   requireThat(body.receipt === checked.receipt);
   const { stack: fresh } = await readStack(c, name);
-  requireThat(snapshot(fresh) === body.snapshot);
+  requireThat(snapshot(fresh) === body.snapshot && eligible(c, fresh, version, 'decide'));
   return immutable(
     c,
     resource,

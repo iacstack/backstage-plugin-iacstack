@@ -9,6 +9,7 @@ export interface Group {
   templates?: string[];
 }
 export interface Row extends Group {
+  controls?: Record<string, string>;
   detail?: boolean;
   name: string;
   uid: string;
@@ -32,7 +33,35 @@ export interface Row extends Group {
   unresolved?: boolean;
   generation: number;
 }
-export type Fleet = { groups: (Group & { status: string; rows?: Row[] })[]; observedAt: string };
+export const areaNames = {
+  operations: 'Operations',
+  studio: 'Golden Path Studio',
+  catalog: 'Infrastructure Catalog',
+  review: 'Change Review',
+} as const;
+export type Area = keyof typeof areaNames;
+export type Library = {
+  id: string;
+  mode: 'design' | 'consume';
+  repository?: string;
+  branch?: string;
+  contextKeys?: string[];
+  destinations?: {
+    id: string;
+    cluster: string;
+    namespace: string;
+    root: string;
+    repository: string;
+    branch: string;
+  }[];
+};
+export type Fleet = {
+  area?: Area;
+  catalogs?: Library[];
+  areas?: Area[];
+  groups: (Group & { status: string; rows?: Row[] })[];
+  observedAt: string;
+};
 export type Call = (path: string, body?: unknown, signal?: AbortSignal) => Promise<unknown>;
 export type Attempt = {
   name?: string;
@@ -83,7 +112,15 @@ export type Retry = {
   };
   record?: RetryRecord;
 };
+type Publication = {
+  state: string;
+  declared: string[];
+  values?: Record<string, unknown>;
+  source?: { workflowUID: string; sequence: number; generation: number; observedAt: string };
+};
 export type Detail = {
+  publications?: { outputs?: Publication; executionData?: Publication };
+  canCheck?: boolean;
   trace?: boolean;
   policyReport?: boolean;
   retry?: Retry;
@@ -91,6 +128,7 @@ export type Detail = {
   row: Row;
   runtime: boolean;
   capabilities?: {
+    engine?: string;
     alias: string;
     claim: string;
     managed?: boolean;
@@ -98,7 +136,7 @@ export type Detail = {
     check: boolean;
     retry: boolean;
   };
-  choices?: Record<string, string[]>;
+  choices?: Record<string, unknown[]>;
   canReconcile: boolean;
   canDecide: boolean;
   managed: boolean;
@@ -138,6 +176,7 @@ export type Review = {
 export type Records = {
   partial: boolean;
   requests: {
+    kind?: 'Check';
     uid: string;
     name: string;
     phase: string;
@@ -161,6 +200,7 @@ export function retained(attempts: Attempt[], records?: Records) {
   const history = attempts.slice();
   for (const r of records?.requests ?? []) {
     if (
+      r.kind !== 'Check' &&
       r.workflow?.uid &&
       r.workflow.namespace &&
       r.workflow.name &&

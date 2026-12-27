@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
+import { inputMap, inputValue } from './native';
 
 export const apiVersion = 'iacstack.io/v1alpha1';
 export class Failure extends Error {
@@ -55,7 +56,7 @@ export const previewBinding = z
   .strict();
 const capabilitiesSchema = z.object({
   version: z.literal('v1'),
-  alias: label,
+  alias: dns,
   engine: z.enum(['argo', 'tekton']),
   generation: z.number().int().positive().safe(),
   intentHash: digest,
@@ -64,6 +65,7 @@ const capabilitiesSchema = z.object({
   managedApproval: z.boolean().optional(),
   retry: z.boolean(),
   check: z.boolean(),
+  resolutionHash: digest.optional(),
   reviewDigest: z.boolean(),
 });
 const gate = z.object({
@@ -94,8 +96,20 @@ const execution = z.object({
     .object({
       namespace: label.optional(),
       name: label.optional(),
-      templateRef: label.optional(),
-      serviceAccountName: label.optional(),
+      engine: z.string().optional(),
+      kind: z.string().optional(),
+      apiVersion: z.string().optional(),
+      controllerClaim: z.boolean().optional(),
+      sha256: digest.optional(),
+      templateRef: dns.optional(),
+      // Retain the frozen Argo mapping for evidence validation only.
+      registration: z.unknown().optional(),
+      intent: z.unknown().optional(),
+      state: z.unknown().optional(),
+      authorization: z.unknown().optional(),
+      result: z.unknown().optional(),
+      resolvedSource: z.unknown().optional(),
+      serviceAccountName: dns.optional(),
       authorizationRequired: z.boolean().optional(),
       approvalRequest: z.string().optional(),
       reviewDigest: z.boolean().optional(),
@@ -110,6 +124,8 @@ const execution = z.object({
   result: z.string().optional(),
   reason: z.string().optional(),
   approvalState: z.string().optional(),
+  reviewBinding: z.unknown().optional(),
+  acceptedApproval: z.unknown().optional(),
   approval: gate.optional().catch(undefined),
   authorization: z.string().optional(),
   intent: z
@@ -120,7 +136,7 @@ const execution = z.object({
       generation: z.number(),
       revisionAnnotation: z.string().default(''),
       operation: z.string(),
-      inputs: z.record(z.string(), z.string()).optional(),
+      inputs: inputMap.optional(),
       runRequest: binding.optional(),
     })
     .optional(),
@@ -129,40 +145,67 @@ const execution = z.object({
 });
 const rule = z
   .object({
-    enum: z.array(z.string()).min(1).max(16).optional(),
+    enum: z.array(inputValue).min(1).max(16).optional(),
     pattern: z.string().min(1).max(128).optional(),
     maxLength: z.number().int().min(1).max(256).optional(),
   })
   .strict();
+export const outputName = z.string().regex(/^[A-Za-z_][A-Za-z0-9_-]{0,127}$/);
+const uniqueNames = (names: string[]) => new Set(names).size === names.length;
+export const outputNames = z.array(outputName).max(32).refine(uniqueNames);
+export const metadataNames = z
+  .array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/))
+  .max(32)
+  .refine(uniqueNames);
+export const inputRefs = z
+  .record(outputName, z.object({ stack: dns, output: outputName }).strict())
+  .refine((v) => Object.keys(v).length <= 32);
 export const stackSchema = z.object({
   apiVersion: z.literal(apiVersion),
   kind: z.literal('IaCStack'),
   metadata,
   spec: z.object({
-    workflowRef: z.object({ name: label }).optional(),
+    workflowRef: z.object({ name: dns }).optional(),
     sourceRef: z.object({
       repository: z.string(),
       path: z.string(),
       version: z.string().optional(),
     }),
     dependsOn: z.array(z.object({ name: dns })).default([]),
-    inputs: z.record(z.string(), z.string()).default({}),
+    inputs: inputMap.default({}),
+    outputs: outputNames.optional(),
+    executionData: metadataNames.optional(),
+    inputRefs: inputRefs.optional(),
     allowedOverrides: z.record(z.string(), rule).default({}),
     suspend: z.boolean().default(false),
     lifecycle: z
       .object({ destroy: z.boolean().optional(), deletionPolicy: z.string().optional() })
       .optional(),
-    reconciliation: z.object({ mode: z.string().optional() }).optional(),
+    reconciliation: z
+      .object({
+        mode: z.string().optional(),
+        driftCheckInterval: z.string().optional(),
+        driftCheckSchedule: z.unknown().optional(),
+        driftCheckMode: z.string().optional(),
+      })
+      .optional(),
   }),
   status: z
     .object({
+      observedGeneration: z.number().int().optional(),
       capabilities: capabilitiesSchema.optional().catch(undefined),
       conditions: z.array(condition).default([]),
       execution: execution.optional(),
+      outputs: z.unknown().optional(),
+      executionData: z.unknown().optional(),
+      outputPublication: z.unknown().optional(),
+      executionDataPublication: z.unknown().optional(),
       lastCheckTime: timestamp.optional(),
       lastSuccessTime: timestamp.optional(),
       lastDriftTime: timestamp.optional(),
       driftPending: z.boolean().optional(),
+      driftObservation: z.unknown().optional(),
+      check: z.unknown().optional(),
       lastReconcileRequest: z
         .object({
           uid: id,
@@ -172,7 +215,12 @@ export const stackSchema = z.object({
         })
         .optional(),
       claim: z
-        .object({ workflow: z.string(), intentHash: z.string(), authorization: z.string() })
+        .object({
+          workflow: z.string(),
+          workflowUID: id.optional(),
+          intentHash: z.string(),
+          authorization: z.string(),
+        })
         .optional(),
       result: z
         .object({
@@ -217,6 +265,200 @@ const states = new Map(
 export function code(s?: string) {
   return s && /^[A-Za-z0-9_.:-]{1,128}$/.test(s) ? s : undefined;
 }
+export function boundReview(s: Stack, now = Date.now()) {
+  const { metadata: m, status: t } = s,
+    x = t.execution,
+    g = x?.approval;
+  if (!x || !g || !x.intent) return false;
+  if (x.reviewBinding === undefined) return x.intent.generation === m.generation;
+  const b = z
+    .object({
+      version: z.literal('v1'),
+      state: z.literal('Current'),
+      reason: z.literal('Bound'),
+      stackUID: id,
+      sequence: z.number().int().positive().safe(),
+      observedGeneration: z.number(),
+      workflowUID: id,
+      planID: digest,
+      nodeID: dns,
+      expiresAt: timestamp,
+    })
+    .safeParse(x.reviewBinding);
+  return (
+    b.success &&
+    !m.deletionTimestamp &&
+    !x.finishedAt &&
+    g.pending &&
+    x.phase === 'Waiting' &&
+    x.approvalState === 'Pending' &&
+    g.workflow === x.workflow &&
+    g.intentHash === x.intentHash &&
+    x.intent.stack === m.name &&
+    x.intent.namespace === m.namespace &&
+    !x.observationEndedAt &&
+    !x.acceptedApproval &&
+    x.intent.uid === m.uid &&
+    x.intent.revisionAnnotation === stackRef(s).revisionAnnotation &&
+    b.data.stackUID === m.uid &&
+    b.data.sequence === x.sequence &&
+    b.data.observedGeneration === m.generation &&
+    t.observedGeneration === m.generation &&
+    b.data.workflowUID === x.workflowUID &&
+    g.workflowUID === x.workflowUID &&
+    b.data.planID === g.planID &&
+    b.data.nodeID === g.nodeID &&
+    Date.parse(b.data.expiresAt) === Date.parse(g.expiresAt) &&
+    Date.parse(g.expiresAt) > now &&
+    t.conditions.some(
+      (c) =>
+        c.type === 'ExecutionWaiting' &&
+        c.status === 'True' &&
+        c.observedGeneration === m.generation &&
+        c.reason === 'Waiting',
+    )
+  );
+}
+const observation = z.object({
+  version: z.literal('v1'),
+  state: z.enum(['Detected', 'InSync']),
+  reason: z.literal('Confirmed'),
+  source: z.enum(['Check', 'Reconcile']),
+  observedGeneration: z.number().int().positive(),
+  stackUID: id,
+  evidenceUID: id,
+  firstDetectedAt: timestamp.optional(),
+  lastObservedAt: timestamp,
+  continuity: z.boolean(),
+});
+const checkReceipt = z.object({
+  uid: id,
+  phase: z.literal('Succeeded'),
+  closure: z.literal('Confirmed'),
+  reason: z.enum(['ChangesDetected', 'NoChanges']),
+  baseWorkflowUID: id,
+  finishedAt: timestamp,
+  resolutionHash: digest,
+});
+
+export function observedDrift(s: Stack, now = Date.now()) {
+  const { metadata: m, status: t } = s,
+    x = t.execution,
+    i = x?.intent;
+  const d = observation.safeParse(t.driftObservation);
+  if (
+    !d.success ||
+    !x?.workflowUID ||
+    !i ||
+    m.deletionTimestamp ||
+    m.generation !== t.observedGeneration ||
+    d.data.stackUID !== m.uid ||
+    d.data.observedGeneration !== m.generation ||
+    i.uid !== m.uid ||
+    i.namespace !== m.namespace ||
+    i.stack !== m.name ||
+    i.revisionAnnotation !== stackRef(s).revisionAnnotation ||
+    z.object({ phase: z.literal('Reserved') }).safeParse(t.check).success
+  )
+    return 'Unknown';
+  const v = d.data;
+  if (v.source === 'Check') {
+    const q = checkReceipt.safeParse(t.check);
+    if (
+      !q.success ||
+      q.data.uid !== v.evidenceUID ||
+      q.data.finishedAt !== v.lastObservedAt ||
+      q.data.baseWorkflowUID !== x.workflowUID ||
+      q.data.resolutionHash !== t.capabilities?.resolutionHash ||
+      (q.data.reason === 'ChangesDetected') !== (v.state === 'Detected')
+    )
+      return 'Unknown';
+  } else if (x.workflowUID !== v.evidenceUID || x.runRequest || i.runRequest) return 'Unknown';
+  const last = Date.parse(v.lastObservedAt),
+    first = Date.parse(v.firstDetectedAt ?? '');
+  if (
+    !Number.isFinite(last) ||
+    last > now ||
+    (v.state === 'Detected' && (!Number.isFinite(first) || first > last))
+  )
+    return 'Unknown';
+  const interval = /^([1-9][0-9]{0,4})([smh])$/.exec(
+    s.spec.reconciliation?.driftCheckInterval ?? '',
+  );
+  const ms = interval
+    ? Number(interval[1]) * ({ s: 1000, m: 60000, h: 3600000 }[interval[2]] ?? 0)
+    : 0;
+  if (ms && now >= last + ms) return 'Unknown';
+  return v.state;
+}
+
+function controls(s: Stack) {
+  const x = s.status.execution,
+    b = x?.integration,
+    i = x?.intent,
+    m = s.metadata,
+    c = s.status.claim,
+    r = s.spec.reconciliation;
+  if (
+    !x?.workflowUID ||
+    !x.sequence ||
+    !b ||
+    !i ||
+    i.uid !== m.uid ||
+    i.stack !== m.name ||
+    i.namespace !== m.namespace ||
+    i.revisionAnnotation !== stackRef(s).revisionAnnotation ||
+    m.generation !== s.status.observedGeneration
+  )
+    return;
+  const engine =
+    b.engine === 'tekton' && b.kind === 'PipelineRun' && b.apiVersion === 'tekton.dev/v1'
+      ? 'Tekton'
+      : !b.engine && b.templateRef
+        ? 'Argo'
+        : 'Unknown';
+  const protocol =
+    engine === 'Unknown'
+      ? 'Unknown'
+      : b.authorizationRequired === false
+        ? 'Disabled'
+        : b.controllerClaim
+          ? 'ControllerClaimV1'
+          : 'LegacyPatch';
+  const claimed =
+    protocol === 'ControllerClaimV1' &&
+    c &&
+    c.workflow === x.workflow &&
+    c.workflowUID === x.workflowUID &&
+    c.intentHash === x.intentHash &&
+    x.authorization &&
+    c.authorization === x.authorization;
+  return {
+    engine,
+    protocol,
+    claim: claimed ? 'Confirmed' : 'Unknown',
+    review:
+      x.reviewBinding === undefined
+        ? 'Unknown'
+        : boundReview(s) && x.approvalState === 'Pending'
+          ? 'Current'
+          : 'Unavailable',
+    integrity: b.reviewDigest ? 'Digest required' : 'Unknown',
+    observation: observedDrift(s),
+    cadence: r?.driftCheckSchedule ? 'Cron' : r?.driftCheckInterval ? 'Interval' : 'Not configured',
+    remediation:
+      r?.driftCheckMode === 'ReadOnly'
+        ? 'ReadOnly'
+        : r?.driftCheckMode === 'Reconcile'
+          ? 'Reconcile'
+          : 'Unknown',
+    executor: 'Unknown',
+    verification:
+      x.reason === 'Verified' && x.closure === 'Confirmed' && x.finishedAt
+        ? x.finishedAt
+        : 'Unknown',
+  };
+}
 export function summary(s: Stack) {
   const { metadata: m, status: t, spec } = s,
     x = t.execution;
@@ -230,7 +472,8 @@ export function summary(s: Stack) {
     state === 'waiting' &&
     !x?.finishedAt &&
     x?.approval?.pending &&
-    x.approvalState === 'Pending'
+    x.approvalState === 'Pending' &&
+    boundReview(s)
   )
     state = 'approval';
   const d = t.result?.details;
@@ -253,11 +496,13 @@ export function summary(s: Stack) {
     drift:
       current === false
         ? 'Stale'
-        : state === 'drift' || t.driftPending === true
-          ? 'Detected'
-          : t.driftPending === false
-            ? 'Not reported'
-            : 'Unknown',
+        : t.driftObservation !== undefined
+          ? observedDrift(s)
+          : state === 'drift' || t.driftPending === true
+            ? 'Detected'
+            : t.driftPending === false
+              ? 'Not reported'
+              : 'Unknown',
     driftPending: t.driftPending,
     workflow: spec.workflowRef?.name ?? x?.integration?.name,
     workflowName: x?.workflow,
@@ -266,6 +511,7 @@ export function summary(s: Stack) {
     lastSuccess: t.lastSuccessTime,
     policy,
     policyReason: policy === 'Unknown' ? undefined : code(t.result?.reason),
+    controls: controls(s),
     approval: code(x?.approvalState),
     deadline: x?.approval?.expiresAt,
   };
@@ -391,5 +637,64 @@ export function requestView(s: Stack, item: unknown) {
           finished: t.finishedAt,
         }
       : {}),
+  };
+}
+
+const checkSchema = z.object({
+  apiVersion: z.literal(apiVersion),
+  kind: z.literal('IaCStackCheckRequest'),
+  metadata,
+  spec: z.object({ operation: z.literal('Check'), stackRef: runSchema.shape.spec.shape.stackRef }),
+  status: z
+    .object({
+      phase: z.string().optional(),
+      reason: z.string().optional(),
+      closure: z.string().optional(),
+      eventID: z.string().optional(),
+      observedGeneration: z.number().optional(),
+      acceptedAt: timestamp.optional(),
+      finishedAt: timestamp.optional(),
+      namespace: label.optional(),
+      workflow: dns.optional(),
+      workflowUID: id.optional(),
+    })
+    .optional(),
+});
+
+export function checkView(s: Stack, item: unknown) {
+  const {
+    metadata: m,
+    spec: { stackRef: r },
+    status: t,
+  } = checkSchema.parse(item);
+  if (
+    m.namespace !== s.metadata.namespace ||
+    r.uid !== s.metadata.uid ||
+    r.name !== s.metadata.name
+  )
+    return;
+  const base = { name: m.name, uid: m.uid, created: m.creationTimestamp, kind: 'Check' as const };
+  if (!t?.phase) return { ...base, phase: 'Pending', observed: false };
+  const complete =
+    t.closure === 'Confirmed' && !!t.finishedAt && !!t.namespace && !!t.workflow && !!t.workflowUID;
+  const valid =
+    t.observedGeneration === m.generation &&
+    /^[0-9a-f]{64}$/.test(t.eventID ?? '') &&
+    (['Running', 'Waiting', 'Blocked', 'Rejected'].includes(t.phase) ||
+      (complete &&
+        (t.phase === 'Failed' ||
+          (t.phase === 'Succeeded' && ['ChangesDetected', 'NoChanges'].includes(t.reason ?? '')))));
+  if (!valid) return { ...base, phase: 'Unknown', observed: false };
+  return {
+    ...base,
+    observed: true,
+    phase: t.phase,
+    reason: code(t.reason),
+    accepted: t.acceptedAt,
+    finished: t.finishedAt,
+    workflow:
+      t.workflowUID && t.workflow && t.namespace
+        ? { namespace: t.namespace, name: t.workflow, uid: t.workflowUID }
+        : undefined,
   };
 }

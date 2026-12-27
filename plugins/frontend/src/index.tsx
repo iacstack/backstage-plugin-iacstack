@@ -5,6 +5,8 @@ import {
   discoveryApiRef,
   fetchApiRef,
   useApi,
+  useAppLocation,
+  useAppNavigate,
 } from '@backstage/frontend-plugin-api';
 import { EntityContentBlueprint } from '@backstage/plugin-catalog-react/alpha';
 import { useEntity } from '@backstage/plugin-catalog-react';
@@ -15,6 +17,9 @@ import { Portal } from './Portal.js';
 import './style.css';
 
 export function Infrastructure({ entity }: { entity?: string }) {
+  const { search, hash } = useAppLocation();
+  const navigate = useAppNavigate();
+  const params = new URLSearchParams(search);
   const discovery = useApi(discoveryApiRef),
     api = useApi(fetchApiRef);
   const call = useCallback(
@@ -54,7 +59,22 @@ export function Infrastructure({ entity }: { entity?: string }) {
     },
     [discovery, api],
   );
-  return <Portal call={call} entity={entity} />;
+  const values = params.getAll('area');
+  const area = entity || !values.length ? 'operations' : values.length === 1 ? values[0] : '';
+  return (
+    <Portal
+      key={area + ':' + (entity ?? '')}
+      call={call}
+      entity={entity}
+      area={area}
+      explicit={!!entity || values.length > 0}
+      navigate={(next) => {
+        const query = new URLSearchParams(params);
+        query.set('area', next);
+        navigate('?' + query.toString() + hash);
+      }}
+    />
+  );
 }
 export function EntityInfrastructure() {
   const { entity } = useEntity();

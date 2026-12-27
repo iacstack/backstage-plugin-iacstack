@@ -1,0 +1,101 @@
+# Local fixture only. Replace every example repository, grant and artifact pin before use.
+iacstack:
+  catalogs:
+    - id: platform
+      source:
+        host: github.com
+        provider: github
+        owner: example
+        repository: infra-catalog
+        branch: main
+      module: https://github.com/example/network
+      registry:
+        bindings:
+          - repository: https://github.com/example/network
+            path: modules/vpc
+            revision: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+            engine: argo
+            workflow: terraform-network
+            release: v1.0.0
+          - repository: https://github.com/example/compute
+            path: modules/ec2
+            revision: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+            engine: argo
+            workflow: terraform-compute
+            release: v1.0.0
+          - repository: https://github.com/example/configuration
+            path: playbooks/nginx
+            revision: cccccccccccccccccccccccccccccccccccccccc
+            engine: argo
+            workflow: ansible-web
+            release: v1.0.0
+        entries:
+          - kind: Offering
+            id: vpc
+            version: v1
+            digest: 6fa337af729f8ec73a2d5605142ee7c6494475412e1db6bc28aba2305ff76168
+            title: Virtual private cloud
+            commit: dddddddddddddddddddddddddddddddddddddddd
+          - kind: Offering
+            id: ec2
+            version: v1
+            digest: 867aa544a6488668e61190b21b233e77b083aa37c68a222ee04e43c86745523a
+            title: EC2 instance
+            commit: dddddddddddddddddddddddddddddddddddddddd
+          - kind: Offering
+            id: nginx
+            version: v1
+            digest: af59c64d3bb6056e9f9871f8f4df3c8e06954c452cf27a0749aa28c3f83875e0
+            title: Configure NGINX with Ansible
+            commit: dddddddddddddddddddddddddddddddddddddddd
+          - kind: GoldenPath
+            id: web-server
+            version: v1
+            digest: 6d49865baaf09170a742061dc0a73a9c64746e6e97974e4ae952745479a85a28
+            title: Web server on EC2
+            commit: dddddddddddddddddddddddddddddddddddddddd
+            requires:
+              - kind: Offering
+                id: vpc
+                version: v1
+                digest: 6fa337af729f8ec73a2d5605142ee7c6494475412e1db6bc28aba2305ff76168
+              - kind: Offering
+                id: ec2
+                version: v1
+                digest: 867aa544a6488668e61190b21b233e77b083aa37c68a222ee04e43c86745523a
+              - kind: Offering
+                id: nginx
+                version: v1
+                digest: af59c64d3bb6056e9f9871f8f4df3c8e06954c452cf27a0749aa28c3f83875e0
+      destinations:
+        - host: github.com
+          provider: github
+          owner: example
+          repository: infra-requests
+          branch: main
+          id: sandbox
+          cluster: lab
+          namespace: web
+          nativeRuntime:
+            version: v0.8.5
+            claimProtocol: ControllerClaimV1
+            bundle: 4c62eccfcdbca44203a382d88a0aa4dbacabc3c3e5b5434443d802139d753c8c
+            revision: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+            controller: "1111111111111111111111111111111111111111111111111111111111111111"
+            runner: "2222222222222222222222222222222222222222222222222222222222222222"
+            crds: "3333333333333333333333333333333333333333333333333333333333333333"
+            readersVerified: true
+            engines:
+              - argo
+            offerings:
+              - 6fa337af729f8ec73a2d5605142ee7c6494475412e1db6bc28aba2305ff76168
+              - 867aa544a6488668e61190b21b233e77b083aa37c68a222ee04e43c86745523a
+              - af59c64d3bb6056e9f9871f8f4df3c8e06954c452cf27a0749aa28c3f83875e0
+            checker: false
+      grants:
+        - subject: user:default/designer
+          mode: design
+        - subject: user:default/squad
+          mode: consume
+          destinations:
+            - sandbox

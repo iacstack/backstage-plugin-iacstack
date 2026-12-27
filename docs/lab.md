@@ -34,7 +34,7 @@ For the reusable extended CI entry point, dispatch the Kind workflow once for th
 To exercise the actual task broker with isolated identities, use a private lab directory outside the checkout. After installation and `lab/access.sh`, create `$IACSTACK_LAB/pack` and `$IACSTACK_LAB/host` as empty directories. Keep the lab variable absolute and use a fresh Node 24 process. From the integration checkout run the following commands.
 
 ```bash
-npm run release:pack -- v0.2.0 "$IACSTACK_LAB/pack"
+npm run release:pack -- v0.3.0 "$IACSTACK_LAB/pack"
 (
   cd "$IACSTACK_LAB/host"
   npm init -y
@@ -42,7 +42,7 @@ npm run release:pack -- v0.2.0 "$IACSTACK_LAB/pack"
     @backstage/backend-app-api@1.9.1 @backstage/backend-test-utils@1.13.0 \
     @backstage/plugin-scaffolder-backend@4.3.2 @backstage/plugin-catalog-node@4.0.0 \
     @backstage/frontend-defaults@0.5.9 @backstage/plugin-catalog@2.2.0 \
-    react@18.3.1 react-dom@18.3.1 react-router@6.30.6 react-router-dom@6.30.6
+    react@18.3.1 react-dom@18.3.1 react-router@7.18.8 react-router-dom@7.18.8
 )
 node --no-node-snapshot --import tsx lab/queue.cjs
 ```

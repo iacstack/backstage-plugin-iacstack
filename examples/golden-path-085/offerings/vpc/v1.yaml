@@ -1,0 +1,34 @@
+apiVersion: portal.iacstack.io/v1alpha3
+version: v1
+kind: Offering
+wireProfile: native-json-v1
+source:
+  repository: https://github.com/example/network
+  path: modules/vpc
+  revision: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  engine: argo
+  workflow: terraform-network
+  release: v1.0.0
+lifecycle:
+  deletionPolicy: Retain
+reconciliation:
+  mode: Continuous
+id: vpc
+title: Virtual private cloud
+schema:
+  type: object
+  additionalProperties: false
+  required:
+    - cidr
+  properties:
+    cidr:
+      type: string
+      title: VPC CIDR
+      default: 10.42.0.0/16
+outputs:
+  vpc_id:
+    type: string
+  subnet_id:
+    type: string
+  security_group_ids:
+    type: array
