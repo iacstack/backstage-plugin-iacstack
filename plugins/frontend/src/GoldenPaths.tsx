@@ -1,3 +1,5 @@
+import { useLanguage } from './language.js';
+import type { ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
@@ -73,23 +75,29 @@ function Graph({
   selected?: number;
   select?: (n: number) => void;
 }) {
+  const { t } = useLanguage();
   const columns = layers(nodes);
-  if (!columns) return <p role="alert">Dependency cycle. Remove a dependency before previewing.</p>;
+  if (!columns)
+    return <p role="alert">{t('Dependency cycle. Remove a dependency before previewing.')}</p>;
   return (
-    <div className="gp-graph" aria-label="Deployment order">
+    <div className="gp-graph" aria-label={t('Deployment order')}>
       {columns.map((layer, index) => (
         <div key={index} className="gp-layer">
-          <small>Stage {index + 1}</small>
+          <small>
+            {t('Stage')} {index + 1}
+          </small>
           {layer.map((n) => {
             const [title, Icon] = kinds[n.type];
             const content = (
               <>
                 <span>
-                  <Icon /> {title}
+                  <Icon /> {t(title)}
                 </span>
                 <strong>{n.name}</strong>
                 <small>
-                  {n.dependsOn.length ? 'After ' + n.dependsOn.join(', ') : 'No dependencies'}
+                  {n.dependsOn.length
+                    ? t('After') + ' ' + n.dependsOn.join(', ')
+                    : t('No dependencies')}
                 </small>
               </>
             );
@@ -122,16 +130,17 @@ function Choice({
   value?: Value;
   change: (v: Value) => void;
 }) {
+  const { t } = useLanguage();
   return (
     <label>
-      {f.key} · {f.type === 'secretRef' ? 'Secret reference' : f.type}
+      {f.key} · {f.type === 'secretRef' ? t('Secret reference') : f.type}
       <select
         aria-label={f.key}
         value={value === undefined ? '' : String(f.choices.indexOf(value))}
         onChange={(e) => change(f.choices[Number(e.target.value)])}
       >
         <option disabled value="">
-          Select…
+          {t('Select…')}
         </option>
         {f.choices.map((v, i) => (
           <option key={i} value={i}>
@@ -146,11 +155,14 @@ export function Review({
   call,
   payload,
   enabled,
+  guided,
 }: {
+  guided?: { controls: ReactNode; outline: (names?: string[]) => ReactNode; target?: ReactNode };
   call: Call;
   payload: { mode: 'design' | 'consume' } & Record<string, unknown>;
   enabled: boolean;
 }) {
+  const { t } = useLanguage();
   const key = JSON.stringify(payload);
   const [view, set] = useState<{ key: string; preview: Preview }>(),
     [busy, wait] = useState(false),
@@ -168,7 +180,8 @@ export function Review({
       submit &&
       (!preview ||
         !window.confirm(
-          'Open a PR or MR for human review in ' +
+          t('Open a PR or MR for human review in') +
+            ' ' +
             preview.destination +
             '?\n' +
             preview.files.map((f) => f.path).join('\n'),
@@ -214,74 +227,166 @@ export function Review({
       wait(false);
     }
   }
+  const files = preview && (
+    <div className="gp-files">
+      {preview.files.map((f) => (
+        <details key={f.path} open={!guided}>
+          <summary>{f.path}</summary>
+          <pre>{f.content}</pre>
+        </details>
+      ))}
+    </div>
+  );
+  const receipt = task && (
+    <p role="status">
+      {submitted ? t('Submitted to Scaffolder.') : t('Previous submission.')}{' '}
+      <a href={'/create/tasks/' + task.id}>
+        {t('Track task and review PR or MR')} <ArrowRight />
+      </a>
+    </p>
+  );
+  const submitButton = !submitted && (
+    <button disabled={busy} className="primary" onClick={() => run(true)}>
+      <GitPullRequest /> {t('Submit for review')}
+    </button>
+  );
+  if (guided) {
+    const phase = submitted ? 2 : preview && enabled ? 1 : 0;
+    return (
+      <section className="of-journey">
+        <ol className="of-progress">
+          {['Configure', 'Review', 'Track'].map((name, i) => (
+            <li
+              key={name}
+              aria-current={phase === i ? 'step' : undefined}
+              className={i < phase ? 'of-done' : ''}
+            >
+              <span>{phase > i ? '✓' : i + 1}</span>
+              {t(name)}
+            </li>
+          ))}
+        </ol>
+        {phase === 0 ? (
+          <div className="of-columns">
+            <div className="of-section of-config">
+              {guided.controls}
+              {error && <p role="alert">{t(error)}</p>}
+              <div className="of-next">
+                <small>
+                  {enabled
+                    ? t('You can still edit before submission.')
+                    : t('Complete the required fields to continue.')}
+                </small>
+                <button className="primary" disabled={!enabled || busy} onClick={() => run(false)}>
+                  {t('Preview files')} <ArrowRight />
+                </button>
+              </div>
+              {receipt}
+            </div>
+            {guided.outline()}
+          </div>
+        ) : (
+          preview && (
+            <div className="of-columns gp-review">
+              <div>
+                {guided.outline(preview.files.map((f) => f.name))}
+                <div className="of-section">
+                  <h3>
+                    {t('YAML files ·')} {preview.files.length}
+                  </h3>
+                  {files}
+                </div>
+              </div>
+              <aside className="of-section of-git">
+                <h3>
+                  <GitPullRequest /> {t('Git review')}
+                </h3>
+                {guided.target ?? <p>{preview.destination}</p>}
+                <p>
+                  {t(
+                    'The proposal goes to Git for independent review. Resources can only be created after approval and synchronization.',
+                  )}
+                </p>
+                {error && <p role="alert">{t(error)}</p>}
+                {submitButton}
+                {!submitted && (
+                  <>
+                    <button
+                      disabled={busy}
+                      onClick={() => {
+                        set(undefined);
+                        fail('');
+                      }}
+                    >
+                      <ArrowLeft /> {t('Edit request')}
+                    </button>
+                    <button disabled={busy} onClick={() => run(false)}>
+                      <RefreshCw /> {t('Regenerate preview')}
+                    </button>
+                  </>
+                )}
+                {receipt}
+              </aside>
+            </div>
+          )
+        )}
+      </section>
+    );
+  }
   return (
     <section className="gp-review">
       {!preview && !submitted && (
         <button className="primary" disabled={!enabled || busy} onClick={() => run(false)}>
-          Preview files <ArrowRight />
+          {t('Preview files')} <ArrowRight />
         </button>
       )}
-      {error && <p role="alert">{error}</p>}
+      {error && <p role="alert">{t(error)}</p>}
       {preview && enabled && (
         <>
           <div className="ia-line gp-review-heading">
             <h3>
               {payload.mode === 'design'
                 ? (payload.definition as { kind: string }).kind === 'Offering'
-                  ? 'Review offering'
-                  : 'Review blueprint'
-                : 'Review infrastructure request'}{' '}
-              · {preview.files.length} {preview.files.length === 1 ? 'file' : 'files'}
+                  ? t('Review offering')
+                  : t('Review blueprint')
+                : t('Review infrastructure request')}{' '}
+              · {preview.files.length} {preview.files.length === 1 ? t('file') : t('files')}
             </h3>
             {!submitted && (
               <button disabled={busy} onClick={() => run(false)}>
-                <RefreshCw /> Regenerate preview
+                <RefreshCw /> {t('Regenerate preview')}
               </button>
             )}
           </div>
-          <p>{preview.destination} · Git review required · No direct apply</p>
+          <p>
+            {preview.destination} {t('· Git review required · No direct apply')}
+          </p>
           {preview.digest && (
             <p>
-              Definition SHA-256 <code>{preview.digest}</code>
+              {t('Definition SHA-256')} <code>{preview.digest}</code>
             </p>
           )}
           {preview.previous && (
             <details>
-              <summary>Compare with {preview.previous.path}</summary>
-              <h4>Changed lines</h4>
+              <summary>
+                {t('Compare with')} {preview.previous.path}
+              </summary>
+              <h4>{t('Changed lines')}</h4>
               <pre>{versionDiff(preview.previous.content, preview.files[0].content)}</pre>
-              <h4>Published definition</h4>
+              <h4>{t('Published definition')}</h4>
               <pre>{preview.previous.content}</pre>
             </details>
           )}
-          <div className="gp-files">
-            {preview.files.map((f) => (
-              <details key={f.path} open>
-                <summary>{f.path}</summary>
-                <pre>{f.content}</pre>
-              </details>
-            ))}
-          </div>
-          {!submitted && (
-            <button disabled={busy} className="primary" onClick={() => run(true)}>
-              <GitPullRequest />
-              Submit for review
-            </button>
-          )}
+          {files}
+          {submitButton}
         </>
       )}
-      {task && (
-        <p role="status">
-          {submitted ? 'Submitted to Scaffolder.' : 'Previous submission.'}{' '}
-          <a href={'/create/tasks/' + task.id}>
-            Track task and review PR or MR <ArrowRight />
-          </a>
-        </p>
-      )}
+      {receipt}
     </section>
   );
 }
 function Builder({ g, call }: { g: Destination; call: Call }) {
+  const { t } = useLanguage();
   const types = g.golden.types ?? [];
   const [name, setName] = useState(''),
     [version, setVersion] = useState('v1'),
@@ -317,14 +422,15 @@ function Builder({ g, call }: { g: Destination; call: Call }) {
   };
   return (
     <>
-      <h3>Blueprint builder</h3>
+      <h3>{t('Blueprint builder')}</h3>
       <p>
-        Compose approved stack types. Fixed values stay in the blueprint. Expose only the choices a
-        squad needs.
+        {t(
+          'Compose approved stack types. Fixed values stay in the blueprint. Expose only the choices a squad needs.',
+        )}
       </p>
       <div className="gp-fields">
         <label>
-          Blueprint name
+          {t('Blueprint name')}
           <input
             placeholder="commerce"
             value={name}
@@ -333,28 +439,28 @@ function Builder({ g, call }: { g: Destination; call: Call }) {
           />
         </label>
         <label>
-          Version
+          {t('Version')}
           <input value={version} maxLength={7} onChange={(e) => setVersion(e.target.value)} />
         </label>
       </div>
-      <h4>Add a stack</h4>
+      <h4>{t('Add a stack')}</h4>
       <div className="ia-line">
-        {types.map((t) => (
-          <button disabled={nodes.length >= 12} key={t.type} onClick={() => add(t)}>
+        {types.map((type) => (
+          <button disabled={nodes.length >= 12} key={type.type} onClick={() => add(type)}>
             <Plus />
-            {kinds[t.type][0]}
+            {t(kinds[type.type][0])}
           </button>
         ))}
       </div>
       {!nodes.length ? (
-        <p>Choose a stack type to start.</p>
+        <p>{t('Choose a stack type to start.')}</p>
       ) : (
         <>
           <Graph nodes={nodes} selected={index} select={select} />
           <div className="gp-edit">
             <div className="ia-line">
               <h4>
-                {kinds[node.type][0]} · {node.name}
+                {t(kinds[node.type][0])} · {node.name}
               </h4>
               <button
                 onClick={() => {
@@ -369,7 +475,7 @@ function Builder({ g, call }: { g: Destination; call: Call }) {
                   select(0);
                 }}
               >
-                <Trash2 /> Remove stack
+                <Trash2 /> {t('Remove stack')}
               </button>
             </div>
             <Rename
@@ -386,9 +492,9 @@ function Builder({ g, call }: { g: Destination; call: Call }) {
                 )
               }
             />
-            <h4>Depends on</h4>
+            <h4>{t('Depends on')}</h4>
             {nodes.length === 1 ? (
-              <p>Add another stack to define a dependency.</p>
+              <p>{t('Add another stack to define a dependency.')}</p>
             ) : (
               nodes
                 .filter((n) => n !== node)
@@ -409,7 +515,7 @@ function Builder({ g, call }: { g: Destination; call: Call }) {
                   </label>
                 ))
             )}
-            {fields.length > 0 && <h4>Parameters</h4>}
+            {fields.length > 0 && <h4>{t('Parameters')}</h4>}
             {fields.map((f) => {
               const p = node.parameters[f.key];
               const write = (v: Node['parameters'][string]) =>
@@ -426,13 +532,13 @@ function Builder({ g, call }: { g: Destination; call: Call }) {
                   <label>
                     <input
                       type="checkbox"
-                      aria-label={'Expose ' + f.key}
+                      aria-label={t('Expose') + ' ' + f.key}
                       checked={'expose' in p}
                       onChange={(e) =>
                         write(e.target.checked ? { expose: true } : { fixed: f.choices[0] })
                       }
                     />
-                    Squad chooses
+                    {t('Squad chooses')}
                   </label>
                 </div>
               );
@@ -442,8 +548,9 @@ function Builder({ g, call }: { g: Destination; call: Call }) {
       )}
       {!ready && nodes.length > 0 && (
         <p>
-          Use a unique lowercase name of up to 26 characters, a version such as v1 and an acyclic
-          graph.
+          {t(
+            'Use a unique lowercase name of up to 26 characters, a version such as v1 and an acyclic graph.',
+          )}
         </p>
       )}
       <Review {...{ call, payload, enabled: ready }} />
@@ -459,24 +566,26 @@ function Rename({
   nodes: Node[];
   rename: (next: string) => void;
 }) {
+  const { t } = useLanguage();
   const [draft, edit] = useState(name);
   return (
     <div className="ia-line">
       <label>
-        Stack name
+        {t('Stack name')}
         <input maxLength={26} value={draft} onChange={(e) => edit(e.target.value)} />
       </label>
       <button
         disabled={!valid(draft) || nodes.some((n) => n.name === draft)}
         onClick={() => rename(draft)}
       >
-        Rename
+        {t('Rename')}
       </button>
-      {draft !== name && <small>Click Rename to update the graph and references.</small>}
+      {draft !== name && <small>{t('Click Rename to update the graph and references.')}</small>}
     </div>
   );
 }
 function Request({ g, call }: { g: Destination; call: Call }) {
+  const { t } = useLanguage();
   const paths = g.golden.published ?? [];
   const [ref, select] = useState(''),
     [service, edit] = useState(''),
@@ -498,7 +607,7 @@ function Request({ g, call }: { g: Destination; call: Call }) {
   );
   return (
     <>
-      <h3>Approved blueprints</h3>
+      <h3>{t('Approved blueprints')}</h3>
       {paths.length ? (
         <div className="ia-line">
           {paths.map((p) => {
@@ -518,16 +627,16 @@ function Request({ g, call }: { g: Destination; call: Call }) {
           })}
         </div>
       ) : (
-        <p>No published version in this destination.</p>
+        <p>{t('No published version in this destination.')}</p>
       )}
-      {error && <p role="alert">{error}</p>}
+      {error && <p role="alert">{t(error)}</p>}
       {item && data && (
         <>
           <Graph nodes={data.stacks} />
-          <p>The service name prefixes all stacks. Only published choices can be changed.</p>
+          <p>{t('The service name prefixes all stacks. Only published choices can be changed.')}</p>
           <div className="gp-fields">
             <label>
-              Service name
+              {t('Service name')}
               <input
                 placeholder="orders"
                 value={service}
@@ -571,6 +680,7 @@ export function GoldenPaths({
   call: Call;
   close: () => void;
 }) {
+  const { t } = useLanguage();
   const [destination, select] = useState('');
   const [legacy, setLegacy] = useState(false);
   const key = (g: Group) => g.cluster + '/' + g.namespace;
@@ -579,11 +689,11 @@ export function GoldenPaths({
   return (
     <section className="ia-card gp">
       <button onClick={close}>
-        <ArrowLeft /> Back to fleet
+        <ArrowLeft /> {t('Back to fleet')}
       </button>
       <div className="gp-target">
         <label>
-          Destination
+          {t('Destination')}
           <select
             value={g ? key(g) : ''}
             onChange={(e) => {
@@ -592,7 +702,7 @@ export function GoldenPaths({
             }}
           >
             <option value="" disabled>
-              Choose…
+              {t('Choose…')}
             </option>
             {groups.map((d) => (
               <option key={key(d)} value={key(d)}>
@@ -609,11 +719,11 @@ export function GoldenPaths({
       </div>
       {g?.golden.registry && (g.golden.types || g.golden.published?.length) ? (
         <button onClick={() => setLegacy(!legacy)}>
-          {legacy ? 'Versioned catalog' : 'Legacy blueprints'}
+          {legacy ? t('Versioned catalog') : t('Legacy blueprints')}
         </button>
       ) : null}
       {!g ? (
-        <p role="alert">No connected destination selected.</p>
+        <p role="alert">{t('No connected destination selected.')}</p>
       ) : g.golden.unavailable ? (
         <p role="alert">{g.golden.unavailable}</p>
       ) : g.golden.registry && !legacy ? (

@@ -321,12 +321,13 @@ export function health(groups: Fleet['groups']) {
     status: scopes.every((s) => s.status === scopes[0].status) ? scopes[0].status : 'Partial',
   }));
 }
-export function diagnosis(row: Row) {
+export function diagnosis(row: Row, t: (s: string) => string = (s) => s) {
   const drift = 'Drift ' + driftLabel(row);
+  const localized = t('Drift') + ' ' + t(driftLabel(row));
   const normalize = (s: string) => s.replace(/[ _-]/g, '').toLowerCase();
   return !row.reason || normalize(row.reason) === normalize(drift)
-    ? drift
-    : row.reason + ' · ' + drift;
+    ? localized
+    : row.reason + ' · ' + localized;
 }
 export function downstream(rows: Row[], selected: Row, partial = false) {
   const scope = rows.filter(

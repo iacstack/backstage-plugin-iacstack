@@ -2,6 +2,8 @@
 
 ## v0.3.0
 
+- Switch between English and Brazilian Portuguese without losing a draft. The responsive catalog separates Golden Paths from individual offerings. Studio shows declared input and output connections. Review summarizes resources and keeps YAML available on demand.
+- Configure [single-choice fields](docs/catalog.md#portal-language-and-single-choice-inputs) with a validated list and optional default. The module receives the selected literal for standalone offerings and exposed Golden Path inputs.
 - Compose native public outputs in Golden Path Studio using Controller v0.8.5. Preserve lists and objects, validate direct dependency bindings and project authorized publication state.
 - Add version-specific native operation checks, typed requests, frozen inline Argo evidence and scoped Tekton review support. See [release notes and limitations](docs/release-0.3.0.md).
 - Preserve JSON types such as `listen_port: 80`. Document `Retain`, reverse dependency blocking for `Destroy` and reuse of the consumer's last successful apply. The three example manifests were checked against Controller v0.8.5 code. Real-cluster Git review, approval, AWS and Ansible qualification is pending.

@@ -1,3 +1,4 @@
+import { LanguagePicker, LanguageProvider, useLanguage } from './language.js';
 import { useState, useEffect, useRef } from 'react';
 import {
   Layers3,
@@ -65,6 +66,7 @@ export function useRead<T>(call: Call, path: string, tick: number) {
   return value.path === path ? value : { path };
 }
 export function Badge({ value }: { value?: string }) {
+  const { t } = useLanguage();
   const v = value ?? 'Unknown';
   const tone = /^(ready|succeeded|verified|nochanges|runsucceeded|connected|delivered)$/i.test(v)
     ? 'good'
@@ -75,7 +77,7 @@ export function Badge({ value }: { value?: string }) {
         : /^(running|applying|accepted)$/i.test(v)
           ? 'live'
           : '';
-  return <span className={'ia-badge ' + tone}>{v}</span>;
+  return <span className={'ia-badge ' + tone}>{t(v)}</span>;
 }
 const metrics = [
   ['All stacks', Boxes, () => true],
@@ -98,16 +100,21 @@ export function Pager({
   total: number;
   change: (p: number) => void;
 }) {
+  const { t } = useLanguage();
   return (
     <div className="ia-line ia-pager">
       <span>
-        {total ? 1 + page * 10 : 0}–{Math.min(total, 10 + page * 10)} of {total}
+        {total ? 1 + page * 10 : 0}–{Math.min(total, 10 + page * 10)} {t('of')} {total}
       </span>
-      <button aria-label="Previous page" disabled={page === 0} onClick={() => change(page - 1)}>
+      <button
+        aria-label={t('Previous page')}
+        disabled={page === 0}
+        onClick={() => change(page - 1)}
+      >
         <ChevronLeft />
       </button>
       <button
-        aria-label="Next page"
+        aria-label={t('Next page')}
         disabled={page * 10 + 10 >= total}
         onClick={() => change(page + 1)}
       >
@@ -117,8 +124,9 @@ export function Pager({
   );
 }
 function Topology({ rows, row, select }: { rows: Row[]; row: Row; select: (r: Row) => void }) {
+  const { t } = useLanguage();
   const { layers, cycle } = topology(rows, row);
-  if (!row.dependencies) return <p>Topology unavailable for this identity.</p>;
+  if (!row.dependencies) return <p>{t('Topology unavailable for this identity.')}</p>;
   const nodes = layers.flatMap((layer, i) =>
     layer.map((r, j) => ({
       r,
@@ -130,12 +138,12 @@ function Topology({ rows, row, select }: { rows: Row[]; row: Row; select: (r: Ro
     w = layers.length * 265;
   return (
     <div className="ia-card">
-      <h3>Dependency map</h3>
+      <h3>{t('Dependency map')}</h3>
       <p>
-        Prerequisite → dependent · {row.cluster} / {row.namespace}. Edges show declared dependencies
-        only.
+        {t('Prerequisite → dependent ·')} {row.cluster} / {row.namespace}
+        {t('. Edges show declared dependencies only.')}
       </p>
-      {cycle && <p role="alert">Cycle or unresolved order. Check the dependency list.</p>}
+      {cycle && <p role="alert">{t('Cycle or unresolved order. Check the dependency list.')}</p>}
       <div className="ia-scroll">
         <div className="ia-graph" style={{ width: w, height: h }}>
           <svg width={w} height={h} aria-hidden="true">
@@ -197,19 +205,19 @@ function Topology({ rows, row, select }: { rows: Row[]; row: Row; select: (r: Ro
                 {r.mode} · {r.namespace}
               </small>
               <Badge value={r.state} />
-              <small>{diagnosis(r)}</small>
+              <small>{diagnosis(r, t)}</small>
             </button>
           ))}
         </div>
       </div>
-      <h4>Dependency list</h4>
+      <h4>{t('Dependency list')}</h4>
       {nodes.map(({ r }) => (
         <p key={r.uid}>
           <button onClick={() => select(r)}>{r.name}</button>{' '}
           {r.dependencies?.length
-            ? 'Requires ' + r.dependencies.join(', ')
-            : 'No visible prerequisites'}{' '}
-          {r.unresolved ? ' · Incomplete scope' : ''}
+            ? t('Requires') + ' ' + r.dependencies.join(', ')
+            : t('No visible prerequisites')}{' '}
+          {r.unresolved ? ' ' + t('· Incomplete scope') : ''}
         </p>
       ))}
     </div>
@@ -235,10 +243,18 @@ type PortalProps = {
   navigate?: (a: Area) => void;
 };
 export function Portal(props: PortalProps) {
+  return (
+    <LanguageProvider>
+      <PortalContent {...props} />
+    </LanguageProvider>
+  );
+}
+function PortalContent(props: PortalProps) {
+  const { t } = useLanguage();
   const [local, go] = useState<Area>('operations');
   const area = props.area ?? local;
   if (!Object.prototype.hasOwnProperty.call(areaNames, area))
-    return <p role="alert">Unknown IaC Stack area.</p>;
+    return <p role="alert">{t('Unknown IaC Stack area.')}</p>;
   return (
     <Workspace
       key={area}
@@ -263,6 +279,7 @@ function Workspace({
   area: Area;
   navigate: (a: Area) => void;
 }) {
+  const { t, language } = useLanguage();
   const builder = area === 'studio' || area === 'catalog',
     review = area === 'review';
   const [tick, setTick] = useState(0),
@@ -328,11 +345,12 @@ function Workspace({
     root.current?.scrollIntoView();
   };
   const refresh = () => setTick((n) => n + 1);
-  if (landing) return <p role="status">Opening authorized area…</p>;
+  if (landing) return <p role="status">{t('Opening authorized area…')}</p>;
   if (error || (data && !permitted.includes(area)))
     return (
-      <div className="ia-root">
-        <p role="alert">{error ?? 'Area unavailable for this account.'}</p>
+      <div className="ia-root" lang={language}>
+        <LanguagePicker />
+        <p role="alert">{error ? t(error) : t('Area unavailable for this account.')}</p>
         {explicit && !entity && (
           <button
             onClick={() => {
@@ -341,99 +359,102 @@ function Workspace({
               window.location.assign(home.href);
             }}
           >
-            Return to IaC Stack
+            {t('Return to IaC Stack')}
           </button>
         )}
       </div>
     );
   return (
-    <div className="ia-root" ref={root}>
-      <header className="ia-line">
-        <div className="ia-logo" aria-hidden="true" />
+    <div className={'ia-root' + (builder ? ' ia-builder' : '')} lang={language} ref={root}>
+      <header className="ia-top">
+        <div className="ia-wordmark">
+          <div className="ia-logo" aria-hidden="true" />
+          IaC Stack
+        </div>
+        {data && !entity && (
+          <nav className="ia-areas" aria-label={t('IaC Stack areas')}>
+            {(Object.keys(areaNames) as Area[])
+              .filter((k) => permitted.includes(k))
+              .map((k) => {
+                const Icon = {
+                  operations: Activity,
+                  studio: Layers3,
+                  catalog: Boxes,
+                  review: ShieldCheck,
+                }[k];
+                return (
+                  <button
+                    key={k}
+                    aria-current={area === k ? 'page' : undefined}
+                    onClick={() => {
+                      if (area !== k) navigate(k);
+                    }}
+                  >
+                    <Icon />
+                    {t(areaNames[k])}
+                  </button>
+                );
+              })}
+          </nav>
+        )}
+        <LanguagePicker />
+      </header>
+      <div className="ia-line ia-heading">
         <div>
-          <h1>{row?.name ?? (area === 'operations' ? 'IaC Stack' : areaNames[area])}</h1>
-          <div className="ia-brand">
-            {(row || area !== 'operations') && (
-              <>
-                IaC Stack <span>/</span>
-              </>
-            )}
-            Infrastructure Operations{entity && ' · ' + entity}
-          </div>
+          <h1>
+            {row?.name ??
+              (area === 'operations' ? t('Infrastructure Operations') : t(areaNames[area]))}
+          </h1>
+          {entity && <small>{entity}</small>}
         </div>
         <div className="ia-line ia-tools">
           <label>
-            <input type="checkbox" checked={auto} onChange={() => automatic(!auto)} /> Live · 20s
+            <input type="checkbox" checked={auto} onChange={() => automatic(!auto)} />{' '}
+            {t('Live · 20s')}
           </label>
           <button onClick={refresh}>
-            <RefreshCw /> Refresh
+            <RefreshCw /> {t('Refresh')}
           </button>
           {area === 'catalog' && offers.length > 0 && (
             <button className="primary" onClick={() => show(!catalog)}>
-              <Plus /> Request infrastructure
+              <Plus /> {t('Request infrastructure')}
             </button>
           )}
         </div>
-      </header>
-      {data && !entity && (
-        <nav className="ia-areas" aria-label="IaC Stack areas">
-          {(Object.keys(areaNames) as Area[])
-            .filter((k) => permitted.includes(k))
-            .map((k) => {
-              const Icon = {
-                operations: Activity,
-                studio: Layers3,
-                catalog: Boxes,
-                review: ShieldCheck,
-              }[k];
-              return (
-                <button
-                  key={k}
-                  aria-current={area === k ? 'page' : undefined}
-                  onClick={() => {
-                    if (area !== k) navigate(k);
-                  }}
-                >
-                  <Icon />
-                  {areaNames[k]}
-                </button>
-              );
-            })}
-        </nav>
-      )}
+      </div>
       {catalog && (
         <div className="ia-card">
-          <h3>Software Templates</h3>
+          <h3>{t('Software Templates')}</h3>
           {offers.map((k) => (
             <p key={k}>
               <a href={'/create/templates/default/iacstack-' + k}>
-                <GitPullRequest /> {k === 'instance' ? 'Governed EC2' : 'Application environment'}{' '}
-                <ArrowRight />
+                <GitPullRequest />{' '}
+                {k === 'instance' ? t('Governed EC2') : t('Application environment')} <ArrowRight />
               </a>{' '}
-              · Platform · v1 ·{' '}
+              {t('· Platform · v1 ·')}{' '}
               {groups
                 .filter((g) => g.templates?.includes(k))
                 .map((g) => g.environment)
                 .join(', ')}{' '}
-              · Requires Git review
+              {t('· Requires Git review')}
             </p>
           ))}
         </div>
       )}
       {!data ? (
-        <p role="status">Reading configured clusters…</p>
+        <p role="status">{t('Reading configured clusters…')}</p>
       ) : builder ? (
         <>
           <p className="ia-intro">
             {area === 'studio'
-              ? 'Design versioned offerings and Golden Paths. Register the reviewed Git revision before squads can use it.'
-              : permitted.includes('operations')
-                ? 'Choose an approved version and review its manifests. Track the proposal in Scaffolder and synchronized stacks in Operations.'
-                : 'Choose an approved version and review its manifests. Track the proposal in Scaffolder.'}
+              ? t(
+                  'Design versioned offerings and Golden Paths. Register the reviewed Git revision before squads can use it.',
+                )
+              : t('Choose a complete solution or an individual offering.')}
           </p>
           {partial && (
             <p role="alert">
-              Some destinations are unavailable. Only connected scopes are selectable.
+              {t('Some destinations are unavailable. Only connected scopes are selectable.')}
             </p>
           )}
           {data.catalogs?.length ? (
@@ -443,8 +464,8 @@ function Workspace({
           ) : (
             <p role="status">
               {offers.length
-                ? 'Use Request infrastructure for your approved templates.'
-                : 'No connected catalog destination.'}
+                ? t('Use Request infrastructure for your approved templates.')
+                : t('No connected catalog destination.')}
             </p>
           )}
         </>
@@ -465,7 +486,7 @@ function Workspace({
             ))}
             {!selected &&
               (mapped ? (
-                <div className="ia-line" role="group" aria-label="Fleet scope">
+                <div className="ia-line" role="group" aria-label={t('Fleet scope')}>
                   {['My Squad', 'All authorized'].map((label, i) => (
                     <button
                       key={label}
@@ -479,27 +500,29 @@ function Workspace({
                         find('');
                       }}
                     >
-                      {label}
+                      {t(label)}
                     </button>
                   ))}
                 </div>
               ) : (
-                <small>All authorized · No matching squad</small>
+                <small>{t('All authorized · No matching squad')}</small>
               ))}
-            <small>Observed {time(data.observedAt)}</small>
+            <small>
+              {t('Observed')} {time(data.observedAt, language)}
+            </small>
           </div>
           {groups.some((g) => g.status !== 'Connected') && (
-            <p role="alert">Partial fleet. Counts include available records only.</p>
+            <p role="alert">{t('Partial fleet. Counts include available records only.')}</p>
           )}
           {!available ? (
-            <p>No authorized observations in this scope.</p>
+            <p>{t('No authorized observations in this scope.')}</p>
           ) : selected ? (
             <>
               <button onClick={() => choose('')}>
-                <ArrowLeft /> {review ? 'Pending changes' : 'Fleet'}
+                <ArrowLeft /> {review ? t('Pending changes') : t('Fleet')}
               </button>
               {!row ? (
-                <p>Stack unavailable or replaced. Reopen the current record.</p>
+                <p>{t('Stack unavailable or replaced. Reopen the current record.')}</p>
               ) : (
                 <>
                   <div className="ia-line ia-path">
@@ -508,13 +531,13 @@ function Workspace({
                   </div>
                   <div className="ia-line ia-tabs">
                     {['Overview', 'Execution', 'History', 'Topology', 'Governance', 'Requests'].map(
-                      (t) => (
+                      (section) => (
                         <button
-                          key={t}
-                          className={t === tab ? 'selected' : ''}
-                          onClick={() => setTab(t)}
+                          key={section}
+                          className={section === tab ? 'selected' : ''}
+                          onClick={() => setTab(section)}
                         >
-                          {t}
+                          {t(section)}
                         </button>
                       ),
                     )}
@@ -543,10 +566,14 @@ function Workspace({
                 <div className="ia-review-heading">
                   <ShieldCheck />
                   <div>
-                    <h3>Pending approvals{available && ' (' + visible.length + ')'}</h3>
+                    <h3>
+                      {t('Pending approvals')}
+                      {available && ' (' + visible.length + ')'}
+                    </h3>
                     <small>
-                      Authorized targets, earliest deadline first. Open a change to verify the plan
-                      and required fields.
+                      {t(
+                        'Authorized targets, earliest deadline first. Open a change to verify the plan and required fields.',
+                      )}
                     </small>
                   </div>
                 </div>
@@ -563,7 +590,7 @@ function Workspace({
                     >
                       <Icon />
                       <strong>{visible.filter(test).length}</strong>
-                      {title}
+                      {t(title)}
                     </button>
                   ))}
                 </div>
@@ -573,8 +600,8 @@ function Workspace({
                   <label className="ia-search">
                     <Search />
                     <input
-                      placeholder="Search stacks or workflows"
-                      aria-label="Search stacks"
+                      placeholder={t('Search stacks or workflows')}
+                      aria-label={t('Search stacks')}
                       value={search}
                       onChange={(e) => {
                         find(e.target.value);
@@ -585,16 +612,18 @@ function Workspace({
                   {filters.map((f) => (
                     <select
                       key={f}
-                      aria-label={f}
+                      aria-label={t(f)}
                       value={values[f] ?? ''}
                       onChange={(e) => {
                         filter({ ...values, [f]: e.target.value });
                         change(0);
                       }}
                     >
-                      <option value="">{f[0].toUpperCase() + f.slice(1)}</option>
+                      <option value="">{t(f[0].toUpperCase() + f.slice(1))}</option>
                       {[...new Set(rows.map((r) => filterValue(r, f)))].filter(Boolean).map((v) => (
-                        <option key={v}>{v}</option>
+                        <option key={v} value={v}>
+                          {['drift', 'state', 'approval'].includes(f) ? t(v ?? '') : v}
+                        </option>
                       ))}
                     </select>
                   ))}
@@ -606,7 +635,7 @@ function Workspace({
                       change(0);
                     }}
                   >
-                    Reset
+                    {t('Reset')}
                   </button>
                 </div>
                 <div className="ia-scroll">
@@ -623,8 +652,8 @@ function Workspace({
                           'Approval',
                           review ? 'Deadline' : 'Last check',
                           '',
-                        ].map((t) => (
-                          <th key={t}>{t}</th>
+                        ].map((heading) => (
+                          <th key={heading}>{t(heading)}</th>
                         ))}
                       </tr>
                     </thead>
@@ -648,7 +677,7 @@ function Workspace({
                                 <Icon />
                                 {r.name}
                               </button>
-                              <small>{r.workflow ?? 'Default alias'}</small>
+                              <small>{r.workflow ?? t('Default alias')}</small>
                             </td>
                             <td>
                               {r.cluster}
@@ -662,24 +691,26 @@ function Workspace({
                             <td>
                               <Badge value={r.state} />
                               <small>
-                                {r.current === false ? 'Stale · ' : ''}
+                                {r.current === false ? t('Stale ·') + ' ' : ''}
                                 {r.reason}
                               </small>
                             </td>
-                            <td>{driftLabel(r)}</td>
-                            <td>
-                              {r.approval ?? '—'}
+                            <td data-label={t('Drift')}>{t(driftLabel(r))}</td>
+                            <td data-label={t('Approval')}>
+                              {t(r.approval ?? '—')}
                               {r.state === 'approval' && (
                                 <small>
-                                  {r.policy} · Due {time(r.deadline)}
+                                  {r.policy} {t('· Due')} {time(r.deadline, language)}
                                 </small>
                               )}
                             </td>
-                            <td>{time(review ? r.deadline : r.lastCheck)}</td>
+                            <td data-label={t(review ? 'Deadline' : 'Last check')}>
+                              {time(review ? r.deadline : r.lastCheck, language)}
+                            </td>
                             <td>
                               <button
                                 disabled={!r.detail}
-                                aria-label={'Open ' + r.name}
+                                aria-label={t('Open') + ' ' + r.name}
                                 onClick={() => select(r)}
                               >
                                 <ChevronRight />
@@ -693,7 +724,9 @@ function Workspace({
                 </div>
                 {!subset.length && (
                   <p>
-                    {review ? 'No matching approvals in observed scopes.' : 'No matching stacks.'}
+                    {review
+                      ? t('No matching approvals in observed scopes.')
+                      : t('No matching stacks.')}
                   </p>
                 )}
                 <Pager page={p} total={subset.length} change={change} />
@@ -716,26 +749,29 @@ export function Dependents({
   partial: boolean;
   select: (r: Row) => void;
 }) {
+  const { t } = useLanguage();
   const view = downstream(rows, row, partial);
   return (
     <section className="ia-card">
-      <h3>Declared dependents</h3>
-      <p>Visible dependencies in this namespace. A block may involve another prerequisite.</p>
-      {view.cycle && <p role="alert">Cycle detected. Check the declared dependencies.</p>}
+      <h3>{t('Declared dependents')}</h3>
+      <p>
+        {t('Visible dependencies in this namespace. A block may involve another prerequisite.')}
+      </p>
+      {view.cycle && <p role="alert">{t('Cycle detected. Check the declared dependencies.')}</p>}
       {view.partial ? (
-        <p role="status">Incomplete scope. Only observed links are shown.</p>
+        <p role="status">{t('Incomplete scope. Only observed links are shown.')}</p>
       ) : !view.result.length ? (
-        <p>No declared dependents in this scope.</p>
+        <p>{t('No declared dependents in this scope.')}</p>
       ) : null}
       {view.result.map(({ row: r, direct, blocked, known }) => (
         <div key={r.uid} className="ia-line ia-step">
           <button onClick={() => select(r)}>{r.name}</button>
-          {direct ? 'Direct' : 'Transitive'} <Badge value={r.state} />
+          {direct ? t('Direct') : t('Transitive')} <Badge value={r.state} />
           {blocked
-            ? 'Blocked by a prerequisite'
+            ? t('Blocked by a prerequisite')
             : known
-              ? 'No dependency block reported'
-              : 'Status unknown or stale'}
+              ? t('No dependency block reported')
+              : t('Status unknown or stale')}
         </div>
       ))}
     </section>

@@ -1,5 +1,7 @@
 # IaC Stack for Backstage
 
+The v0.3.0 candidate adds an English and Brazilian Portuguese language selector, visual Golden Path dependencies and [offering-defined choices](docs/catalog.md#portal-language-and-single-choice-inputs). [Guia em português](docs/pt-BR.md).
+
 **v0.3.0** · [Release notes and validation scope](docs/release-0.3.0.md) · [Compose VPC → EC2 → Ansible with Controller 0.8.5](docs/golden-path-085.md). The [sample catalog](examples/golden-path-085/app-config.yaml) uses illustrative pins.
 
 [Preview the three manifests offline](docs/media/v030/Golden-Path.html) · Download the HTML and open it locally. The example uses simulated data and makes no requests.

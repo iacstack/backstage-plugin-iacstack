@@ -1,3 +1,4 @@
+import { useLanguage } from './language.js';
 import { VersionBadges } from './OfferingCatalog.js';
 import { useState } from 'react';
 import {
@@ -20,6 +21,7 @@ import { Badge, Pager, useRead } from './Portal.js';
 type Props = { call: Call; row: Row; tick: number; tab: string; refresh: () => void };
 
 function Steps({ call, base, uid, tick }: { call: Call; base: string; uid: string; tick: number }) {
+  const { t } = useLanguage();
   const query = '?workflow=' + encodeURIComponent(uid);
   const result = useRead<Step[]>(call, base + 'steps' + query, tick);
   const [link, set] = useState('');
@@ -36,7 +38,9 @@ function Steps({ call, base, uid, tick }: { call: Call; base: string; uid: strin
           <Badge value={s.phase} />
           <b>{s.name}</b> {s.type} · {span(s.started, s.finished)}
           {s.logs && (
-            <button onClick={() => set(base + 'logs' + query + target)}>Last 160 lines</button>
+            <button onClick={() => set(base + 'logs' + query + target)}>
+              {t('Last 160 lines')}
+            </button>
           )}
           {s.artifacts?.map((a) => (
             <button key={a} onClick={() => set(base + 'artifact' + query + target + '&name=' + a)}>
@@ -46,19 +50,29 @@ function Steps({ call, base, uid, tick }: { call: Call; base: string; uid: strin
         </div>
         {link && new URLSearchParams(link.split('?')[1]).get('node') === s.id && (
           <div aria-live="polite" className="ia-read">
-            <button onClick={() => set('')}>Close evidence</button>
+            <button onClick={() => set('')}>{t('Close evidence')}</button>
             {text.data?.truncated && (
-              <p role="status">Log truncated. Showing up to 160 complete lines and 48 KiB.</p>
+              <p role="status">
+                {t('Log truncated. Showing up to 160 complete lines and 48 KiB.')}
+              </p>
             )}
             {text.data?.report?.kind === 'plan' && (
-              <div className="ia-line" aria-label="Reported plan">
-                <strong>+ {text.data.report.add} add</strong>
-                <strong>~ {text.data.report.change} change</strong>
-                <strong>± {text.data.report.replace} replace</strong>
-                <strong>− {text.data.report.destroy} destroy</strong>
+              <div className="ia-line" aria-label={t('Reported plan')}>
+                <strong>
+                  + {text.data.report.add} {t('add')}
+                </strong>
+                <strong>
+                  ~ {text.data.report.change} {t('change')}
+                </strong>
+                <strong>
+                  ± {text.data.report.replace} {t('replace')}
+                </strong>
+                <strong>
+                  − {text.data.report.destroy} {t('destroy')}
+                </strong>
               </div>
             )}
-            <pre>{text.data?.content ?? text.error ?? 'Loading…'}</pre>
+            <pre>{text.data?.content ?? (text.error ? t(text.error) : t('Loading…'))}</pre>
           </div>
         )}
       </div>
@@ -67,11 +81,16 @@ function Steps({ call, base, uid, tick }: { call: Call; base: string; uid: strin
   const internal = result.data?.filter(technical) ?? [];
   return (
     <section>
-      <h3>Workflow steps</h3>
-      {result.error ?? result.data?.filter((s) => !technical(s)).map(row) ?? 'Loading steps…'}
+      <h3>{t('Workflow steps')}</h3>
+      {result.error
+        ? t(result.error)
+        : (result.data?.filter((s) => !technical(s)).map(row) ?? t('Loading steps…'))}
       {internal.length > 0 && (
         <details>
-          <summary>Technical nodes ({internal.length})</summary>
+          <summary>
+            {t('Technical nodes (')}
+            {internal.length})
+          </summary>
           {internal.map(row)}
         </details>
       )}
@@ -80,6 +99,7 @@ function Steps({ call, base, uid, tick }: { call: Call; base: string; uid: strin
 }
 import { retained } from './model.js';
 function History({ call, base, tick }: { call: Call; base: string; tick: number }) {
+  const { t, language } = useLanguage();
   const { data, error } = useRead<{ partial: boolean; attempts: Attempt[] }>(
     call,
     base + 'history',
@@ -103,21 +123,21 @@ function History({ call, base, tick }: { call: Call; base: string; tick: number 
       .sort((a, b) => (b.started ?? '').localeCompare(a.started ?? '')) ?? [];
   return (
     <>
-      <h3>Retained executions</h3>
+      <h3>{t('Retained executions')}</h3>
       <p>
-        Argo phases describe executor state. Infrastructure outcomes require a bound result.{' '}
-        {data?.partial ? 'Partial history.' : ''}
+        {t('Argo phases describe executor state. Infrastructure outcomes require a bound result.')}{' '}
+        {data?.partial ? t('Partial history.') : ''}
       </p>
       <div className="ia-line">
         <input
-          placeholder="Result, trigger or request"
+          placeholder={t('Result, trigger or request')}
           onChange={(e) => {
             setFilter(e.target.value);
             change(0);
           }}
         />
         <label>
-          From{' '}
+          {t('From')}{' '}
           <input
             type="date"
             onChange={(e) => {
@@ -127,38 +147,43 @@ function History({ call, base, tick }: { call: Call; base: string; tick: number 
           />
         </label>
       </div>
-      {error ??
-        attempts.slice(page * 10, page * 10 + 10).map((a, i) => (
-          <section className="ia-step" key={a.uid ?? i}>
-            <button
-              disabled={!a.uid || a.unavailable}
-              onClick={() => open(uid === a.uid ? '' : (a.uid ?? ''))}
-            >
-              {a.name ?? 'Unknown attempt'}
-            </button>{' '}
-            {a.unavailable && 'Workflow unavailable · '}
-            <Badge value={a.executor ?? a.phase} /> {a.trigger ?? 'Unknown trigger'} ·{' '}
-            {a.sequence ?? '—'} / {a.attempt ?? '—'} · {a.result ?? 'No retained result'} {a.reason}
-            <p>
-              {time(a.started)} → {time(a.finished)} · {span(a.started, a.finished)} · Revision{' '}
-              {a.revision ?? '—'} · Policy {a.policy ?? '—'} · Approval {a.approval ?? '—'} ·
-              Request {a.request ?? '—'}
-            </p>
-            {uid && uid === a.uid && <Steps key={uid} {...{ call, base, tick, uid }} />}
-          </section>
-        ))}
-      {!attempts.length && !error && <p>No retained attempts in this view.</p>}
+      {error
+        ? t(error)
+        : attempts.slice(page * 10, page * 10 + 10).map((a, i) => (
+            <section className="ia-step" key={a.uid ?? i}>
+              <button
+                disabled={!a.uid || a.unavailable}
+                onClick={() => open(uid === a.uid ? '' : (a.uid ?? ''))}
+              >
+                {a.name ?? t('Unknown attempt')}
+              </button>{' '}
+              {a.unavailable && t('Workflow unavailable ·') + ' '}
+              <Badge value={a.executor ?? a.phase} /> {a.trigger ?? t('Unknown trigger')} ·{' '}
+              {a.sequence ?? '—'} / {a.attempt ?? '—'} · {a.result ?? t('No retained result')}{' '}
+              {a.reason}
+              <p>
+                {time(a.started, language)} → {time(a.finished, language)} ·{' '}
+                {span(a.started, a.finished)} {t('· Revision')} {a.revision ?? '—'} {t('· Policy')}{' '}
+                {a.policy ?? '—'} {t('· Approval')} {a.approval ?? '—'} {t('· Request')}{' '}
+                {a.request ?? '—'}
+              </p>
+              {uid && uid === a.uid && <Steps key={uid} {...{ call, base, tick, uid }} />}
+            </section>
+          ))}
+      {!attempts.length && !error && <p>{t('No retained attempts in this view.')}</p>}
       <Pager page={page} total={attempts.length} change={change} />
     </>
   );
 }
 function Requests({ call, base, tick }: { call: Call; base: string; tick: number }) {
+  const { t, language } = useLanguage();
   const { data, error } = useRead<Records>(call, base + 'requests', tick);
   return (
     <>
-      <h3>Individual requests</h3>
-      {error ??
-        (data?.requests.length
+      <h3>{t('Individual requests')}</h3>
+      {error
+        ? t(error)
+        : data?.requests.length
           ? data.requests
               .slice()
               .sort((a, b) => (b.created ?? '').localeCompare(a.created ?? ''))
@@ -166,23 +191,24 @@ function Requests({ call, base, tick }: { call: Call; base: string; tick: number
                 <section key={r.uid} className="ia-step">
                   <Badge value={r.phase} />{' '}
                   <b>
-                    {r.kind ?? 'Run'} {r.name}
+                    {r.kind ?? t('Run')} {r.name}
                   </b>{' '}
-                  · {r.reason ?? 'Awaiting observation'}
+                  · {r.reason ?? t('Awaiting observation')}
                   <p>
-                    Created {time(r.created)} · Accepted {time(r.accepted)} · Started{' '}
-                    {time(r.started)} · Finished {time(r.finished)}
+                    {t('Created')} {time(r.created, language)} {t('· Accepted')}{' '}
+                    {time(r.accepted, language)} {t('· Started')} {time(r.started, language)}{' '}
+                    {t('· Finished')} {time(r.finished, language)}
                   </p>
                   <small>{r.workflow?.name}</small>
                 </section>
               ))
-          : 'No requests observed.')}
+          : t('No requests observed.')}
       {data?.decisions?.map((d) => (
         <p key={d.name}>
-          Submitted {d.decision} · {time(d.submitted)} · Workflow {d.workflow}
+          {t('Submitted')} {t(d.decision)} · {time(d.submitted, language)} · Workflow {d.workflow}
         </p>
       ))}
-      {data?.partial && <p role="alert">Partial records</p>}
+      {data?.partial && <p role="alert">{t('Partial records')}</p>}
     </>
   );
 }
@@ -199,50 +225,53 @@ export function RetryPanel({
   busy: boolean;
   record?: RetryRecord;
 }) {
+  const { t } = useLanguage();
   const p = retry?.previous;
   const tracked = record ?? retry?.record;
   return (
     <section>
-      <h3>Manual retry</h3>
+      <h3>{t('Manual retry')}</h3>
       <p>
-        {tracked ? 'Another retry ' : 'Availability '}
-        <Badge value={retry?.state ?? 'Unavailable'} /> {retry?.reason}
+        {tracked ? t('Another retry') + ' ' : t('Availability') + ' '}
+        <Badge value={retry?.state ?? t('Unavailable')} /> {retry?.reason}
         {retry?.eligible === true &&
           !p &&
-          ' · Controller eligibility alone does not authorize submission.'}
+          ' ' + t('· Controller eligibility alone does not authorize submission.')}
       </p>
       {p && retry?.state === 'Eligible' && (
         <>
           <p>
-            {attempt?.namespace}/{p.workflow} · Sequence {p.sequence} / attempt {p.attempt} ·{' '}
-            {attempt?.reason}
+            {attempt?.namespace}/{p.workflow} {t('· Sequence')} {p.sequence} {t('/ attempt')}{' '}
+            {p.attempt} · {attempt?.reason}
           </p>
           <p>
-            Execution UID <code>{p.workflowUID}</code> · Intent <code>{p.intentHash}</code>
+            {t('Execution UID')} <code>{p.workflowUID}</code> {t('· Intent')}{' '}
+            <code>{p.intentHash}</code>
           </p>
           <p>
-            The controller rechecks the failed attempt using its frozen inputs. Any required
-            approval must be obtained again.
+            {t(
+              'The controller rechecks the failed attempt using its frozen inputs. Any required approval must be obtained again.',
+            )}
           </p>
           <button
             disabled={busy || (!!record && record.previousUID === p.workflowUID)}
             onClick={() => submit({ action: 'retry', confirmed: true, previous: p })}
           >
-            Request retry
+            {t('Request retry')}
           </button>
         </>
       )}
       {tracked && (
         <div className="ia-step ia-receipt" role="status">
-          <b>Retry request</b> <Badge value={tracked.phase} /> {tracked.name} ·{' '}
-          {tracked.reason ?? 'Awaiting observation'}
+          <b>{t('Retry request')}</b> <Badge value={tracked.phase} /> {tracked.name} ·{' '}
+          {tracked.reason ?? t('Awaiting observation')}
           <p>
-            Previous UID {tracked.previousUID} · Request UID {tracked.uid}
+            {t('Previous UID')} {tracked.previousUID} {t('· Request UID')} {tracked.uid}
           </p>
           {tracked.workflow && (
             <p>
-              Reserved execution {tracked.workflow} · Sequence {tracked.sequence} / attempt{' '}
-              {tracked.attempt} · UID {tracked.workflowUID ?? 'pending'}
+              {t('Reserved execution')} {tracked.workflow} {t('· Sequence')} {tracked.sequence}{' '}
+              {t('/ attempt')} {tracked.attempt} · UID {tracked.workflowUID ?? t('pending')}
             </p>
           )}
         </div>
@@ -265,6 +294,7 @@ function Actions({
   detail: Detail;
   tick: number;
 }) {
+  const { t, language } = useLanguage();
   const base = key(row) + '/';
   const [receipt, track] = useState('');
   const tracked = useRead<RetryRecord>(call, receipt, tick);
@@ -279,24 +309,36 @@ function Actions({
       busy ||
       !window.confirm(
         [
-          String(body.decision ?? body.action),
+          t(String(body.decision ?? body.action)),
           row.cluster,
           row.namespace,
           row.name,
           row.environment,
           body.action === 'retry' && d.retry?.previous
             ? [
-                'Failed execution ' + d.attempt?.namespace + '/' + d.retry.previous.workflow,
+                t('Failed execution') +
+                  ' ' +
+                  d.attempt?.namespace +
+                  '/' +
+                  d.retry.previous.workflow,
                 'UID ' + d.retry.previous.workflowUID,
-                'Sequence ' + d.retry.previous.sequence + ' / attempt ' + d.retry.previous.attempt,
-                'Stack UID ' + row.uid + ' · generation ' + d.row.generation,
-                'Intent ' + d.retry.previous.intentHash,
-                'Reuse the frozen inputs of this attempt.',
+                t('Sequence') +
+                  ' ' +
+                  d.retry.previous.sequence +
+                  ' ' +
+                  t('/ attempt') +
+                  ' ' +
+                  d.retry.previous.attempt,
+                t('Stack UID') + ' ' + row.uid + ' ' + t('· generation') + ' ' + d.row.generation,
+                t('Intent') + ' ' + d.retry.previous.intentHash,
+                t('Reuse the frozen inputs of this attempt.'),
               ].join('\n')
             : JSON.stringify(body.overrides ?? body.slot ?? body.planID),
           body.action === 'check'
-            ? 'Request one isolated inspection without provider writes?'
-            : 'Submit one request for controller evaluation? This can cause an infrastructure change.',
+            ? t('Request one isolated inspection without provider writes?')
+            : t(
+                'Submit one request for controller evaluation? This can cause an infrastructure change.',
+              ),
         ].join('\n'),
       )
     )
@@ -314,17 +356,20 @@ function Actions({
           base + 'retry?' + new URLSearchParams({ name: r.name, uid: r.uid, binding: r.binding }),
         );
       report(
-        'Submitted ' +
-          (r.name ?? 'sequence ' + r.sequence) +
+        t('Submitted') +
+          ' ' +
+          (r.name ?? t('sequence') + ' ' + r.sequence) +
           (r.uid ? ' · UID ' + r.uid : '') +
-          '. Watch Requests and Execution for acceptance and outcome.',
+          t('. Watch Requests and Execution for acceptance and outcome.'),
       );
       newKey(crypto.randomUUID());
       show(undefined);
       edit({});
       setConfirm('');
     } catch (e) {
-      report((e as Error).message + ' Inspect existing records. No automatic resubmission.');
+      report(
+        t((e as Error).message) + ' ' + t('Inspect existing records. No automatic resubmission.'),
+      );
     } finally {
       refresh();
       setBusy(false);
@@ -336,21 +381,23 @@ function Actions({
       <div role="status">{receipt && tracked.data ? '' : message}</div>
       {tab === 'Requests' && (
         <>
-          <h3>Read-only inspection</h3>
+          <h3>{t('Read-only inspection')}</h3>
           {d.canCheck ? (
             <button disabled={busy} onClick={() => submit({ action: 'check', key: keyId })}>
-              Request check
+              {t('Request check')}
             </button>
           ) : (
             <p>
-              Check unavailable. A verified checker, current target and separate permission are
-              required.
+              {t(
+                'Check unavailable. A verified checker, current target and separate permission are required.',
+              )}
             </p>
           )}
-          <h3>Reconcile slot</h3>
+          <h3>{t('Reconcile slot')}</h3>
           <p>
-            {slot?.state ?? 'Unavailable'} · Sequence {slot?.sequence ?? '—'} · Last accepted{' '}
-            {slot?.last?.sequence ?? '—'} · {time(slot?.last?.acceptedAt)} · {slot?.last?.workflow}
+            {slot?.state ?? t('Unavailable')} {t('· Sequence')} {slot?.sequence ?? '—'}{' '}
+            {t('· Last accepted')} {slot?.last?.sequence ?? '—'} ·{' '}
+            {time(slot?.last?.acceptedAt, language)} · {slot?.last?.workflow}
           </p>
           {d.canReconcile && slot && (
             <button
@@ -362,10 +409,10 @@ function Actions({
                 })
               }
             >
-              Request reconciliation
+              {t('Request reconciliation')}
             </button>
           )}
-          <h3>New individual run</h3>
+          <h3>{t('New individual run')}</h3>
           {d.choices ? (
             <div className="ia-line">
               {Object.entries(d.choices).map(([k, list]) => (
@@ -375,7 +422,7 @@ function Actions({
                     value={values[k] ?? ''}
                     onChange={(e) => edit({ ...values, [k]: e.target.value })}
                   >
-                    <option value="">Choose…</option>
+                    <option value="">{t('Choose…')}</option>
                     {list.map((v) => (
                       <option key={JSON.stringify(v)} value={JSON.stringify(v)}>
                         {JSON.stringify(v)}
@@ -397,11 +444,11 @@ function Actions({
                   })
                 }
               >
-                Submit run
+                {t('Submit run')}
               </button>
             </div>
           ) : (
-            <p>Unavailable for this target or identity.</p>
+            <p>{t('Unavailable for this target or identity.')}</p>
           )}
           <RetryPanel
             retry={d.retry}
@@ -410,13 +457,17 @@ function Actions({
             busy={busy}
             record={tracked.data}
           />
-          {tracked.error && <p role="alert">Retry outcome unconfirmed. {tracked.error}</p>}
+          {tracked.error && (
+            <p role="alert">
+              {t('Retry outcome unconfirmed.')} {t(tracked.error)}
+            </p>
+          )}
         </>
       )}
       {tab === 'Governance' && (
         <>
           {!d.managed ? (
-            <p>No eligible managed review. Native suspension cannot be resumed here.</p>
+            <p>{t('No eligible managed review. Native suspension cannot be resumed here.')}</p>
           ) : (
             <button
               disabled={busy}
@@ -428,41 +479,42 @@ function Actions({
                 try {
                   show({ ...((await call(base + 'review')) as Review), snapshot: d.snapshot });
                 } catch (e) {
-                  report((e as Error).message);
+                  report(t((e as Error).message));
                 } finally {
                   setBusy(false);
                 }
               }}
             >
-              Open authorized plan
+              {t('Open authorized plan')}
             </button>
           )}
           {review &&
             (!d.managed || review.snapshot !== d.snapshot ? (
-              <p role="alert">Snapshot changed. Review the current plan again.</p>
+              <p role="alert">{t('Snapshot changed. Review the current plan again.')}</p>
             ) : (
               <>
                 <p>
-                  Workflow {review.workflow} · Gate {review.gate} · Expires {time(review.expires)}
+                  Workflow {review.workflow} {t('· Gate')} {review.gate} {t('· Expires')}{' '}
+                  {time(review.expires, language)}
                 </p>
                 <p>
                   {review.verified
-                    ? 'Report digest verified'
-                    : 'Independent report digest unavailable'}
+                    ? t('Report digest verified')
+                    : t('Independent report digest unavailable')}
                 </p>
                 <pre>{review.content}</pre>
                 <p>
-                  Plan ID <code>{review.planID}</code>
+                  {t('Plan ID')} <code>{review.planID}</code>
                 </p>
                 {d.canDecide && (
                   <div className="ia-review">
                     <label>
-                      Confirm the reviewed plan ID{' '}
+                      {t('Confirm the reviewed plan ID')}{' '}
                       <input value={confirm} onChange={(e) => setConfirm(e.target.value)} />
                     </label>
                     {review.required.map((k) => (
                       <label key={k}>
-                        {k === 'chg' ? 'Change ticket (CHG)' : k}{' '}
+                        {k === 'chg' ? t('Change ticket (CHG)') : k}{' '}
                         <input
                           maxLength={160}
                           onChange={(e) => edit({ ...values, [k]: e.target.value })}
@@ -491,7 +543,7 @@ function Actions({
                             })
                           }
                         >
-                          {decision}
+                          {t(decision)}
                         </button>
                       ))}
                     </div>
@@ -505,31 +557,32 @@ function Actions({
   );
 }
 export function Operations(props: Props) {
+  const { t, language } = useLanguage();
   const { row, call, tab, tick } = props,
     base = key(row) + '/';
   const { data: d, error } = useRead<Detail>(call, base + 'status', tick);
-  if (!d) return <p>{error ?? 'Loading stack…'}</p>;
+  if (!d) return <p>{error ? t(error) : t('Loading stack…')}</p>;
   const r = d.row,
     a = d.attempt;
   return (
     <section className="ia-card">
       {!d.runtime && (
         <p role="alert">
-          Controller version or deployment could not be verified. Actions unavailable.
+          {t('Controller version or deployment could not be verified. Actions unavailable.')}
         </p>
       )}
       {tab === 'Overview' && (
         <>
-          <h3>Stack details</h3>
+          <h3>{t('Stack details')}</h3>
           {d.capabilities ? (
             <p>
-              {d.capabilities.engine === 'tekton' ? 'Tekton' : 'Argo'} · {d.capabilities.claim} ·
-              Retry {d.capabilities.retry ? 'supported' : 'unavailable'} · Review digest{' '}
-              {d.capabilities.reviewDigest ? 'required' : 'optional'} · Check{' '}
-              {d.capabilities.check ? 'supported' : 'unavailable'}
+              {d.capabilities.engine === 'tekton' ? 'Tekton' : 'Argo'} · {d.capabilities.claim}{' '}
+              {t('· Retry')} {d.capabilities.retry ? t('supported') : t('unavailable')}{' '}
+              {t('· Review digest')} {d.capabilities.reviewDigest ? t('required') : t('optional')}{' '}
+              {t('· Check')} {d.capabilities.check ? t('supported') : t('unavailable')}
             </p>
           ) : (
-            <p>Runner capabilities unverified. Actions unavailable.</p>
+            <p>{t('Runner capabilities unverified. Actions unavailable.')}</p>
           )}
           <div className="ia-grid">
             {Object.entries({
@@ -537,19 +590,19 @@ export function Operations(props: Props) {
               Generation: r.generation,
               Reconciliation: r.mode,
               Lifecycle: d.lifecycle,
-              Drift: driftLabel(r),
+              Drift: t(driftLabel(r)),
               Condition: r.condition,
               Reason: r.reason,
-              'Condition since': time(r.since),
-              'Last check': time(r.lastCheck),
-              'Last success': time(r.lastSuccess),
+              'Condition since': time(r.since, language),
+              'Last check': time(r.lastCheck, language),
+              'Last success': time(r.lastSuccess, language),
               Policy: r.policy,
               Approval: r.approval,
               Workflow: r.workflowName,
               'Stack UID': r.uid,
             }).map(([k, v]) => (
               <div key={k}>
-                <small>{k}</small>
+                <small>{t(k)}</small>
                 {v ?? '—'}
               </div>
             ))}
@@ -560,16 +613,19 @@ export function Operations(props: Props) {
                 p && (
                   <section key={key} className="of-section">
                     <h4>
-                      {key === 'outputs' ? 'Public outputs' : 'Execution metadata'} · {p.state}
+                      {key === 'outputs' ? t('Public outputs') : t('Execution metadata')} ·{' '}
+                      {t(p.state)}
                     </h4>
                     {key === 'executionData' && (
-                      <small>For information only. This data cannot supply another stack.</small>
+                      <small>
+                        {t('For information only. This data cannot supply another stack.')}
+                      </small>
                     )}
                     {p.source && (
                       <p>
-                        Generation {p.source.generation} · Sequence {p.source.sequence} ·{' '}
-                        {time(p.source.observedAt)} · Workflow UID{' '}
-                        <code>{p.source.workflowUID}</code>
+                        {t('Generation')} {p.source.generation} {t('· Sequence')}{' '}
+                        {p.source.sequence} · {time(p.source.observedAt, language)}{' '}
+                        {t('· Workflow UID')} <code>{p.source.workflowUID}</code>
                       </p>
                     )}
                     <div className="ia-grid">
@@ -580,7 +636,7 @@ export function Operations(props: Props) {
                             {p.values && Object.hasOwn(p.values, name)
                               ? JSON.stringify(p.values[name])
                               : p.state === 'Collected'
-                                ? 'Missing'
+                                ? t('Missing')
                                 : '—'}
                           </code>
                         </div>
@@ -595,44 +651,46 @@ export function Operations(props: Props) {
               {d.source.version}
             </p>
           ) : (
-            <p>Source details unpublished.</p>
+            <p>{t('Source details unpublished.')}</p>
           )}
         </>
       )}
       {tab === 'Execution' && (
         <>
-          <h3>Current attempt</h3>
+          <h3>{t('Current attempt')}</h3>
           {a ? (
             <>
               <p>
-                {a.name} · {a.trigger} · Sequence {a.sequence} / attempt {a.attempt} ·{' '}
+                {a.name} · {a.trigger} {t('· Sequence')} {a.sequence} {t('/ attempt')} {a.attempt} ·{' '}
                 <Badge value={a.phase} />
               </p>
               <p>
-                Scheduled {time(a.scheduled)} · Finished {time(a.finished)} · {a.result} {a.reason}
+                {t('Scheduled')} {time(a.scheduled, language)} {t('· Finished')}{' '}
+                {time(a.finished, language)} · {a.result} {a.reason}
               </p>
               {a.closure && (
                 <p>
-                  Closure {a.closure}{' '}
-                  {a.observationEnded && '· Observation ended ' + time(a.observationEnded)}
+                  {t('Closure')} {a.closure}{' '}
+                  {a.observationEnded &&
+                    t('· Observation ended') + ' ' + time(a.observationEnded, language)}
                 </p>
               )}
               {a.uid && <Steps key={a.uid} {...{ base, call, tick }} uid={a.uid} />}
             </>
           ) : (
-            <p>No authorized execution record.</p>
+            <p>{t('No authorized execution record.')}</p>
           )}
         </>
       )}
       {tab === 'History' &&
-        (d.history ? <History {...{ base, call, tick }} /> : 'History unavailable.')}
+        (d.history ? <History {...{ base, call, tick }} /> : t('History unavailable.'))}
       {tab === 'Governance' && (
         <>
           <Governance row={r} managed={d.managed} />
           {d.policyReport && <Rules {...{ base, call, tick }} />}
           <p>
-            Current grant {a?.grant ? 'observed' : 'unconfirmed'} · Claim{' '}
-            {a?.claim ? 'observed' : 'unconfirmed'}
+            {t('Current grant')} {a?.grant ? t('observed') : t('unconfirmed')} {t('· Claim')}{' '}
+            {a?.claim ? t('observed') : t('unconfirmed')}
           </p>
         </>
       )}
@@ -643,15 +701,16 @@ export function Operations(props: Props) {
   );
 }
 export function Governance({ row: r, managed }: { row: Row; managed: boolean }) {
+  const { t, language } = useLanguage();
   return (
     <div className="ia-governance">
       {r.controls && (
         <div>
-          <h3>Execution controls</h3>
+          <h3>{t('Execution controls')}</h3>
           <dl>
             {Object.entries(r.controls).map(([key, value]) => (
               <div key={key}>
-                <dt>{key}</dt>
+                <dt>{t(key)}</dt>
                 <dd>{value}</dd>
               </div>
             ))}
@@ -659,28 +718,32 @@ export function Governance({ row: r, managed }: { row: Row; managed: boolean }) 
         </div>
       )}
       <div>
-        <h3>Human review</h3>
+        <h3>{t('Human review')}</h3>
         <Badge value={r.approval} />
         <p>
           {managed
-            ? 'Managed manual gate'
+            ? t('Managed manual gate')
             : r.approval === 'Pending'
-              ? 'Approval pending · Origin unverified'
-              : 'No eligible review for this identity'}
+              ? t('Approval pending · Origin unverified')
+              : t('No eligible review for this identity')}
         </p>
-        {r.deadline && <small>Deadline {time(r.deadline)}</small>}
+        {r.deadline && (
+          <small>
+            {t('Deadline')} {time(r.deadline, language)}
+          </small>
+        )}
       </div>
       <div>
-        <h3>Policy evaluation</h3>
+        <h3>{t('Policy evaluation')}</h3>
         <Badge value={r.policy} />
         <p>
           {r.policy === 'Unknown'
-            ? 'No verified decision for this attempt. A manual gate may still apply.'
+            ? t('No verified decision for this attempt. A manual gate may still apply.')
             : r.policy === 'RequireApproval'
-              ? 'Policy recommends human review.'
+              ? t('Policy recommends human review.')
               : r.policy === 'Deny'
-                ? 'Policy denied this attempt.'
-                : 'Policy permits automatic execution.'}{' '}
+                ? t('Policy denied this attempt.')
+                : t('Policy permits automatic execution.')}{' '}
           {r.policy !== 'Unknown' && r.policyReason}
         </p>
       </div>
@@ -689,12 +752,13 @@ export function Governance({ row: r, managed }: { row: Row; managed: boolean }) 
 }
 type EvidenceProps = { call: Call; base: string; tick: number };
 function Rules({ call, base, tick }: EvidenceProps) {
+  const { t } = useLanguage();
   const { data } = useRead<{ rules?: { id: string; severity: string }[] }>(
     call,
     base + 'policy',
     tick,
   );
-  if (!data?.rules?.length) return <p>No verified rule details.</p>;
+  if (!data?.rules?.length) return <p>{t('No verified rule details.')}</p>;
   return (
     <ul>
       {data.rules.map((rule, i) => (
@@ -706,6 +770,7 @@ function Rules({ call, base, tick }: EvidenceProps) {
   );
 }
 function Links({ call, base, tick }: EvidenceProps) {
+  const { t } = useLanguage();
   const { data, error } = useRead<{
     commit?: string;
     revision?: string;
@@ -717,11 +782,11 @@ function Links({ call, base, tick }: EvidenceProps) {
   }>(call, base + 'trace', tick);
   return (
     <section>
-      <h3>GitOps provenance</h3>
+      <h3>{t('GitOps provenance')}</h3>
       {error ? (
-        <p>Origin unverified</p>
+        <p>{t('Origin unverified')}</p>
       ) : !data ? (
-        <p>Checking evidence…</p>
+        <p>{t('Checking evidence…')}</p>
       ) : (
         <>
           <div className="ia-line">
@@ -731,23 +796,27 @@ function Links({ call, base, tick }: EvidenceProps) {
                 <VersionBadges status={data.lifecycle} />
               </>
             ) : (
-              <small>Catalog version unverified</small>
+              <small>{t('Catalog version unverified')}</small>
             )}
           </div>
           <p className="ia-line">
             {data.proposal ? (
-              <a href={data.proposal}>Originating PR / MR</a>
+              <a href={data.proposal}>{t('Originating PR / MR')}</a>
             ) : (
-              <small>Proposal unverified</small>
+              <small>{t('Proposal unverified')}</small>
             )}
-            {data.task && <a href={data.task}>Scaffolder task</a>}
-            {data.commit && <a href={data.commit}>Git commit {data.revision?.slice(0, 12)}</a>}
+            {data.task && <a href={data.task}>{t('Scaffolder task')}</a>}
+            {data.commit && (
+              <a href={data.commit}>
+                {t('Git commit')} {data.revision?.slice(0, 12)}
+              </a>
+            )}
             {data.application ? (
-              <a href={data.application}>Observed sync</a>
+              <a href={data.application}>{t('Observed sync')}</a>
             ) : (
-              <small>Sync unverified</small>
+              <small>{t('Sync unverified')}</small>
             )}
-            {data.workflow && <a href={data.workflow}>Executor workflow</a>}
+            {data.workflow && <a href={data.workflow}>{t('Executor workflow')}</a>}
           </p>
         </>
       )}

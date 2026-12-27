@@ -1,5 +1,15 @@
 # IaC Stack no Backstage
 
+## Idioma e opções da oferta na v0.3.0
+
+[Configuração das opções](media/v030/choices-pt.png) · [Solicitação em inglês](media/v030/form-en.png)
+
+O seletor no cabeçalho alterna entre **Português (BR)** e **English** sem perder os dados preenchidos. A escolha fica salva no navegador quando o armazenamento local está disponível. O texto escrito pela plataforma, as opções, os nomes técnicos e os manifestos mantêm o conteúdo original.
+
+Em **Golden Path Studio → Nova oferta → Entradas**, adicione um campo e marque **Limitar a uma lista de opções**. Digite os valores separados por vírgula. Selecione um **Valor padrão** se quiser. Um campo obrigatório sem padrão exige uma escolha da squad. Por exemplo, na propriedade `tier` da oferta, use `type: string`, `enum: [T1, T2, T3, T4]` e, opcionalmente, `default: T2`. Se a squad selecionar `T4`, o módulo recebe `T4` sem conversão. O mesmo vale para outras listas permitidas pelo tipo do campo. Cada lista de escalares aceita até 32 valores distintos.
+
+No Golden Path, use **Squad escolhe** para expor o campo. As substituições em execução têm autorização independente. Consulte o [exemplo de schema](catalog.md#portal-language-and-single-choice-inputs) e o [fluxo com saídas públicas](golden-path-085.md).
+
 ## v0.3.0
 
 Consulte as [notas e limites da versão](release-0.3.0.md) e instale os dois pacotes da mesma versão. A navegação usa as APIs do Backstage. Verifique o roteador do host conforme o [guia de instalação](install.md).
