@@ -45,7 +45,9 @@ type Meta = {
   tags?: string[];
 };
 type Entry = Ref & Meta & { deprecated?: boolean };
+type Output = { stack: string; name: string };
 type Binding =
+  | { output: Output }
   | { context: string }
   | { fixed: Value }
   | { shared: string }
@@ -74,6 +76,8 @@ type Base = Meta & {
 };
 type Offering = Base & {
   wireProfile?: 'native-json-v1';
+  outputs?: Record<string, { type: Property['type']; description?: string }>;
+  executionData?: string[];
   allowedOverrides?: Record<string, { enum: Value[] }>;
   lifecycle?: { deletionPolicy: 'Retain' };
   reconciliation?: {
@@ -95,6 +99,7 @@ type Form = {
     offering: string;
     version: string;
     schema: Schema;
+    outputs?: Offering['outputs'];
     dependsOn: string[];
     reconciliation?: Offering['reconciliation'];
   }[];
@@ -134,6 +139,152 @@ const lookup = (t: Target, r: Ref) => route(t) + 'details?' + new URLSearchParam
 const valid = (s: string) => /^[a-z0-9](?:[a-z0-9-]{0,24}[a-z0-9])?$/.test(s);
 const moduleKey = (v: { id: string; version: string }) => v.id + '@' + v.version;
 const moduleMap = (items: Offering[]) => Object.fromEntries(items.map((o) => [moduleKey(o), o]));
+const outputOnly = (p: Property) => (p.type === 'array' || p.type === 'object') && !p.enum;
+const outputID = (o: Output) => o.stack + '.' + o.name;
+const publicKey = (key: string) =>
+  !/credential|passw|secret|token|approval|auth|access_key|private_key|api_key|backend|state_key|statekey|workflow|serviceaccount|service_account|namespace|policy|revision|source|destroy|command|script|shell|tf_args|constructor|prototype|pem|certificate|_ref$/i.test(
+    key,
+  ) && key !== '__proto__';
+function references(n: Stack, name: string) {
+  return Object.values(n.parameters).some((b) => 'output' in b && b.output.stack === name);
+}
+function outputChoices(
+  stacks: Stack[],
+  modules: Record<string, Offering>,
+  node: Stack,
+  key: string,
+) {
+  const consumer = modules[moduleKey(node.offering)],
+    prop = consumer.schema.properties[key];
+  if (
+    !consumer.wireProfile ||
+    consumer.contexts?.[key] ||
+    consumer.allowedOverrides?.[key] ||
+    !publicKey(key) ||
+    prop.enum ||
+    prop.pattern ||
+    prop.minimum !== undefined ||
+    prop.maximum !== undefined
+  )
+    return [];
+  return stacks.slice(0, stacks.indexOf(node)).flatMap((n) => {
+    const producer = modules[moduleKey(n.offering)];
+    if (
+      !node.dependsOn.includes(n.name) ||
+      !producer.wireProfile ||
+      producer.reconciliation?.mode !== 'Continuous'
+    )
+      return [];
+    return Object.entries(producer.outputs ?? {})
+      .filter(([, o]) => o.type === prop.type)
+      .map(([name]) => ({ stack: n.name, name }));
+  });
+}
+function wouldCycle(stacks: Stack[], node: Stack, dependency: string) {
+  const seen = new Set<string>();
+  function visits(name: string): boolean {
+    if (name === node.name) return true;
+    if (seen.has(name)) return false;
+    seen.add(name);
+    return !!stacks.find((n) => n.name === name)?.dependsOn.some(visits);
+  }
+  return visits(dependency);
+}
+function PublicationsEditor({
+  offering,
+  update,
+}: {
+  offering: Offering;
+  update: (o: Offering) => void;
+}) {
+  const [name, setName] = useState(''),
+    [type, setType] = useState<Property['type']>('string');
+  const outputs = offering.outputs ?? {};
+  return (
+    <section className="of-section of-schema">
+      <h4>Public outputs</h4>
+      <p>
+        Declare the JSON type returned by the workflow. Only publish non-sensitive values. Other
+        stacks can use these outputs after a successful run.
+      </p>
+      {Object.entries(outputs).map(([key, o]) => (
+        <div className="ia-line of-field" key={key}>
+          <strong>{key}</strong>
+          <code>{o.type}</code>
+          <span>{o.description}</span>
+          <button
+            aria-label={'Remove output ' + key}
+            onClick={() => {
+              const next = { ...outputs };
+              delete next[key];
+              update({ ...offering, outputs: Object.keys(next).length ? next : undefined });
+            }}
+          >
+            <Trash2 /> Remove
+          </button>
+        </div>
+      ))}
+      <div className="ia-line">
+        <label>
+          Output name
+          <input
+            maxLength={32}
+            value={name}
+            placeholder="subnet_id"
+            onChange={(e) => setName(e.target.value)}
+          />
+        </label>
+        <label>
+          Output type
+          <select value={type} onChange={(e) => setType(e.target.value as Property['type'])}>
+            {['string', 'integer', 'boolean', 'array', 'object'].map((t) => (
+              <option key={t}>{t}</option>
+            ))}
+          </select>
+        </label>
+        <button
+          disabled={
+            Object.keys(outputs).length >= 32 ||
+            !/^[a-z][a-z0-9_]{0,31}$/.test(name) ||
+            !publicKey(name) ||
+            name in outputs
+          }
+          onClick={() => {
+            update({ ...offering, outputs: { ...outputs, [name]: { type } } });
+            setName('');
+          }}
+        >
+          <Plus />
+          Add output
+        </button>
+      </div>
+      {name && !publicKey(name) && (
+        <small role="alert">Choose a public, non-sensitive output name.</small>
+      )}
+      <details>
+        <summary>Public execution metadata · Optional</summary>
+        <label>
+          Environment variable names · comma separated
+          <input
+            placeholder="BUILD_ID, REGION"
+            defaultValue={offering.executionData?.join(', ') ?? ''}
+            onChange={(e) => {
+              const names = e.target.value
+                .split(',')
+                .map((v) => v.trim())
+                .filter(Boolean);
+              update({ ...offering, executionData: names.length ? names : undefined });
+            }}
+          />
+        </label>
+        <small>
+          Informational only. The workflow must opt in to collection. These values cannot supply
+          inputs.
+        </small>
+      </details>
+    </section>
+  );
+}
 function Input({
   name,
   prop,
@@ -161,7 +312,11 @@ function Input({
           aria-label={name}
           aria-invalid={invalid}
           aria-required={required}
-          value={value === undefined ? '' : choices.indexOf(value)}
+          value={
+            value === undefined
+              ? ''
+              : choices.findIndex((x) => JSON.stringify(x) === JSON.stringify(value))
+          }
           onChange={(e) =>
             write(e.target.value === '' ? undefined : choices[Number(e.target.value)])
           }
@@ -297,6 +452,17 @@ function OrderForm({
       {Object.entries(s.properties).map(([k, p]) => {
         const id = prefix + '.' + k,
           required = s.required.includes(k) && p.default === undefined;
+        if (outputOnly(p)) {
+          if (required) complete = false;
+          return (
+            <small key={id}>
+              {k} ·{' '}
+              {required
+                ? 'Requires a Golden Path with a dependency output.'
+                : 'Omitted unless connected in a Golden Path.'}
+            </small>
+          );
+        }
         const v = values[id] ?? p.default;
         const invalid = v !== undefined && !fits(p, v);
         if (invalid || (required && v === undefined)) complete = false;
@@ -581,7 +747,19 @@ function SchemaEditor({
                 ))
               ) : null}
               {p.type === 'object' || p.type === 'array' ? (
-                <Choices kind={p.type} values={p.enum} write={(v) => write({ enum: v })} />
+                <>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={!p.enum}
+                      onChange={(e) => write({ enum: e.target.checked ? undefined : [] })}
+                    />{' '}
+                    Use a dependency output without predefined choices
+                  </label>
+                  {p.enum && (
+                    <Choices kind={p.type} values={p.enum} write={(v) => write({ enum: v })} />
+                  )}
+                </>
               ) : (
                 <>
                   <label>
@@ -713,7 +891,27 @@ function Designer({
           }),
         };
   const payload = { ...target, mode: 'design' as const, definition: d, base };
+  const missingOutputs =
+    d.kind === 'Offering'
+      ? []
+      : d.stacks.flatMap((n) =>
+          Object.entries(n.parameters)
+            .filter(([key, b]) => {
+              const o = modules[moduleKey(n.offering)];
+              if ('output' in b)
+                return !outputChoices(d.stacks, modules, n, key).some(
+                  (v) => outputID(v) === outputID(b.output),
+                );
+              return (
+                outputOnly(o.schema.properties[key]) &&
+                !('useDefault' in b && !o.schema.required.includes(key))
+              );
+            })
+            .map(([key]) => n.name + '.' + key),
+        );
+  const missingOutput = missingOutputs.length > 0;
   const enabled =
+    !missingOutput &&
     valid(d.id) &&
     /^v[1-9]\d{0,5}$/.test(d.version) &&
     d.title.trim() !== '' &&
@@ -831,6 +1029,8 @@ function Designer({
                 const v = e.target.value;
                 const next = { ...d };
                 if (v === 'legacy') {
+                  delete next.outputs;
+                  delete next.executionData;
                   delete next.allowedOverrides;
                   delete next.lifecycle;
                   delete next.wireProfile;
@@ -958,6 +1158,7 @@ function Designer({
                 ))}
             </fieldset>
           )}
+          {d.wireProfile && <PublicationsEditor offering={d} update={set} />}
           <h4>Parameters</h4>
           <SchemaEditor
             native={!!d.wireProfile}
@@ -1025,6 +1226,7 @@ function Designer({
             {d.stacks.map((n, i) => (
               <button
                 key={n.name}
+                aria-pressed={selected === i}
                 className={selected === i ? 'selected' : ''}
                 onClick={() => {
                   select(i);
@@ -1036,6 +1238,14 @@ function Designer({
                 <small>
                   {n.dependsOn.length ? 'After ' + n.dependsOn.join(', ') : 'No dependencies'}
                 </small>
+                {Object.entries(n.parameters).map(
+                  ([k, b]) =>
+                    'output' in b && (
+                      <small key={k}>
+                        {outputID(b.output)} → {k}
+                      </small>
+                    ),
+                )}
               </button>
             ))}
           </div>
@@ -1067,6 +1277,14 @@ function Designer({
                       stacks: d.stacks.map((n) => ({
                         ...n,
                         name: n === node ? rename : n.name,
+                        parameters: Object.fromEntries(
+                          Object.entries(n.parameters).map(([k, b]) => [
+                            k,
+                            'output' in b && b.output.stack === node.name
+                              ? { output: { ...b.output, stack: rename } }
+                              : b,
+                          ]),
+                        ),
                         dependsOn: n.dependsOn.map((k) => (k === node.name ? rename : k)),
                       })),
                     });
@@ -1076,6 +1294,7 @@ function Designer({
                   Rename
                 </button>
                 <button
+                  disabled={d.stacks.some((n) => references(n, node.name))}
                   onClick={() => {
                     set({ ...d, stacks: d.stacks.filter((n) => n !== node) });
                     select(0);
@@ -1085,7 +1304,28 @@ function Designer({
                   <Trash2 /> Remove stack
                 </button>
               </div>
+              {module.outputs && (
+                <div className="of-section">
+                  <strong>Public outputs</strong>
+                  <div className="ia-line">
+                    {Object.entries(module.outputs).map(([key, out]) => (
+                      <code key={key} title={out.description}>
+                        {key} · {out.type}
+                      </code>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {d.stacks.some((n) => references(n, node.name)) && (
+                <small>Disconnect downstream inputs before removing this stack.</small>
+              )}
               <h4>Depends on</h4>
+              {module.wireProfile && (
+                <p>
+                  Select earlier dependencies to use their matching outputs. Disconnect an input
+                  before removing its dependency.
+                </p>
+              )}
               <div className="ia-line">
                 {Array.from(new Set([...names, ...node.dependsOn]))
                   .filter((k) => k !== node.name)
@@ -1094,12 +1334,15 @@ function Designer({
                       <input
                         type="checkbox"
                         disabled={
-                          !node.dependsOn.includes(k) &&
-                          d.stacks.some(
-                            (v) =>
-                              v.name === k &&
-                              modules[moduleKey(v.offering)]?.reconciliation?.mode === 'OnDemand',
-                          )
+                          references(node, k) ||
+                          (!node.dependsOn.includes(k) &&
+                            (wouldCycle(d.stacks, node, k) ||
+                              d.stacks.some(
+                                (v) =>
+                                  v.name === k &&
+                                  modules[moduleKey(v.offering)]?.reconciliation?.mode ===
+                                    'OnDemand',
+                              )))
                         }
                         checked={node.dependsOn.includes(k)}
                         onChange={(e) =>
@@ -1121,27 +1364,41 @@ function Designer({
               <h4>Parameters</h4>
               {Object.entries(module.schema.properties).map(([k, p]) => {
                 const b = node.parameters[k];
+                const choices = outputChoices(d.stacks, modules, node, k);
+                const onlyOutput = outputOnly(p);
                 const write = (value: Binding) =>
                   change({ parameters: { ...node.parameters, [k]: value } });
                 return (
                   <div className="ia-line of-field" key={k}>
-                    <strong>{k}</strong>
+                    <strong>
+                      {k} <small>{p.type}</small>
+                    </strong>
+                    {onlyOutput && choices.length === 0 && (
+                      <small>Choose an earlier dependency with a public {p.type} output.</small>
+                    )}
                     <select
                       disabled={!!module.contexts?.[k]}
                       aria-label={'Binding for ' + k}
                       value={
-                        'expose' in b
-                          ? 'expose'
-                          : 'fixed' in b
-                            ? 'fixed'
-                            : 'context' in b
-                              ? 'context:' + b.context
-                              : 'shared' in b
-                                ? 'shared:' + b.shared
-                                : 'default'
+                        'output' in b
+                          ? 'output:' + outputID(b.output)
+                          : 'expose' in b
+                            ? 'expose'
+                            : 'fixed' in b
+                              ? 'fixed'
+                              : 'context' in b
+                                ? 'context:' + b.context
+                                : 'shared' in b
+                                  ? 'shared:' + b.shared
+                                  : 'default'
                       }
                       onChange={(e) => {
                         const v = e.target.value;
+                        if (v.startsWith('output:')) {
+                          const output = choices.find((o) => 'output:' + outputID(o) === v);
+                          if (output) write({ output });
+                          return;
+                        }
                         write(
                           v === 'expose'
                             ? { expose: true }
@@ -1164,12 +1421,24 @@ function Designer({
                         );
                       }}
                     >
-                      <option value="expose">Squad chooses</option>
-                      <option value="fixed">Fixed</option>
+                      {choices.length > 0 && (
+                        <optgroup label="Dependency outputs">
+                          {choices.map((o) => (
+                            <option key={outputID(o)} value={'output:' + outputID(o)}>
+                              Output · {outputID(o)}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                      <option value="expose">
+                        {onlyOutput ? 'Connect an output…' : 'Squad chooses'}
+                      </option>
+                      {!onlyOutput && <option value="fixed">Fixed</option>}
                       {(p.default !== undefined || !module.schema.required.includes(k)) && (
                         <option value="default">Default or omit</option>
                       )}
-                      {!k.endsWith('_ref') &&
+                      {!onlyOutput &&
+                        !k.endsWith('_ref') &&
                         (library
                           ? (library.contextKeys ?? [])
                           : p.type === 'string'
@@ -1204,7 +1473,13 @@ function Designer({
         </>
       )}
       <div className="ia-line">
-        <button disabled={!d.id} onClick={() => simulate(!preview)}>
+        {missingOutput && (
+          <p role="alert">
+            Connect {missingOutputs.join(', ')} to matching dependency outputs or omit optional
+            fields.
+          </p>
+        )}
+        <button disabled={!d.id || (missingOutput && !preview)} onClick={() => simulate(!preview)}>
           <Eye />
           {preview ? 'Close simulation' : 'Preview as squad'}
         </button>
@@ -1364,6 +1639,14 @@ function Picker({
                   {Object.entries(f.schema.properties)
                     .map(([k, v]) => k + ' (' + v.type + ')')
                     .join(', ') || 'Fixed values'}
+                  {f.outputs && (
+                    <p>
+                      Public outputs ·{' '}
+                      {Object.entries(f.outputs)
+                        .map(([k, o]) => k + ' (' + o.type + ')')
+                        .join(', ')}
+                    </p>
+                  )}
                 </div>
               ))}
               <details>
@@ -1521,7 +1804,11 @@ export function OfferingCatalog({
             parameters: Object.fromEntries(
               Object.keys(o.schema.properties).map((k) => [
                 k,
-                o.contexts?.[k] ? { context: o.contexts[k] } : { expose: true as const },
+                o.contexts?.[k]
+                  ? { context: o.contexts[k] }
+                  : outputOnly(o.schema.properties[k]) && !o.schema.required.includes(k)
+                    ? { useDefault: true as const }
+                    : { expose: true as const },
               ]),
             ),
             dependsOn: [],

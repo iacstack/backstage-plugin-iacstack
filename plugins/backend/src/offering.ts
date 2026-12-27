@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { canonical, inputValue, InputValue } from './native';
+import { canonical, inputValue, InputValue, publicKey } from './native';
 import { RE2JS } from 're2js';
 import { parseDocument } from 'yaml';
 import { createHash } from 'node:crypto';
@@ -177,7 +177,8 @@ const collectionProp = z
       .array(collection)
       .min(1)
       .max(32)
-      .refine((xs) => unique(xs.map(canonical))),
+      .refine((xs) => unique(xs.map(canonical)))
+      .optional(),
   })
   .strict();
 
@@ -221,7 +222,7 @@ export function fits(p: Property, v: Literal) {
     return (
       typeof v === 'object' &&
       Array.isArray(v) === (p.type === 'array') &&
-      p.enum.some((x) => canonical(x) === canonical(v))
+      !!p.enum?.some((x) => canonical(x) === canonical(v))
     );
   if (typeof v === 'object' || (p.enum && !p.enum.some((x) => x === v))) return false;
   if (p.type === 'boolean') return typeof v === 'boolean';
@@ -334,11 +335,37 @@ const operational = z.union([
     })
     .strict(),
 ]);
+// No enum on a collection means it can only be supplied by a typed output.
+export const outputOnly = (p: Property) => (p.type === 'array' || p.type === 'object') && !p.enum;
+const publicName = name.refine(publicKey);
+const outputs = z
+  .record(
+    publicName,
+    z
+      .object({
+        type: z.enum(['string', 'integer', 'boolean', 'object', 'array']),
+        description: description.optional(),
+      })
+      .strict(),
+  )
+  .refine((m) => Object.keys(m).length > 0 && Object.keys(m).length <= 32);
 const nativeOffering = legacyOffering
   .extend({
     apiVersion: z.literal('portal.iacstack.io/v1alpha3'),
     source: nativeBinding,
     schema: nativeSchema,
+    outputs: outputs.optional(),
+    executionData: z
+      .array(
+        z
+          .string()
+          .regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/)
+          .refine(publicKey),
+      )
+      .min(1)
+      .max(32)
+      .refine(unique)
+      .optional(),
     wireProfile: z.literal('native-json-v1'),
     allowedOverrides: z
       .record(name, z.object({ enum: z.array(inputValue).min(1).max(16) }).strict())
@@ -355,6 +382,11 @@ const parameter = z.union([
   z.object({ shared: name }).strict(),
   z.object({ context: contextKey }).strict(),
   z.object({ useDefault: z.literal(true) }).strict(),
+]);
+const nativeParameter = z.union([
+  parameter,
+  z.object({ fixed: collection }).strict(),
+  z.object({ output: z.object({ stack: slug, name: publicName }).strict() }).strict(),
 ]);
 const node = z
   .object({
@@ -374,7 +406,13 @@ export const blueprintV2 = z
   .strict();
 export type Blueprint = z.infer<typeof blueprintV2> | z.infer<typeof blueprintV3>;
 const blueprintV3 = blueprintV2
-  .extend({ apiVersion: z.literal('portal.iacstack.io/v1alpha3') })
+  .extend({
+    apiVersion: z.literal('portal.iacstack.io/v1alpha3'),
+    stacks: z
+      .array(node.extend({ parameters: z.record(name, nativeParameter) }).strict())
+      .min(1)
+      .max(12),
+  })
   .strict();
 export const definition = z.union([
   z.discriminatedUnion('kind', [legacyOffering, blueprintV2]),
@@ -456,6 +494,7 @@ function compatible(a: Property, b: Property) {
 export function validateGraph(bp: Blueprint, modules: Map<string, Offering>) {
   const pending = new Map(bp.stacks.map((n) => [n.name, n]));
   check(pending.size === bp.stacks.length);
+  const earlier = new Map<string, Offering>();
   const used = new Set<string>();
   for (const n of bp.stacks) {
     check(n.name !== 'shared');
@@ -478,6 +517,22 @@ export function validateGraph(bp: Blueprint, modules: Map<string, Offering>) {
       check(b && Object.hasOwn(n.parameters, k));
       const bound = o.contexts?.[k];
       if (bound) check('context' in b && b.context === bound);
+      if (outputOnly(p)) check('output' in b || 'useDefault' in b);
+      if ('output' in b) {
+        const { stack, name: output } = b.output;
+        const producer = earlier.get(stack);
+        check('wireProfile' in o && producer && 'wireProfile' in producer);
+        check(n.dependsOn.includes(stack) && producer.outputs?.[output]?.type === p.type);
+        // Controller references carry values, not constraints or override grants.
+        check(
+          publicName.safeParse(k).success &&
+            !o.allowedOverrides?.[k] &&
+            !p.enum &&
+            !('pattern' in p) &&
+            !('minimum' in p) &&
+            !('maximum' in p),
+        );
+      }
       if ('context' in b) check(!k.endsWith('_ref'));
       if ('fixed' in b) check(fits(p, b.fixed));
       if ('useDefault' in b) check(p.default !== undefined || !o.schema.required.includes(k));
@@ -492,6 +547,7 @@ export function validateGraph(bp: Blueprint, modules: Map<string, Offering>) {
         used.add(b.shared);
       }
     }
+    earlier.set(n.name, o);
   }
   check(Object.keys(bp.shared.properties).every((k) => used.has(k)));
   while (pending.size) {

@@ -514,15 +514,17 @@ export function Operations(props: Props) {
   return (
     <section className="ia-card">
       {!d.runtime && (
-        <p role="alert">Controller v0.6.0 could not be verified. Actions unavailable.</p>
+        <p role="alert">
+          Controller version or deployment could not be verified. Actions unavailable.
+        </p>
       )}
       {tab === 'Overview' && (
         <>
           <h3>Stack details</h3>
           {d.capabilities ? (
             <p>
-              Argo · {d.capabilities.claim} · Retry{' '}
-              {d.capabilities.retry ? 'supported' : 'unavailable'} · Review digest{' '}
+              {d.capabilities.engine === 'tekton' ? 'Tekton' : 'Argo'} · {d.capabilities.claim} ·
+              Retry {d.capabilities.retry ? 'supported' : 'unavailable'} · Review digest{' '}
               {d.capabilities.reviewDigest ? 'required' : 'optional'} · Check{' '}
               {d.capabilities.check ? 'supported' : 'unavailable'}
             </p>
@@ -552,6 +554,41 @@ export function Operations(props: Props) {
               </div>
             ))}
           </div>
+          {d.publications &&
+            Object.entries(d.publications).map(
+              ([key, p]) =>
+                p && (
+                  <section key={key} className="of-section">
+                    <h4>
+                      {key === 'outputs' ? 'Public outputs' : 'Execution metadata'} · {p.state}
+                    </h4>
+                    {key === 'executionData' && (
+                      <small>For information only. This data cannot supply another stack.</small>
+                    )}
+                    {p.source && (
+                      <p>
+                        Generation {p.source.generation} · Sequence {p.source.sequence} ·{' '}
+                        {time(p.source.observedAt)} · Workflow UID{' '}
+                        <code>{p.source.workflowUID}</code>
+                      </p>
+                    )}
+                    <div className="ia-grid">
+                      {p.declared.map((name) => (
+                        <div key={name}>
+                          <small>{name}</small>
+                          <code>
+                            {p.values && Object.hasOwn(p.values, name)
+                              ? JSON.stringify(p.values[name])
+                              : p.state === 'Collected'
+                                ? 'Missing'
+                                : '—'}
+                          </code>
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                ),
+            )}
           {d.source ? (
             <p>
               <a href={d.source.repository}>{d.source.repository}</a> / {d.source.path} ·{' '}

@@ -35,6 +35,7 @@ import {
   identity,
   keyOf,
   pathFor,
+  outputOnly,
   ref,
   resolveValues,
   sha256,
@@ -302,7 +303,12 @@ export function formOf(r: Resolution) {
     offering: n.module.id,
     version: n.module.version,
     dependsOn: n.dependsOn,
-    ...('wireProfile' in n.module ? { reconciliation: n.module.reconciliation } : {}),
+    ...('wireProfile' in n.module
+      ? {
+          reconciliation: n.module.reconciliation,
+          ...(n.module.outputs ? { outputs: n.module.outputs } : {}),
+        }
+      : {}),
     schema: exposed(
       n.module.schema,
       Object.keys(n.parameters).filter((k) => 'expose' in n.parameters[k]),
@@ -381,11 +387,16 @@ export function render(a: CatalogAccess, r: Resolution, params: Order) {
   const files = graph(r).map((n) => {
     const { name, display } = identities.get(n.name)!;
     const schema = n.module.schema,
-      inputs: Record<string, Literal> = {};
+      inputs: Record<string, Literal> = {},
+      inputRefs: Record<string, { stack: string; output: string }> = {};
     for (const [key, p] of Object.entries(schema.properties)) {
       const b = n.parameters[key],
         k = n.name + '.' + key;
-      if ('expose' in b) used.add(k);
+      if ('output' in b) {
+        inputRefs[key] = { stack: stack(b.output.stack), output: b.output.name };
+        continue;
+      }
+      if ('expose' in b && !outputOnly(p)) used.add(k);
       const v =
         'fixed' in b
           ? b.fixed
@@ -403,6 +414,7 @@ export function render(a: CatalogAccess, r: Resolution, params: Order) {
       valid(fits(p, v));
       inputs[key] = v;
     }
+    const hasRefs = Object.keys(inputRefs).length > 0;
     const source = n.module.source;
     if ('wireProfile' in n.module) {
       const o = n.module;
@@ -431,6 +443,9 @@ export function render(a: CatalogAccess, r: Resolution, params: Order) {
             (!o.allowedOverrides || runtime.overrideOfferings?.includes(pin.digest)) &&
             runtime.engines.includes(o.source.engine),
         );
+        if (o.outputs || hasRefs || o.executionData) {
+          permit(runtime.version === 'v0.8.5' && runtime.claimProtocol === 'ControllerClaimV1');
+        }
         if ('driftCheckMode' in o.reconciliation && o.reconciliation.driftCheckMode === 'ReadOnly')
           permit(runtime.checker);
       }
@@ -443,6 +458,9 @@ export function render(a: CatalogAccess, r: Resolution, params: Order) {
         ? {
             reconciliation: n.module.reconciliation,
             inputs,
+            ...(hasRefs ? { inputRefs } : {}),
+            ...(n.module.outputs ? { outputs: Object.keys(n.module.outputs) } : {}),
+            ...(n.module.executionData ? { executionData: n.module.executionData } : {}),
             ...(n.module.allowedOverrides ? { allowedOverrides: n.module.allowedOverrides } : {}),
           }
         : { inputs: encodeV1Alpha1(inputs) }),

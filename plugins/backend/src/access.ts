@@ -71,7 +71,17 @@ const grant = z
                 integrationHash: z.string().regex(/^[a-f0-9]{64}$/),
                 engine: z.enum(['argo', 'tekton']),
                 operations: z
-                  .array(z.enum(['run', 'reconcile', 'review', 'decide', 'check', 'retry']))
+                  .array(
+                    z.enum([
+                      'run',
+                      'reconcile',
+                      'review',
+                      'decide',
+                      'check',
+                      'retry',
+                      'publications',
+                    ]),
+                  )
                   .min(1),
                 values: z.record(z.string(), z.array(inputValue).min(1).max(16)),
               })
@@ -489,7 +499,14 @@ export const controllerCompatibility = Object.freeze({
     image: candidateImage,
   }),
   native: Object.freeze({ version: 'v0.8.0', status: 'development' }),
+  composition: Object.freeze({ version: 'v0.8.5', status: 'development' }),
 });
+export function isNative(version?: string): version is 'v0.8.0' | 'v0.8.5' {
+  return (
+    version === controllerCompatibility.native.version ||
+    version === controllerCompatibility.composition.version
+  );
+}
 export const retryResource = 'iacstackretryrequests';
 export const retryKind = 'IaCStackRetryRequest';
 export async function compatible(c: Client) {
@@ -500,7 +517,7 @@ export const checkResource = 'iacstackcheckrequests';
 export async function runtime(c: Client, forCheck = false) {
   const d = c.scope.deployment;
   const native =
-    d.version === controllerCompatibility.native.version &&
+    isNative(d.version) &&
     d.native?.readersVerified === true &&
     d.image?.endsWith('@sha256:' + d.native.controllerSHA256);
   if (!native && (d.version !== controllerVersion || !d.image || d.image !== candidateImage))
@@ -577,7 +594,7 @@ export async function runtime(c: Client, forCheck = false) {
       retry.verbs?.includes('get') &&
       retry.verbs.includes('create')
     )
-      return native ? controllerCompatibility.native.version : controllerVersion;
+      return native ? d.version : controllerVersion;
   } catch {
     return;
   }

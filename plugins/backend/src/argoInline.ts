@@ -1,7 +1,18 @@
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
-import { digest, dns, id, label, requireThat, type Stack } from './contract';
+import {
+  digest,
+  dns,
+  id,
+  label,
+  requireThat,
+  type Stack,
+  outputNames,
+  outputName,
+  inputRefs,
+  metadataNames,
+} from './contract';
 import { canonical, inputMap, type InputValue } from './native';
 
 const registration = z
@@ -50,6 +61,27 @@ const nativeIntent = z
       })
       .strict(),
     inputs: inputMap,
+    outputs: outputNames.optional(),
+    executionData: metadataNames.optional(),
+    inputRefs: inputRefs.optional(),
+    inputRefProvenance: z
+      .record(
+        outputName,
+        z
+          .object({
+            stack: dns,
+            output: outputName,
+            uid: id,
+            workflowUID: id,
+            generation: z.number().int().positive().safe(),
+            sequence: z.number().int().positive().safe(),
+            revision: z.string(),
+            intentHash: digest,
+            sha256: digest,
+          })
+          .strict(),
+      )
+      .optional(),
     runRequest: z
       .object({ name: dns, uid: id, baseIntentHash: digest, overridesHash: digest })
       .strict()
@@ -156,6 +188,19 @@ export function verifyInline(
   const binding = current ? snapshot.parse(x.integration) : hint;
   const param = spec.arguments.parameters[0];
   const intent = nativeIntent.parse(JSON.parse(param.value).intent);
+  const refs = Object.entries(intent.inputRefs ?? {});
+  requireThat(
+    refs.length === Object.keys(intent.inputRefProvenance ?? {}).length &&
+      refs.every(([key, ref]) => {
+        const snapshot = intent.inputRefProvenance?.[key];
+        return (
+          Object.hasOwn(intent.inputs, key) &&
+          ref.stack !== intent.stack &&
+          snapshot?.stack === ref.stack &&
+          snapshot.output === ref.output
+        );
+      }),
+  );
   const sequence = Number(workflow.slice(workflow.lastIndexOf('-') + 1));
   const suffix = '-' + intentHash.slice(0, 16) + '-' + sequence;
   const prefix = intent.stack

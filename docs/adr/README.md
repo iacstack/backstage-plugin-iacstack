@@ -18,3 +18,5 @@ Retrospective records documented on **2026-12-24**. The decision's status descri
 For new architecture-affecting work, read relevant records and contracts during design. Create a Proposed record for a significant choice, obtain maintainer approval before marking Accepted, and verify adherence during qualification and documentation review. Keep implementation and promotion evidence separate. Preserve accepted history; when a decision changes, add a successor and link it from the superseded record instead of silently rewriting it. Do not include credentials, private evidence, or private approval records here.
 
 - [ADR 0011 · native-offerings-and-runtime-matrix](0011-native-offerings-and-runtime-matrix.md) · Accepted
+
+- [ADR 0012 · Native public outputs in Golden Paths](0012-public-output-composition.md) · Proposed for Controller 0.8.5.

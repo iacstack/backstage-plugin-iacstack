@@ -1,0 +1,46 @@
+apiVersion: portal.iacstack.io/v1alpha3
+version: v1
+kind: Offering
+wireProfile: native-json-v1
+source:
+  repository: https://github.com/example/compute
+  path: modules/ec2
+  revision: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+  engine: argo
+  workflow: terraform-compute
+  release: v1.0.0
+lifecycle:
+  deletionPolicy: Retain
+reconciliation:
+  mode: Continuous
+id: ec2
+title: EC2 instance
+schema:
+  type: object
+  additionalProperties: false
+  required:
+    - vpc_id
+    - subnet_id
+    - security_group_ids
+    - instance_type
+  properties:
+    vpc_id:
+      type: string
+    subnet_id:
+      type: string
+    security_group_ids:
+      type: array
+    instance_type:
+      type: string
+      title: Instance type
+      enum:
+        - t3.micro
+        - t3.small
+      default: t3.micro
+outputs:
+  instance_id:
+    type: string
+  private_ip:
+    type: string
+  host_vars:
+    type: object

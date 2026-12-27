@@ -112,7 +112,14 @@ export type Retry = {
   };
   record?: RetryRecord;
 };
+type Publication = {
+  state: string;
+  declared: string[];
+  values?: Record<string, unknown>;
+  source?: { workflowUID: string; sequence: number; generation: number; observedAt: string };
+};
 export type Detail = {
+  publications?: { outputs?: Publication; executionData?: Publication };
   canCheck?: boolean;
   trace?: boolean;
   policyReport?: boolean;
@@ -121,6 +128,7 @@ export type Detail = {
   row: Row;
   runtime: boolean;
   capabilities?: {
+    engine?: string;
     alias: string;
     claim: string;
     managed?: boolean;

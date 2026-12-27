@@ -1,6 +1,6 @@
 # IaC Stack for Backstage roadmap
 
-These milestones describe plugin scope without committing to release dates. v0.3.0 targets Controller 0.8 compatibility. Dynamic cross-stack output bindings remain deferred without a target release. Features that depend on other products stay unavailable until the relevant contracts and runtime versions are verified.
+These milestones describe plugin scope without committing to release dates. v0.3.0 targets Controller 0.8 compatibility. Native composition for Controller 0.8.5 is in development under [ADR 0012](docs/adr/0012-public-output-composition.md). Features that depend on other products stay unavailable until the relevant contracts and runtime versions are verified.
 
 ## v0.2.6 · Development
 
@@ -244,10 +244,8 @@ After both npm packages are actually public, verify install from a clean support
 
 **Impact and option for David.** Operators comparing status JSON with the portal can verify the UID but cannot use that field to confirm the attempt. The portal already reads the authoritative API. Document this difference or consider an optional attempt number in CLI JSON for direct comparisons. Preserve absent versus zero and check existing consumers before changing the output schema. No controller, CRD or CLI change is required for this release.
 
-## Deferred · Dynamic cross-stack output bindings
+## v0.3.0 · Public outputs in development
 
-**Sole planned item.** Let an author declare a reference from a consumer input to a producer output available after apply. For example, `nginx.host ← ec2.private_ip` requests the private address produced by the EC2 stack. The blueprint keeps the dependency on EC2. Preview and Git show the reviewed reference while the value is still unknown.
+The [web server example](docs/golden-path-085.md) connects `nginx.host` to `ec2.private_ip` through a declared same-namespace dependency. Preview and Git carry the reference. The verified native workflow publishes public values and the Controller resolves them. Arbitrary expressions, secrets and external value stores remain out of scope.
 
-Evaluate a declarative `valueFrom` mapping against the actual contracts of GitOps Bridge, existing workflows and approved stores such as SSM Parameter Store or Kubernetes Secrets. Reuse their authorized delivery and resolution paths. The portal validates the reference and its scope. It must never read state, retrieve or resolve secrets, execute expressions, operate a new executor or duplicate the bridge. The notation above illustrates intent and assumes no new CRD field.
-
-**Acceptance.** Verify a compatible workflow consumes the intended output only after the producer succeeds. Reject cycles, undeclared or incompatible outputs and cross-scope references. Keep unsupported mappings unavailable and block consumption of missing or stale outputs. Confirm that resolved values stay out of the portal, Git diffs, previews and logs.
+**Acceptance.** Verify the exact runtime and workflow versions, Git review, managed approval, typed handoff, failed and stale publication, resume and reverse teardown in an authorized environment. Verify that the portal exposes declared public data only to authorized operators. Local fixtures do not certify live behavior.

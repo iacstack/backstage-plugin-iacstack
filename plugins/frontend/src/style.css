@@ -563,6 +563,7 @@
   gap: 18px;
 }
 .ia-grid > div {
+  overflow-wrap: anywhere;
   padding: 12px;
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -797,6 +798,9 @@
   margin: 18px 0;
 }
 .ia-root .of-graph button {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  justify-content: flex-start;
   flex-direction: column;
   align-items: start;
   text-align: left;

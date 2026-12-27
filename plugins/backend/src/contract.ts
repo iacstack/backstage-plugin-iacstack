@@ -150,6 +150,16 @@ const rule = z
     maxLength: z.number().int().min(1).max(256).optional(),
   })
   .strict();
+export const outputName = z.string().regex(/^[A-Za-z_][A-Za-z0-9_-]{0,127}$/);
+const uniqueNames = (names: string[]) => new Set(names).size === names.length;
+export const outputNames = z.array(outputName).max(32).refine(uniqueNames);
+export const metadataNames = z
+  .array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/))
+  .max(32)
+  .refine(uniqueNames);
+export const inputRefs = z
+  .record(outputName, z.object({ stack: dns, output: outputName }).strict())
+  .refine((v) => Object.keys(v).length <= 32);
 export const stackSchema = z.object({
   apiVersion: z.literal(apiVersion),
   kind: z.literal('IaCStack'),
@@ -163,6 +173,9 @@ export const stackSchema = z.object({
     }),
     dependsOn: z.array(z.object({ name: dns })).default([]),
     inputs: inputMap.default({}),
+    outputs: outputNames.optional(),
+    executionData: metadataNames.optional(),
+    inputRefs: inputRefs.optional(),
     allowedOverrides: z.record(z.string(), rule).default({}),
     suspend: z.boolean().default(false),
     lifecycle: z
@@ -183,6 +196,10 @@ export const stackSchema = z.object({
       capabilities: capabilitiesSchema.optional().catch(undefined),
       conditions: z.array(condition).default([]),
       execution: execution.optional(),
+      outputs: z.unknown().optional(),
+      executionData: z.unknown().optional(),
+      outputPublication: z.unknown().optional(),
+      executionDataPublication: z.unknown().optional(),
       lastCheckTime: timestamp.optional(),
       lastSuccessTime: timestamp.optional(),
       lastDriftTime: timestamp.optional(),

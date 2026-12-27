@@ -66,3 +66,7 @@ export const inputValue = z.custom<InputValue>((v) => valid(v, 1, false));
 
 export const protectedKey =
   /credential|password|secret|token|approval|authorization|access_key|private_key|api_key|backend|state_key|statekey|workflow|serviceaccount|service_account|namespace|policy|revision|source|destroy|command|script|shell|tf_args|constructor|prototype/i;
+
+export function publicKey(key: string) {
+  return !protectedKey.test(key) && !/passw|auth|pem|certificate|_ref$|^__proto__$/i.test(key);
+}

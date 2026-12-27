@@ -1,4 +1,5 @@
 import { eligible as allowedOperation, nativeOptions } from './commands';
+import { publications } from './publications';
 import { checkedJson } from './offering';
 import { trace } from './trace';
 import { policyReport } from './evidence';
@@ -9,6 +10,7 @@ import { z } from 'zod';
 import {
   Access,
   controllerVersion,
+  isNative,
   Client,
   authorized,
   client,
@@ -90,7 +92,7 @@ export function permitsArea(a: Access, area: Area) {
         a.grant.targets.some(
           (t) =>
             t.authorizedRunner === controllerVersion ||
-            (t.authorizedRunner === 'v0.8.0' &&
+            (isNative(t.authorizedRunner) &&
               t.native &&
               (t.native.engine === 'argo' ? !!a.scope.argo : !!a.scope.tektonReviews?.length) &&
               t.native.operations.includes('review') &&
@@ -107,7 +109,7 @@ export function pendingTarget(c: Client, s: Stack, version = controllerVersion) 
     s.metadata.deletionTimestamp ||
     s.spec.suspend ||
     s.spec.lifecycle?.destroy ||
-    (version === 'v0.8.0' ? !allowedOperation(c, s, version, 'decide') : !target(c, s))
+    (isNative(version) ? !allowedOperation(c, s, version, 'decide') : !target(c, s))
   )
     return false;
   // Reuse the decision preconditions. No artifact or plan bytes enter the queue.
@@ -137,7 +139,7 @@ export async function inventory(a: Access, area: Area = 'operations') {
     const c = await client(a);
     const reviewVersion = area === 'review' ? await discover(c) : undefined;
     if (area === 'review') {
-      supported(reviewVersion === controllerVersion || reviewVersion === 'v0.8.0');
+      supported(reviewVersion === controllerVersion || isNative(reviewVersion));
       permit(
         (await authorized(c, 'create', resources.approval)) &&
           (await authorized(c, 'get', resources.approval)),
@@ -242,13 +244,13 @@ export async function retryView(
   execution: unknown,
   version: Awaited<ReturnType<typeof discover>>,
 ) {
-  if (version !== controllerVersion && version !== 'v0.8.0')
+  if (version !== controllerVersion && !isNative(version))
     return {
       state: 'Unavailable',
       reason: 'IncompatibleRuntime',
     };
   if (!c.allowed('execution')) return { state: 'Unavailable', reason: 'Forbidden' };
-  if (!(version === 'v0.8.0' ? allowedOperation(c, s, version, 'retry') : capabilities(s)?.retry))
+  if (!(isNative(version) ? allowedOperation(c, s, version, 'retry') : capabilities(s)?.retry))
     return { state: 'Unavailable', reason: 'CapabilityNotVerified' };
   const x = s.status.execution;
   const eligible = x?.retryEligible;
@@ -290,10 +292,10 @@ export async function retryView(
     };
   }
 }
-async function detail(c: Client, s: Stack, execution: unknown) {
+export async function detail(c: Client, s: Stack, execution: unknown, rawSpec: unknown) {
   const name = s.metadata.name;
   const version = await discover(c);
-  const native = version === 'v0.8.0';
+  const native = isNative(version);
   const runtime = version === controllerVersion || native;
   const caps = native ? s.status.capabilities : runtime ? capabilities(s) : undefined;
   const enabled =
@@ -379,7 +381,14 @@ async function detail(c: Client, s: Stack, execution: unknown) {
     row: summary(s),
     snapshot: snapshot(s),
     runtime,
+    publications:
+      version === 'v0.8.5' &&
+      c.allowed('execution') &&
+      allowedOperation(c, s, version, 'publications')
+        ? publications(s, rawSpec)
+        : undefined,
     capabilities: caps && {
+      engine: caps.engine,
       alias: caps.alias,
       claim: caps.claimProtocol,
       reviewDigest: caps.reviewDigest,
@@ -712,9 +721,9 @@ export function router(
           permit(c.allowed('execution') && c.allowed('artifact'));
           return { rules: await policyReport(c, s) };
         case 'status':
-          return detail(c, s, execution);
+          return detail(c, s, execution, rawSpec);
         case 'retry':
-          supported([controllerVersion, 'v0.8.0'].includes((await discover(c)) ?? ''));
+          supported([controllerVersion, 'v0.8.0', 'v0.8.5'].includes((await discover(c)) ?? ''));
           return readRetry(c, s, receipt.parse(req.query));
         case 'requests':
           return records(c, s);

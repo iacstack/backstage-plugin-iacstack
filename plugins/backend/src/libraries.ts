@@ -22,6 +22,8 @@ const sha256 = z.string().regex(/^[a-f0-9]{64}$/);
 export const nativeRuntime = z
   .object({
     bundle: z.literal('4c62eccfcdbca44203a382d88a0aa4dbacabc3c3e5b5434443d802139d753c8c'),
+    version: z.enum(['v0.8.0', 'v0.8.5']).optional(),
+    claimProtocol: z.literal('ControllerClaimV1').optional(),
     revision: sha256,
     controller: sha256,
     runner: sha256,

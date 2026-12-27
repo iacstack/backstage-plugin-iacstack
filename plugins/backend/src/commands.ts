@@ -28,6 +28,7 @@ import {
   retryKind,
   retryResource,
   controllerVersion,
+  isNative,
   checkResource,
 } from './access';
 import { retryConfirmation, retrySpec, retryIdentity } from './retry';
@@ -130,10 +131,18 @@ export function eligible(
   c: Client,
   s: Stack,
   version: string | undefined,
-  op: 'run' | 'reconcile' | 'review' | 'decide' | 'check' | 'retry',
+  op: 'run' | 'reconcile' | 'review' | 'decide' | 'check' | 'retry' | 'publications',
 ) {
+  if (
+    version !== 'v0.8.5' &&
+    (op === 'publications' ||
+      s.spec.outputs?.length ||
+      s.spec.inputRefs ||
+      s.spec.executionData?.length)
+  )
+    return false;
   if (version === controllerVersion) return op !== 'check' && !!target(c, s) && !!capabilities(s);
-  if (version !== 'v0.8.0') return false;
+  if (!isNative(version)) return false;
   const d = c.scope.deployment,
     t = target(c, s, version)?.native,
     a = s.status.capabilities,
@@ -191,8 +200,8 @@ export function eligible(
 }
 
 export function nativeOptions(c: Client, s: Stack) {
-  const t = target(c, s, 'v0.8.0')?.native;
-  permit(t);
+  const t = target(c, s, c.scope.deployment.version)?.native;
+  permit(t && isNative(c.scope.deployment.version));
   const values: Record<string, InputValue[]> = {};
   const rules = s.spec.allowedOverrides;
   permit(Object.keys(t.values).length === Object.keys(rules).length);
@@ -200,6 +209,7 @@ export function nativeOptions(c: Client, s: Stack) {
     permit(
       Object.hasOwn(t.values, key) &&
         Object.hasOwn(s.spec.inputs, key) &&
+        !Object.hasOwn(s.spec.inputRefs ?? {}, key) &&
         !protectedKey.test(key) &&
         /^[a-zA-Z][a-zA-Z0-9_]{0,63}$/.test(key) &&
         !!rule.enum &&
@@ -225,7 +235,7 @@ export function runSpec(
   overrides: Record<string, InputValue>,
   version = controllerVersion,
 ) {
-  const allowed = version === 'v0.8.0' ? nativeOptions(c, s) : options(c, s),
+  const allowed = isNative(version) ? nativeOptions(c, s) : options(c, s),
     keys = Object.keys(overrides);
   valid(validMap(overrides, true));
   for (const k of keys) permit(Object.hasOwn(allowed, k));
@@ -368,7 +378,7 @@ export async function immutable(
   return { name, uid: obj.metadata.uid, state: 'Submitted' };
 }
 function retryOptions(c: Client, s: Stack, version: string) {
-  if (version === 'v0.8.0') {
+  if (isNative(version)) {
     supported(eligible(c, s, version, 'retry'));
     return nativeOptions(c, s);
   }
@@ -398,7 +408,7 @@ export async function execute(c: Client, name: string, raw: unknown) {
   const { stack: s, execution } = await readStack(c, name);
   if (body.action === 'retry') {
     const version = await runtime(c);
-    supported(version === controllerVersion || version === 'v0.8.0');
+    supported(version === controllerVersion || isNative(version));
     requireThat(snapshot(s) === body.snapshot);
     const q = await prepareRetry(c, s, execution, version);
     requireThat(isDeepStrictEqual(q.previous, body.previous));
@@ -416,7 +426,7 @@ export async function execute(c: Client, name: string, raw: unknown) {
     };
   }
   const version = await runtime(c, body.action === 'check');
-  if (version !== 'v0.8.0') {
+  if (!isNative(version)) {
     permit(target(c, s));
     supported(capabilities(s));
   }
