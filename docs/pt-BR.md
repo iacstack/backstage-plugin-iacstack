@@ -1,10 +1,12 @@
 # IaC Stack no Backstage
 
-## Desenvolvimento v0.3.0
+## v0.3.0
+
+Consulte as [notas e limites da versão](release-0.3.0.md) e instale os dois pacotes da mesma versão.
 
 O [guia de composição com o Controller 0.8.5](golden-path-085.md) mostra como ligar VPC, EC2 e Ansible no Studio e conferir as saídas na operação. O exemplo usa repositórios e revisões fictícios. A homologação em ambiente real continua pendente.
 
-## Desenvolvimento v0.2.6
+## Histórico da etapa v0.2.6
 
 A v0.2.6 incorpora as quatro áreas da etapa anterior. Não haverá publicação separada da v0.2.5. Veja [evidências e capturas](development-0.2.6.md), [exemplo de configuração](../examples/central-catalog.yaml) e [guia completo](central-catalog.md).
 

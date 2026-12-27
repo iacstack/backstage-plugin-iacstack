@@ -1,10 +1,12 @@
 # Install in an existing Backstage app
 
-For **v0.2.6 development**, install the matching local archives in an isolated host. Install the backend first and share the host's `react-router-dom` ^6.30.0 instance with the frontend. Read the [central catalog and migration guide](central-catalog.md) before switching. The existing operational runtime gate remains unchanged. Controller v0.7 qualification is pending. The archive instructions below refer to v0.2.0.
+**Plugin v0.3.0.** Start with a matching package pair in an isolated host. Use the host's `react-router-dom` ^6.30.0 instance. Review the [release scope](release-0.3.0.md) and [central catalog migration](central-catalog.md#migration). For native composition use [Controller v0.8.5 and verified pins](golden-path-085.md) with the [native runtime matrix](design/catalog-v1alpha3.md). The v0.6.0 image below is only for the legacy lane.
 
 **Plugin v0.2.0.** Requires controller v0.6.0, matching CRDs, a pinned image, a compatible runner and an existing Backstage host using the new frontend and backend systems. Start in an isolated portal with the build instructions below. See the [qualification limits](release-0.2.0.md). The entity extension uses the Catalog React alpha entry point.
 
 ## Controller and runner
+
+The following pins apply to the legacy runtime only.
 
 Use [controller v0.6.0](https://github.com/iacstack/iac-stack-controller/releases/tag/v0.6.0), commit `ec20cee51f28b1d1ff482939f8c433f3ed59cad6`. Follow its upgrade guide for all seven CRDs. Configure the controller Helm release to use the verified registry digest. The observed Deployment container image must exactly match the backend setting, including the repository. A tag, a different local build, a mirror path or a partial rollout will not authorize operations. Do not relax this check to enable unqualified runtimes.
 
@@ -19,11 +21,11 @@ Pin the runner in each trusted WorkflowTemplate and verify its provenance and ex
 After the official release exists, download both archives and SHA256SUMS from its GitHub release. Check that the tag is published and the release is complete before installing.
 
 ```sh
-gh release download v0.2.0 --repo iacstack/backstage-plugin-iacstack --dir /tmp/plugins
+gh release download v0.3.0 --repo iacstack/backstage-plugin-iacstack --dir /tmp/plugins
 (cd /tmp/plugins && sha256sum --strict -c SHA256SUMS)
 ```
 
-Follow [the version and deployment limits](release-0.2.0.md) before registering the plugins. Keep the previous host build and configuration for rollback. Remove both plugin registrations, the module and grants to disable this version. Existing Git proposals and Kubernetes requests remain under their owners' control.
+Follow [the version and deployment limits](release-0.3.0.md) before registering the plugins. Keep the previous host build and configuration for rollback. Remove both plugin registrations, the module and grants to disable this version. Existing Git proposals and Kubernetes requests remain under their owners' control.
 
 ## Alternative build from the reviewed checkout
 
@@ -35,11 +37,11 @@ npm test
 npm pack --workspaces
 ```
 
-The two archives are named `iacstack-backstage-plugin-iacstack-0.2.0.tgz` and `iacstack-backstage-plugin-iacstack-backend-0.2.0.tgz`. Copy them into a private local folder accessible to the app's package manager. In the example below replace /tmp/plugins with the absolute path. Install React 18, React DOM 18 and React Router 6 as supplied by the app.
+The two archives are named `iacstack-backstage-plugin-iacstack-0.3.0.tgz` and `iacstack-backstage-plugin-iacstack-backend-0.3.0.tgz`. Copy them into a private local folder accessible to the app's package manager. In the example below replace /tmp/plugins with the absolute path. Install React 18, React DOM 18 and React Router 6 as supplied by the app.
 
 ```sh
-yarn --cwd packages/app add file:/tmp/plugins/iacstack-backstage-plugin-iacstack-0.2.0.tgz
-yarn --cwd packages/backend add file:/tmp/plugins/iacstack-backstage-plugin-iacstack-backend-0.2.0.tgz
+yarn --cwd packages/app add file:/tmp/plugins/iacstack-backstage-plugin-iacstack-0.3.0.tgz
+yarn --cwd packages/backend add file:/tmp/plugins/iacstack-backstage-plugin-iacstack-backend-0.3.0.tgz
 ```
 
 Register the default frontend export once. If your app discovers installed plugins automatically, verify the page is already present before adding it explicitly. Keep the existing Catalog and Scaffolder features.

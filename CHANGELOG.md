@@ -1,6 +1,11 @@
 # Changelog
 
-## v0.2.6 · Unreleased
+## v0.3.0
+
+- Compose native public outputs in Golden Path Studio using Controller v0.8.5. Preserve lists and objects, validate direct dependency bindings and project authorized publication state.
+- Add version-specific native operation checks, typed requests, frozen inline Argo evidence and scoped Tekton review support. See [release notes and limitations](docs/release-0.3.0.md).
+
+### Incorporated v0.2.6 work
 
 - Incorporate all four areas from the v0.2.5 development checkpoint.
 - Author centrally and use one version in multiple GitOps repositories. Grant access by explicit user or verified group plus host permission. Keep operational identity and cluster controls separate.

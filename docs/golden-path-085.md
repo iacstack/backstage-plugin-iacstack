@@ -1,6 +1,6 @@
 # Golden Path com o Controller 0.8.5
 
-**Plugin v0.3.0 em desenvolvimento.** O [exemplo de catálogo](../examples/golden-path-085/app-config.yaml) usa repositórios e hashes fictícios. O teste local exercita o código do [Controller 0.8.5](https://github.com/iacstack/iac-stack-controller/tree/3234ab12ce710f58af09a306e59cb2697152bfac) com dados em memória. A instalação com workflows reais precisa de homologação.
+**Plugin v0.3.0.** Veja as [notas e limites da versão](release-0.3.0.md). O [exemplo de catálogo](../examples/golden-path-085/app-config.yaml) usa repositórios e hashes fictícios. O teste local exercita o código do [Controller 0.8.5](https://github.com/iacstack/iac-stack-controller/tree/3234ab12ce710f58af09a306e59cb2697152bfac) com dados em memória. A instalação com workflows reais precisa de homologação.
 
 ## O que a squad recebe
 
