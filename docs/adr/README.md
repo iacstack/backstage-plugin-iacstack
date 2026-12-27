@@ -20,3 +20,5 @@ For new architecture-affecting work, read relevant records and contracts during 
 - [ADR 0011 · native-offerings-and-runtime-matrix](0011-native-offerings-and-runtime-matrix.md) · Accepted
 
 - [ADR 0012 · Native public outputs in Golden Paths](0012-public-output-composition.md) · Proposed for Controller 0.8.5.
+
+- [ADR 0013 · Portal language and offering choices](0013-portal-presentation.md) · Proposed for v0.3.0.

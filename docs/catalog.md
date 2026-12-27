@@ -32,6 +32,31 @@ Use **New version** on the exact version. The original pin remains part of the c
 
 For a request, select one authorized offering or Golden Path. Review each `infra/<cluster>/<namespace>/<name>.yaml`. A newer-version badge is scoped to visible registrations. The publication's deprecation flag can be unknown. Neither badge changes selection. Removing the pin from the grant revokes selection. An older pin remains valid until policy changes.
 
+## Portal language and single-choice inputs
+
+Select **English** or **Português (BR)** in the IaC Stack header. The plugin starts in the host page language, using the browser locale when the page has no language and English for unsupported languages. An explicit preference is stored under `iacstack.language` in local browser storage when available. Changing language keeps the current form and review intact. Names, descriptions, choices, workflow evidence, Git paths and YAML from the platform retain their original content.
+
+In **Golden Path Studio**, create an offering or open a new version. Under **Inputs**, add a string, integer or boolean field, open its row and check **Limit to a list of choices**. Enter distinct comma-separated values and select an optional **Default value**. Check **Required** and leave the default unset to require an explicit selection. The squad sees a single selection control. The following is an offering schema fragment.
+
+```yaml
+schema:
+  type: object
+  additionalProperties: false
+  required: [tier]
+  properties:
+    tier:
+      type: string
+      title: Service tier
+      enum: [T1, T2, T3, T4]
+      default: T2
+```
+
+A selection of `T4` produces `spec.inputs.tier: "T4"`. The module owns the meaning of that value. The backend checks the original type, list membership, limits and default on the reviewed version. Keep `expose: true` on the corresponding Golden Path input (**Squad chooses**) for the same selector. A shared field may narrow the list to compatible options. A fixed binding removes that question from the request. Operational overrides are a separate permission for individual runs. Leave them disabled for ordinary catalog choices.
+
+See the [offering editor in Portuguese](media/v030/choices-pt.png) and [request form in English](media/v030/form-en.png) from the local browser fixture. The catalog author supplied the Portuguese field title in both views.
+
+**Infrastructure Catalog** groups the current page by Golden Paths and offerings. When an offering requires an input that only another stack can supply, selecting it opens the authorized paths that reference that exact version. The optional `uses` search parameter takes an offering digest and filters visible Golden Paths. Schemas are still read on selection. During review, expand a YAML file to inspect it. Editing the request invalidates the previous preview. Submission still opens a reviewed Git proposal through Scaffolder.
+
 ## Form contract
 
 The restricted schema follows [Backstage Software Template conventions](https://backstage.io/docs/features/software-templates/writing-templates/). A controlled field renderer supports the subset below. The trusted [custom action](https://backstage.io/docs/features/software-templates/writing-custom-actions/) rechecks the initiator, scope, current Git base and review stamp. No executable UI extensions or templating directives are accepted in offering definitions.

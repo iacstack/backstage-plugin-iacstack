@@ -126,6 +126,7 @@ export function lifecycle(a: CatalogAccess, r: Reference) {
 const query = z
   .object({
     q: z.string().max(96).optional(),
+    uses: digest.optional(),
     page: z
       .string()
       .regex(/^[1-9][0-9]{0,3}$/)
@@ -147,6 +148,8 @@ export function search(a: CatalogAccess, raw: unknown) {
   const keys = ['kind', 'technology', 'category', 'domain', 'owner', 'version'] as const;
   const filtered = entries.filter(
     (e) =>
+      (!filter.uses ||
+        (e.kind === 'GoldenPath' && e.requires?.some((r) => r.digest === filter.uses))) &&
       keys.every((k) => !filter[k] || filter[k] === e[k]) &&
       (!filter.tag || e.tags?.includes(filter.tag)) &&
       [e.id, e.title, e.description ?? ''].some((s) => s.toLowerCase().includes(q)),
@@ -166,7 +169,10 @@ export function search(a: CatalogAccess, raw: unknown) {
     total: filtered.length,
     items: filtered
       .slice((page - 1) * size, page * size)
-      .map(({ commit: _commit, requires: _requires, ...m }) => m),
+      .map(({ commit: _commit, requires, ...m }) => ({
+        ...m,
+        ...(m.kind === 'GoldenPath' && requires ? { offeringCount: requires.length } : {}),
+      })),
     facets: Object.fromEntries([
       ...keys.map((k) => [
         k,

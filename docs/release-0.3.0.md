@@ -4,6 +4,8 @@ Build a Golden Path from independently versioned modules. Connect public outputs
 
 ## What's included
 
+- Select English or Brazilian Portuguese in the plugin header. Search the responsive catalog, inspect dependencies in Studio and review the proposed resources before expanding YAML. The plugin leaves authored catalog content and Git manifests unchanged when switching languages.
+- Define a list of choices on any supported scalar input. Optionally select a default. The standalone and Golden Path forms pass the selected literal directly to the module. See the [field example](https://github.com/iacstack/backstage-plugin-iacstack/blob/v0.3.0/docs/catalog.md#portal-language-and-single-choice-inputs).
 - Operations, Golden Path Studio, Infrastructure Catalog and Change Review use separate permission scopes. Catalog authors can work without cluster access. Squads choose among authorized GitOps destinations.
 - Native offerings preserve JSON values. The Builder validates direct dependencies, declared output types and input ownership. It writes `dependsOn`, `outputs` and `inputRefs` using final stack names. The Controller resolves values at execution time.
 - Authorized operators can inspect output validity and provenance separately from execution metadata. The native readers also cover check receipts, typed overrides, frozen Argo registrations and explicitly published Tekton review evidence.
@@ -24,7 +26,7 @@ Use the matching frontend and backend `0.3.0` archives from this release. Verify
 
 The example uses `Retain`. With `Destroy`, finish `web-nginx` before `web-ec2`, then remove `web-vpc`. Keep the EC2 instance, network and output declarations intact through the playbook teardown. The Controller restores the consumer's last successfully applied inputs from `status.lastEffectiveIntent` without fetching new producer values.
 
-Local checks included Node 24.15.0, 144 Node tests, a compiled HTTP test, Chrome fixtures, Backstage navigation and history, lint, build, release guards, archive verification and 27 selected Go tests. Browser and Controller checks used local fixtures.
+Local checks included Node 24.15.0, 147 Node tests, a compiled HTTP test, Chrome fixtures, Backstage navigation and history, lint, build, release guards, archive verification and 27 selected Go tests. Browser and Controller checks used local fixtures. The portal browser tests cover language switching, choice validation, request and review at 360, 390 and 430 pixels, YAML equality and simulated Scaffolder submission. The updated frontend and backend require a new main build, Kind qualification and release approval for the new hashes.
 
 **Next step — real-cluster E2E qualification.** Verify Git review, synchronization, plan approval, AWS provisioning, Ansible connectivity and configuration, recovery and teardown. Independent host installation, upgrade and rollback are also pending. The automated Kind lane covers the pinned legacy runtime. Keep native adoption in an isolated environment until the live workflow passes.
 

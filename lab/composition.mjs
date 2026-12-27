@@ -1,4 +1,5 @@
 // Run after the build with CHROME set. Uses only the published example and local renderers.
+import { verifyPortal } from './portal-choices.mjs';
 import { chromium } from 'playwright-core';
 import { build } from 'esbuild';
 import assert from 'node:assert/strict';
@@ -152,6 +153,7 @@ try {
   console.log(
     'PASS Studio 0.8.5 · typed outputs, direct dependencies, rename, squad form and three manifests',
   );
+  await verifyPortal(browser);
 } finally {
   await browser.close();
 }
