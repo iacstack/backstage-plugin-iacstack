@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page } from 'playwright-core';
+import { expectOriginalFailedRun } from './retry-browser';
 import { parse } from 'yaml';
 import { access, settings } from '../plugins/backend/src/access';
 import { apiVersion, stackSchema, summary } from '../plugins/backend/src/contract';
@@ -85,6 +86,26 @@ export function startUx() {
             groups: [{ ...group, status: 'Connected', rows, golden: offer(a) }],
           },
         };
+      const run = 'golden/day2-operations/billing-rotation/billing-rotation/';
+      if (path === run + 'status')
+        return {
+          status: 200,
+          data: {
+            row: rows.find((r) => r.name === 'billing-rotation'),
+            runtime: true,
+            requests: true,
+          },
+        };
+      if (path === run + 'requests')
+        return {
+          status: 200,
+          data: {
+            requests: [
+              { uid: 'check-1', kind: 'Check', name: 'first-run', phase: 'Succeeded' },
+              { uid: 'run-1', name: 'first-run', phase: 'Failed' },
+            ],
+          },
+        };
       if (path === 'golden/golden/day2-operations?name=commerce&version=v1' && a.allowed('consume'))
         return { status: 200, data: inspectBlueprint(scope, definition) };
       return { status: 404, data: {} };
@@ -163,6 +184,13 @@ export function startUx() {
       }
       await drift.selectOption('');
       console.log('PASS English local timestamps under pt-BR, drift evidence and fleet filters');
+      await page.setViewportSize({ width: 390, height: 915 });
+      await click('billing-rotation');
+      await click('Requests');
+      await page.getByText('Check first-run', { exact: true }).waitFor();
+      await expectOriginalFailedRun(page);
+      console.log('PASS mobile readback distinguishes failed run from same-name check');
+      await page.setViewportSize({ width: 1536, height: 985 });
       await page.goto(url + '?probe=keep#section');
       await click('Infrastructure Catalog');
       await page.waitForURL((u) => u.searchParams.get('area') === 'catalog');

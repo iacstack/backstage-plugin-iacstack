@@ -5,7 +5,7 @@ import { once } from 'node:events';
 import { chromium } from 'playwright-core';
 import { resolve } from 'node:path';
 import { mkdirSync } from 'node:fs';
-import { retryBrowser } from '../lab/retry-browser';
+import { expectOriginalFailedRun, retryBrowser } from '../lab/retry-browser';
 import { startGolden } from '../lab/golden-browser';
 import { startUx } from '../lab/ux-browser';
 async function main() {
@@ -136,7 +136,7 @@ async function main() {
           await page.getByRole('button', { name: 'Requests', exact: true }).click();
           await page.getByText('NotTechnicalFailure', { exact: false }).waitFor();
           await page.getByText('RunSucceeded', { exact: false }).waitFor();
-          await page.getByText('first-run', { exact: true }).waitFor();
+          await expectOriginalFailedRun(page);
           if (await page.getByRole('button', { name: 'Request retry' }).count())
             throw Error('Unexpected retry');
           if (await page.locator('.ia-root').evaluate((el) => el.scrollWidth > el.clientWidth + 1))
