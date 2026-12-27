@@ -49,7 +49,10 @@ jobs:
           export CHROME="$(command -v google-chrome)"
           node lab/catalog-keyboard.mjs
           node lab/composition.mjs
+          UX_LAB=1 CAPTURE="$RUNNER_TEMP/ux" node --import tsx demo/server.ts
       - run: npm audit --omit=dev --audit-level=high
+      - name: Check the full tree including the Backstage test host
+        run: npm audit --audit-level=high
       - name: Check actual release archive contents once
         run: |
           set -euo pipefail

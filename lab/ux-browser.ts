@@ -163,7 +163,16 @@ export function startUx() {
       }
       await drift.selectOption('');
       console.log('PASS English local timestamps under pt-BR, drift evidence and fleet filters');
+      await page.goto(url + '?probe=keep#section');
       await click('Infrastructure Catalog');
+      await page.waitForURL((u) => u.searchParams.get('area') === 'catalog');
+      assert.equal(new URL(page.url()).searchParams.get('probe'), 'keep');
+      assert.equal(new URL(page.url()).hash, '#section');
+      await page.goBack();
+      await page.waitForURL((u) => !u.searchParams.has('area'));
+      await page.goForward();
+      await page.waitForURL((u) => u.searchParams.get('area') === 'catalog');
+      console.log('PASS host navigation, query, fragment and browser history');
       await click('commerce · v1');
       const service = page.getByLabel('Service name');
       await service.fill('orders');
