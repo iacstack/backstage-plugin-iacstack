@@ -1,5 +1,9 @@
 # IaC Stack no Backstage
 
+## v0.4.0
+
+Acompanhe a entrega e a aprovação de cada etapa em Minhas solicitações. Consulte as [notas da versão](release-0.4.0.md), a [instalação](install.md) e a [migração do histórico](requests.md).
+
 ## Idioma e opções da oferta na v0.3.0
 
 [Configuração das opções](media/v030/choices-pt.png) · [Solicitação em inglês](media/v030/form-en.png)

@@ -1,8 +1,8 @@
 # IaC Stack for Backstage
 
-**Development 0.4.0** · [Host setup, reviewed catalogs, proposal status and compatibility limits](docs/design/backstage-0.4.0.md).
+**0.4.0** · [My Requests and installation](docs/release-0.4.0.md) · [Host setup, reviewed catalogs, proposal status and compatibility limits](docs/design/backstage-0.4.0.md).
 
-The v0.3.0 candidate adds an English and Brazilian Portuguese language selector, visual Golden Path dependencies and [offering-defined choices](docs/catalog.md#portal-language-and-single-choice-inputs). [Guia em português](docs/pt-BR.md).
+Version 0.3.0 introduced an English and Brazilian Portuguese language selector, visual Golden Path dependencies and [offering-defined choices](docs/catalog.md#portal-language-and-single-choice-inputs). [Guia em português](docs/pt-BR.md).
 
 **v0.3.0** · [Release notes and validation scope](docs/release-0.3.0.md) · [Compose VPC → EC2 → Ansible with Controller 0.8.5](docs/golden-path-085.md). The [sample catalog](examples/golden-path-085/app-config.yaml) uses illustrative pins.
 
