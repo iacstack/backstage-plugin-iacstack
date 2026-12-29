@@ -1,6 +1,58 @@
 # IaC Stack for Backstage roadmap
 
-These milestones describe plugin scope without committing to release dates. v0.3.0 targets Controller 0.8 compatibility. Native composition for Controller 0.8.5 is in development under [ADR 0012](docs/adr/0012-public-output-composition.md). Features that depend on other products stay unavailable until the relevant contracts and runtime versions are verified.
+These milestones describe plugin scope without committing to release dates. v0.3.0 is published and targets Controller 0.8 compatibility; native composition for Controller 0.8.5 is documented in [ADR 0012](docs/adr/0012-public-output-composition.md). The next prioritized scope is v0.4.0 below. Features that depend on other products stay unavailable until the relevant contracts and runtime versions are verified. Older development milestones remain historical.
+
+## v0.4.0 · Adoption, usability and operational clarity (maintainer-prioritized)
+
+**Baseline:** [v0.3.0 is published](https://github.com/iacstack/backstage-plugin-iacstack/releases/tag/v0.3.0); Controller v0.8.5 is the currently tested compatibility baseline. The [LAB-005 evidence](https://github.com/iacstack/iacstack-labs/blob/1fca10b26b7522455c488652180f2f314f322938/reports/LAB-005/web085-281509.md) and [empty-catalog adoption walkthrough](https://github.com/iacstack/iacstack-labs/blob/1fca10b26b7522455c488652180f2f314f322938/reports/LAB-005/adocao.md) demonstrate the Web Server path in EKS/Argo, including typed references, recovery, idempotence and manual Git synchronization. Automatic Argo CD sync, independent reviewer/tenant tests and Tekton were not established by that run. This scope is a design priority, not a claim that v0.4.0 is implemented or a commitment to publish automatically. Keep the Controller unchanged for this plugin release; evaluate future beta API compatibility separately against actual qualified artifacts.
+
+### A. Catalog and registration after Git review
+
+- Begin with an empty catalog and existing VPC, EC2 and Ansible modules; make creating the first capability obvious. Platform engineers author capability definitions and Golden Paths, review manifests, and propose them through the existing trusted Scaffolder action.
+- Make reviewed capabilities/Golden Paths discoverable after an authorized, verified Git review and registration/refresh, without manually maintaining a second per-definition registry, editing runtime configuration or restarting the portal on every publication. Use approved catalog locations and authorized sources/workflow bindings; do not discover arbitrary repositories, trust an unreviewed PR, execute code to infer schemas or silently move an immutable version pin.
+- Reconcile approved manifests by verified repository, path, commit, digest and authorized destination. Preserve version and metadata equality, visibility, scoped backend access and explicit trust decisions. Revoked/invalid/stale or ambiguous entries remain unavailable with an actionable reason. Keep a supported manual registration path for installations without automatic refresh. Never confuse merged Git content with cluster sync or execute/apply it from catalog discovery.
+- Acceptance: start empty, propose VPC/EC2/NGINX capability definitions, merge through authorized independent review, refresh and discover all three without a portal restart or duplicate registration; publish a composed Golden Path, confirm existing pin stability, and test invalid/mismatched/revoked/unreviewed catalog entries and cross-scope isolation.
+
+### B. Golden Path Studio
+
+- Preserve platform-engineer ownership of dependencies and explicit typed input/output bindings. When a dependency is selected, suggest available compatible outputs by exact name and type first; compatible type alone is not proof of semantic equivalence. Suggestions require confirmation and never override existing choices or bind silently.
+- Highlight missing required inputs, broken edges, ambiguous outputs and unbound fields. Distinguish dependency/order from data binding. Preview final stack names, input types, effective parameters, manifest paths and the graph before proposal.
+- Keep roles/scope and immutable version pins as in v0.3.0. Test VPC→EC2→NGINX with five typed bindings (string, array, object), same-type ambiguous examples, invalid/cyclic graphs, and user confirmation; compare preview to the exact proposed manifests. Avoid a separate renderer or an AI requirement.
+
+### C. Squad form and early validation
+
+- Display a single consumable capability or Golden Path with only intended squad-editable inputs. Honor required/default, constraints, typed JSON, permitted enum/range/pattern, and destination rules; expose errors with actionable messages before opening a Git PR. Preserve explicit zero, false, arrays, objects, fixed and inherited values.
+- Revalidate on the backend and trusted Scaffolder action even when the UI is bypassed. Keep module source, workflow and platform-owned values under the reviewed definitions, not squad-controlled. Do not grant cluster mutation, direct apply, automatic merge or approval.
+- Acceptance: complete the real web-server request from the squad view and create exactly the expected files; reject invalid instance type, missing required field, malformed/destination-conflicting stack name, stale pins or forged inputs before any SCM write. Verify the squad does not see engineer-only configuration or privileged review actions.
+
+### D. Request progress, GitOps and Operations
+
+- Fix LAB-005's task status remaining "Aguardando revisão" after the Git PR had been merged. Show a verified proposal receipt and link ("PR criado"/"PR created"), latest observed Git PR status, reviewed/merged commit, synchronization status/revision if observable, then actual IaC Stack execution and approval/verification state. Distinguish created, open, merged, closed/rejected, unknown, and unavailable; represent timestamps and freshness, never infer sync or provisioning from merge alone.
+- Where GitOps is not installed or cannot be observed, show the responsible next step and verified commit separately. Don't create a new synchronizer or bypass review; use authorized SCM/GitOps and Controller data only. Respect tenant/backend grants, never disclose hidden links or metadata, and avoid conflating errors and unknown observations.
+- This is the preferred narrow first pilot of the generic delivery process once activated: receipt/PR status clarity only. Subsequent work remains in this roadmap, no publication or EKS execution implied by the pilot. Test merged, open, closed, inaccessible, stale, no-GitOps and real sync evidence separately, and preserve existing Operations, Change Review and retry authorization behavior.
+
+### E. Installation and host configuration
+
+- Improve the install/configuration guide for the frontend/backend Scaffolder host, trusted Git integrations, catalog locations, authorized workflow bindings, target namespaces, identity/group mapping, separate read/decision grants, and persistent task database. Distinguish a logged-in user from membership in a squad. Explain private Git credentials (server-side secret/reference only), avoid exposing tokens, and give precise errors for missing SCM integration, forbidden reads and registration conflicts.
+- Review the LAB-005 503, 409, 403, repeated login and lost task issues; distinguish actual plugin defects from configuration or ephemeral host behavior. Provide one simple, repeatable host setup and a troubleshooting path instead of hiding them in a monolithic script. Keep existing docs paths and released 0.3.0 installation usable.
+- Test a cold install with existing modules and no offers, session consistency between portal and task view, persistent tasks after restart/rollout, denied scope, Git read/write separation, approved destinations and a complete human-style request. Use screenshots showing platform designer and squad separately, with sanitized data. EKS is optional and requires independently authorized scope; Kind/fixture checks are the default development qualification.
+
+### F. English and Brazilian Portuguese, configurable vocabulary
+
+- Deliver English (EN) and Brazilian Portuguese (PT-BR) for all plugin user-facing surfaces: navigation, catalog/studio, squad forms, Operations, Change Review, statuses, empty states, validation/error messages, tooltips, buttons and help. Honor Backstage host locale where available, supply a clear locale choice when appropriate, and persist only the user's non-sensitive preference. Reuse the host's i18n mechanism supported by the actual plugin version; do not translate API identifiers, enum/storage values, schema keys, source/CLI outputs or user-authored content automatically. Fallback to English without broken keys.
+- Product terminology: **Capabilities / Capacidades** and **Golden Paths** are the default display labels, replacing the default "Offerings / Ofertas" wording in all new user-facing surfaces. Allow the platform administrator to configure the display name (singular/plural and per supported locale) for the capability concept, so organizations can use their own vocabulary. Retain historical offerings IDs, paths, reviewed files, YAML/API fields, filters, links and programmatic contracts; this is a presentation/configuration change, not a resource rename or data migration. Preserve Golden Path terminology and translate surrounding UI prose appropriately.
+- Acceptance: switch EN/PT-BR and verify all core journeys, missing translation fallback, locale persistence, long labels, accessibility, and custom vocabulary consistently across designer, catalog and squad. Verify existing pinned offering and Golden Path definitions render unchanged and legacy links/configuration continue working.
+
+### G. Four visual theme choices
+
+- Provide a small, clear theme selector for the IaC Stack plugin: **Light (White)**, **Dark**, **Blue** (existing brand accent, default current look), and **Red** (substitute a professional red accent inspired by the Santander red palette without copying its logo, wordmark, assets or implying endorsement). Blue and Red should be the same coherent light/accent layout using the corresponding accent; do not create four unrelated designs. Light/Dark are conventional accessible neutral modes. Final color tokens should be reviewed against the existing UI.
+- Use Backstage/MUI theming and shared tokens instead of hardcoding colors component by component. Make this a plugin-scoped preference; integrate with the host's existing Light/Dark settings where appropriate and supported. Do not unexpectedly recolor other Backstage plugins or the host navigation; host-wide themes require explicit host configuration. Respect a supported system/host default while retaining the existing Blue experience when no preference is set. Persist a user's selection independently, with reset and accessible labels/keyboard interaction.
+- Check contrast, focus, disabled, hover, selected, status colors, tables, inputs, cards, charts/topology, dialogs, code/previews and responsive layouts in each theme and both languages. Semantic success/error/approval/drift status must remain distinguishable regardless of accent and never rely only on color. No changes to data, authorization or workflow behavior. Provide a small screenshot comparison for maintainer review before release.
+
+### H. Delivery and acceptance
+
+- Follow the generic project delivery lifecycle, with qualification, design, implementation, smoke and contract tests, complete applicable Kind checks, deterministic frontend/backend npm archives, and the plugin's real entry points. Review compatibility with Controller 0.8.5 and qualified future APIs independently, rather than blocking the plugin on unpublished versions. Preserve v0.3.0 compatibility, package identities, host integration, RBAC, typed composition, Git review and approval integrity. Optional EKS validation is not automatic, and no paid capacity is assumed.
+- Publish evidence and update bilingual installation/usage docs and changelog. Qualify with the same exact candidate artifacts; production publication, npm registry, Marketplace submission and any externally visible promotion remain separate authorized decisions.
 
 ## v0.2.6 · Development
 
@@ -244,7 +296,7 @@ After both npm packages are actually public, verify install from a clean support
 
 **Impact and option for David.** Operators comparing status JSON with the portal can verify the UID but cannot use that field to confirm the attempt. The portal already reads the authoritative API. Document this difference or consider an optional attempt number in CLI JSON for direct comparisons. Preserve absent versus zero and check existing consumers before changing the output schema. No controller, CRD or CLI change is required for this release.
 
-## v0.3.0 · Public outputs in development
+## v0.3.0 · Public outputs (historical design and acceptance)
 
 The [web server example](docs/golden-path-085.md) connects `nginx.host` to `ec2.private_ip` through a declared same-namespace dependency. Preview and Git carry the reference. The verified native workflow publishes public values and the Controller resolves them. Arbitrary expressions, secrets and external value stores remain out of scope.
 
