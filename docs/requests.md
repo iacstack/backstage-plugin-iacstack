@@ -1,0 +1,79 @@
+# My Requests · 0.4.0 candidate
+
+This feature is for isolated qualification. Keep [legacy Git setup](design/backstage-0.4.0.md) unchanged until the rollout is reviewed. The Backstage host owns identity, persistent storage, template integrity and authorization. The Controller owns execution. See the [isolated 0.8.7 r3 profile](design/backstage-0.4.0.md#int-087--isolated-r3-qualification) for qualification only.
+
+## Consumer journey
+
+Open Infrastructure Catalog, select one complete grant and destination, configure the capability or Golden Path and check the owner, transport and names. Confirm once. Follow **My Requests** from the form or open it from the portal later. The task can precede the first receipt. If missing, check the task with the platform team before submitting again. The default list is personal. Select an authorized group for shared history. Filter by UTC dates, destination ID, transport, delivery status or item such as GoldenPath/web. Use Refresh to recheck a child. A receipt timestamp describes delivery. The Controller observation has a separate time and expires in the view after five minutes.
+
+A PR needs independent review. A merge needs separate synchronization evidence. For direct delivery an accepted stack may start immediately. A pending plan belongs in **Change Review** with an independent reviewer. A recorded decision can still await delivery. Only a confirmed Controller result can show verification. Unknown or partial results require inspection of each child. Never infer execution from a task or redraw a missing receipt from a name.
+
+## Host migration
+
+1. Install matching frontend, backend and Scaffolder module builds with identical protected catalog settings, the [updated golden template](../examples/golden.yaml), enabled permissions and authenticated plugin discovery. Restrict template ownership, task access, task logs and action invocation. Require canonical user identities and current UserInfo plus Catalog Group hasMember evidence. Ensure Catalog identity freshness before activation.
+2. Back up the plugin database. Use a stable tenant and persistent database shared by replicas. Start with a protected configuration like the following. Choose retention and replay windows covering provider history and restore lag.
+
+```yaml
+iacstack:
+  requests:
+    tenant: sandbox
+    writesEnabled: false
+    retentionDays: 90
+    replayDays: 120
+```
+
+3. Startup applies Knex migration 001_request_receipts with its migration lock. With migrations.skip the tables and migration record must already exist. Database failure blocks tracked submission. Retain backups and restrict SQL access. The journal stores owner and actor references, task identity, hashes, child graph, receipts and timestamps. Inputs, plans, logs, outputs and tokens stay outside it. The maintenance helper purge is internal and requires host scheduling. It removes expired tickets and explicitly closed receipts beyond both windows. Open and uncertain cases remain reserved for human review. No automatic backfill or reconciliation.
+4. Add a stable grant id to a central consume rule. Example fragment for a new lab destination follows. Remove direct entries for Git. Use the real immutable Catalog UID. A personal user rule omits groupUid and sets group to false. Multiple matching consume rules require scopedGrants set to true on the catalog and distinct grant IDs. Selection never combines rules.
+
+```yaml
+id: web-team
+mode: consume
+subject: group:default/web
+destinations: [lab]
+history:
+  own: true
+  group: true
+  groupUid: replace-with-catalog-uid
+  direct: [lab]
+```
+
+5. Grant iacstack.requests.readOwn with iacstack.consume to submit tracked requests. Grant iacstack.requests.readGroup separately for the shared view. Operational iacstack.requests retains its old meaning. Receipt access grants no task access. For live direct status grant iacstack.observeIntent and a matching named scope action with object read access. Outputs additionally require detail, execution and a bound publications target. Git correlation uses the existing verified GitHub receipt, mapping and provenance grants. GitLab lacks equivalent readback. Legacy instance, environment, scoped and untracked Git paths retain task tracking. Keep the standard /iacstack mount for template links.
+6. Use a different named account for Change Review. For group delegation set reviewerGroup and reviewerGroupUid together in the reviewer's individual scope grant. Preserve the target UID, generation, integration and runner pins. A new child needs a separately reviewed target registration. Require plan evidence and required change fields. A former requester's recorded reservation also blocks their decision. Do not grant reviewer rights to a consumer, designer or operator.
+7. After independent checks enable writes for the tested installation only. Review source, policy and deployment changes across all replicas together. The status of this candidate does not authorize activation.
+
+## Exclusive lab destination
+
+Keep Git fields and omit delivery for normal Git. Never convert a managed namespace. For a new exclusive namespace use delivery `kubernetesIntent`, id, cluster, namespace, context and the exact reviewed nativeRuntime profile from the [composition example](../examples/golden-path-085/app-config.yaml) with actual pins. Omit provider, host, repository, owner and branch on that destination. The policy below represents an external platform attestation. Replace both placeholders. The plugin cannot prove the absence of other writers.
+
+```yaml
+policy:
+  exclusive: true
+  admissionVerified: true
+  review: preapproved
+  revision: replace-with-64-lowercase-hex-digest
+  expires: replace-with-utc-iso-time
+```
+
+Require a separately reviewed inventory, default-deny admission rules, dedicated identity per user and create/get on the intended namespaced IaCStack resources only. Allow the required self reviews, deployment read and discovery. Match scope, API, version and deployment digests (0.8.5 baseline), ControllerClaimV1, offering allowlist and engine. The scope must have no Git catalog. Require both iacstack.submitIntent and its individual scope action. The backend checks user and task binding, self identity, RBAC and conflicting rights. Administrative evidence must cover the full role and admission constraints. If every intent needs a PR, or the integration contract disallows this exception, keep Git and omit the intent template.
+
+Only register the protected [intent template](../examples/intent.yaml) for approved evaluation. The action accepts a typed catalog order, stamp and 15-minute confirmation. The backend re-renders, reserves the graph and checks every name before sending. Revalidation precedes each create. Only the initial namespaced alpha IaCStack POST is supported. No update, apply, rollback, alternate transport or retry. Unexpected admitted fields or a lost response leave delivery uncertain. Preserve accepted children, stop and reconcile against authoritative audit evidence.
+
+For offline definitions, keep the source coordinates for provenance and replace remote reads with catalog.preloaded containing a canonical absolute file, digest, UTC expires and reviewed set to true. Mount a regular read-only JSON file of at most 65536 bytes with version `catalog/v1`, revision of 40 lowercase hex digits and files mapping each registry path to exact UTF-8 YAML. Pin the SHA-256 of the file outside it and review all registry pins, audience and module bindings independently. Static consume grants only. No upload, symlink or delivery SCM credential is required for this profile. Runtime module access remains separate.
+
+## API and rollback
+
+GET /v1/requests accepts group, since, until, item, destination, mode, status, limit (25 by default, maximum 100) and cursor. GET /v1/requests/{id} resolves current evidence. GET /v1/requests/{id}/timeline returns up to 50 authorized delivery events with before as an exclusive sequence. All reads require current authorization. POST /v1/internal/requests is restricted to delegated Scaffolder calls tied to a processing task. The browser uses catalog preview and the normal Scaffolder endpoint.
+
+To roll back, stop new submissions, preserve the journal, review pending attempts and reconcile the backup window. Restore a matched plugin pair, templates and frozen configuration. Keep direct namespaces outside legacy delivery. Never discard receipts or delete stacks to compensate. Qualify SQLite and PostgreSQL recovery, two real groups, SCM, signed delegation, Kind and both engines before rollout. Run npm test and, after build, CHROME=/path/to/chromium node lab/requests-browser.mjs for local checks.
+
+### Timeline compatibility · QA-01
+
+The plugin continues to use the host's Backstage DatabaseService and its existing Knex client. Keep the current database configuration and migration history. No separate PostgreSQL installation, schema change, data rewrite or host code change is needed. A first page has no sequence bound. Subsequent pages use the last returned sequence as an exclusive upper bound and return up to 50 events in descending order. A cursor larger than the stored sequences can still return the first page.
+
+For maintainers, npm test runs the SQLite regression by default on Node 24. To exercise the same request tests on a disposable PostgreSQL instance, set PGHOST, PGUSER and PGDATABASE for a test role allowed to create temporary test schemas. Run the following from the repository root with dependencies installed. Each fixture creates a unique schema and removes it at teardown. These settings apply only to the test process.
+
+```sh
+IACSTACK_TEST_PG=1 node_modules/.bin/tsx --test tests/requests.test.ts
+```
+
+Check the list, open a request in My Requests, then refresh and page through Delivery history. Verify that removing the group grant denies the same link.

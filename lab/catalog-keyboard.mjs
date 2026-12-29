@@ -122,7 +122,7 @@ try {
   const live = page.locator('[aria-live="polite"]');
   await page.getByText('320 results · Page 1', { exact: true }).waitFor();
   await choose('New Golden Path');
-  await choose('Add offerings');
+  await choose('Add capabilities');
   await page.getByText('320 results · Page 1 · 0 selected', { exact: true }).waitFor();
   assert.equal(await page.getByRole('article').count(), 12);
   await choose('Select web-000@v1');
@@ -133,7 +133,7 @@ try {
   assert(await focused(button('Next results')), 'Pagination lost keyboard focus');
   await choose('Select web-012@v1');
   assert.match(await live.innerText(), /2 selected/);
-  const q = page.getByLabel('Search offerings');
+  const q = page.getByLabel('Search capabilities');
   await go(q, 'Shift+Tab');
   await page.keyboard.type('web-319');
   await page.getByText('1 result · Page 1 · 2 selected', { exact: true }).waitFor();

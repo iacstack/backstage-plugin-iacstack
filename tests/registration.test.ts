@@ -35,6 +35,7 @@ test('installed modules register the reviewed PR and MR IDs in a Backstage exten
       mockServices.rootLogger.factory(),
       mockServices.logger.factory(),
       mockServices.auth.factory(),
+      mockServices.discovery.factory(),
       mockServices.userInfo.factory(),
       mockServices.permissions.factory({ result: AuthorizeResult.DENY }),
       mockServices.rootConfig.factory({
@@ -69,6 +70,7 @@ test('installed modules register the reviewed PR and MR IDs in a Backstage exten
   app.add(gitlab);
   app.add(governed);
   await app.start();
+  assert.ok(!registered.includes('iacstack:intent'));
   try {
     for (const id of [
       'iacstack:golden',

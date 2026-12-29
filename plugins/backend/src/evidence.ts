@@ -227,10 +227,16 @@ export async function steps(c: Client, s: Stack, uid: string) {
 function safeText(raw: unknown) {
   const content = z.string().min(1).parse(raw);
   if (Buffer.byteLength(content) > 256 * 1024) throw new Failure(413, 'EvidenceTooLarge');
+  // OpenTofu prints this exact disabled boolean in Kubernetes ServiceAccount plans.
+  // Only exclude the full line from marker scanning. Digest and display use original bytes.
+  const forScan = content.replace(
+    /^[ \t]*\+[ \t]+automount_service_account_token[ \t]*=[ \t]*false[ \t]*$/gm,
+    '',
+  );
   // Publication is opt-in. Refuse the entire payload on sensitive or active markers.
   supported(
     !/[\x00-\x08\x0b-\x1f\x7f\u202a-\u202e\u2066-\u2069\ufffd]|<\s*(?:!doctype|html|script|iframe|svg|img|object|embed)|-----BEGIN|bearer\s|(?:password|secret|access.?key|api.?key|authorization|token|private.?key|tfstate|X-Amz-Signature)["']?\s*[:=]|(?:AKIA|ASIA)[A-Z0-9]{16}|eyJ[\w-]+\.[\w-]+\.|(?:gh[pousr]_|github_pat_|glpat-)[\w-]{12,}|https?:\/\/[^\s/]+:[^\s/]+@/i.test(
-      content,
+      forScan,
     ),
   );
   return content;

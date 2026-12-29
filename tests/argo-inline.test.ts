@@ -88,3 +88,22 @@ test('incomplete retained data remains partial and a changed definition cannot p
   Object.assign(incomplete.status, { nodes: null });
   await assert.rejects(steps(reader(s, [incomplete]), s, 'w'), /Unsupported/);
 });
+
+test('OpenTofu ServiceAccount flag is not a token assignment; preserve exact review bytes', async () => {
+  const { s, w } = inlineFixture();
+  const c = reader(s, [w]);
+  const load = (content: string) =>
+    evidence({ ...c, argo: async () => content }, s, w.metadata.uid, 'plan', 'review');
+  const flag = '      + automount_service_account_token = false';
+  const text = 'Plan\n' + flag + '\n';
+  assert.equal((await load(text)).content, text);
+  for (const unsafe of [
+    flag + ' extra',
+    flag.replace('false', 'true'),
+    flag.replace('false', '"test"'),
+    text + 'token = test',
+    'token = false',
+  ]) {
+    await assert.rejects(load(unsafe), /Unsupported/);
+  }
+});

@@ -1,3 +1,4 @@
+import { isComposition } from './versions';
 import { protectedKey, canonical, validMap, inputValue, InputValue } from './native';
 import { RE2JS } from 're2js';
 import { isDeepStrictEqual } from 'node:util';
@@ -15,7 +16,7 @@ import {
   apiVersion,
   dns,
   digest,
-  stackSchema,
+  stackReader,
 } from './contract';
 import {
   Client,
@@ -79,7 +80,7 @@ export function snapshot(s: Stack) {
 }
 export async function readStack(c: Client, name: string) {
   const raw = await c.call(c.base + resources.stack + '/' + dns.parse(name));
-  const s = stackSchema.parse(raw);
+  const s = stackReader(c.scope.deployment.version).parse(raw);
   requireThat(s.metadata.name === name && s.metadata.namespace === c.scope.namespace);
   // Preserve the original wire values for RetrySpec only. The public projection
   // deliberately omits fields and applies defaults which would change its hash.
@@ -134,7 +135,7 @@ export function eligible(
   op: 'run' | 'reconcile' | 'review' | 'decide' | 'check' | 'retry' | 'publications',
 ) {
   if (
-    version !== 'v0.8.5' &&
+    !isComposition(version) &&
     (op === 'publications' ||
       s.spec.outputs?.length ||
       s.spec.inputRefs ||

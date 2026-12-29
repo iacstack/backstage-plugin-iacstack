@@ -3,6 +3,10 @@ import {
   PageBlueprint,
   createRouteRef,
   discoveryApiRef,
+  appLanguageApiRef,
+  configApiRef,
+  storageApiRef,
+  appThemeApiRef,
   fetchApiRef,
   useApi,
   useAppLocation,
@@ -12,7 +16,7 @@ import { EntityContentBlueprint } from '@backstage/plugin-catalog-react/alpha';
 import { useEntity } from '@backstage/plugin-catalog-react';
 import { stringifyEntityRef } from '@backstage/catalog-model';
 import { Layers3 } from 'lucide-react';
-import { useCallback } from 'react';
+import { useCallback, useMemo } from 'react';
 import { Portal } from './Portal.js';
 import './style.css';
 
@@ -22,6 +26,13 @@ export function Infrastructure({ entity }: { entity?: string }) {
   const params = new URLSearchParams(search);
   const discovery = useApi(discoveryApiRef),
     api = useApi(fetchApiRef);
+  const hostLanguage = useApi(appLanguageApiRef).getLanguage().language;
+  const config = useApi(configApiRef);
+  const hostTheme = useApi(appThemeApiRef);
+  const storage = useApi(storageApiRef);
+  const store = useMemo(() => storage.forBucket('iacstack'), [storage]);
+  const active = hostTheme.getInstalledThemes().find((v) => v.id === hostTheme.getActiveThemeId());
+  const inherit = config.getOptionalBoolean('iacstack.presentation.inheritTheme');
   const call = useCallback(
     async (path: string, body?: unknown, signal?: AbortSignal) => {
       const task = path === 'golden/task';
@@ -64,6 +75,17 @@ export function Infrastructure({ entity }: { entity?: string }) {
   return (
     <Portal
       key={area + ':' + (entity ?? '')}
+      settings={{
+        store,
+        hostLanguage,
+        terms: config.getOptional('iacstack.presentation.capability'),
+        defaultTheme:
+          inherit && active?.variant === 'dark'
+            ? 'Dark'
+            : inherit && active?.variant === 'light'
+              ? 'Light'
+              : 'Blue',
+      }}
       call={call}
       entity={entity}
       area={area}
@@ -71,6 +93,7 @@ export function Infrastructure({ entity }: { entity?: string }) {
       navigate={(next) => {
         const query = new URLSearchParams(params);
         query.set('area', next);
+        query.delete('request');
         navigate('?' + query.toString() + hash);
       }}
     />

@@ -13,6 +13,9 @@ spec:
       required: [payload, stamp]
       additionalProperties: false
       properties:
+        confirmation:
+          type: string
+          default: ""
         payload:
           type: string
           maxLength: 49152
@@ -25,11 +28,17 @@ spec:
       action: iacstack:golden
       input:
         payload: ${{ parameters.payload }}
+        confirmation: ${{ parameters.confirmation }}
         stamp: ${{ parameters.stamp }}
   output:
+    iacstackReceipt: ${{ steps.propose.output.receipt }}
     links:
+      - title: Track proposal / Acompanhar proposta
+        url: /${{ steps.propose.output.trackingPath }}
       - title: Review proposal / Revisar proposta
         url: ${{ steps.propose.output.url }}
     text:
-      - title: Awaiting review / Aguardando revisão
+      - title: Git receipt / Comprovante Git
+        content: ${{ steps.propose.output.statusText }}
+      - title: Proposal receipt · Check Git for current status / Comprovante · Confira o estado atual no Git
         content: ${{ steps.propose.output.expected }}

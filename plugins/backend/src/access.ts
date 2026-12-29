@@ -1,3 +1,4 @@
+import { isComposition, experimental } from './versions';
 import { z } from 'zod';
 import { inputValue } from './native';
 import { createPermission } from '@backstage/plugin-permission-common';
@@ -25,13 +26,26 @@ const verbs = [
   'template',
   'design',
   'consume',
+  'requests.readOwn',
+  'requests.readGroup',
+  'submitIntent',
+  'observeIntent',
 ] as const;
 export type Verb = (typeof verbs)[number];
 export const permissions = verbs.map((v) =>
   createPermission({
     name: 'iacstack.' + v,
     attributes: {
-      action: ['run', 'check', 'retry', 'decide', 'template', 'design', 'consume'].includes(v)
+      action: [
+        'run',
+        'check',
+        'retry',
+        'decide',
+        'template',
+        'design',
+        'consume',
+        'submitIntent',
+      ].includes(v)
         ? 'create'
         : v === 'reconcile'
           ? 'update'
@@ -56,6 +70,11 @@ const grant = z
     tokenFile: z.string().min(1),
     actions: z.array(z.enum(verbs)),
     provenance: z.boolean().optional(),
+    reviewerGroupUid: z.string().min(1).max(128).optional(),
+    reviewerGroup: z
+      .string()
+      .regex(/^group:[a-z0-9._-]+\/[a-z0-9._-]+$/)
+      .optional(),
     catalogVersions: z.array(entitlement).max(5000).optional(),
     targets: z
       .array(
@@ -93,7 +112,12 @@ const grant = z
       )
       .default([]),
   })
-  .strict();
+  .strict()
+  .refine(
+    (g) =>
+      !!g.reviewerGroup === !!g.reviewerGroupUid &&
+      (!g.reviewerGroup || g.actions.includes('review')),
+  );
 const scope = z
   .object({
     cluster: label,
@@ -262,7 +286,12 @@ export const settings = z
           duplicate();
         seen.add(g.user);
         if (g.actions.includes('design')) authors.add(g.user);
-        if (g.actions.includes('consume') || g.actions.includes('template')) requesters.add(g.user);
+        if (
+          g.actions.includes('consume') ||
+          g.actions.includes('template') ||
+          g.actions.includes('submitIntent')
+        )
+          requesters.add(g.user);
         if (authors.has(g.user) && requesters.has(g.user)) duplicate();
         const id = s.api + '/' + g.identity;
         if (bindings.has(id) && bindings.get(id) !== g.user) duplicate();
@@ -295,7 +324,10 @@ export function access(
             scope,
             grant,
             mine: scope.groups?.some((g) => ownership?.has(g)),
-            allowed: (v: Verb) => grant.actions.includes(v) && decisions.has(v),
+            allowed: (v: Verb) =>
+              (!grant.reviewerGroup || ownership?.has(grant.reviewerGroup) === true) &&
+              grant.actions.includes(v) &&
+              decisions.has(v),
           },
         ]
       : [];
@@ -499,13 +531,11 @@ export const controllerCompatibility = Object.freeze({
     image: candidateImage,
   }),
   native: Object.freeze({ version: 'v0.8.0', status: 'development' }),
+  experimental,
   composition: Object.freeze({ version: 'v0.8.5', status: 'development' }),
 });
-export function isNative(version?: string): version is 'v0.8.0' | 'v0.8.5' {
-  return (
-    version === controllerCompatibility.native.version ||
-    version === controllerCompatibility.composition.version
-  );
+export function isNative(version?: string): version is 'v0.8.0' | 'v0.8.5' | 'v0.8.7' {
+  return version === controllerCompatibility.native.version || isComposition(version);
 }
 export const retryResource = 'iacstackretryrequests';
 export const retryKind = 'IaCStackRetryRequest';
@@ -514,8 +544,25 @@ export async function compatible(c: Client) {
 }
 // Never infer a controller version from a mutable tag or partial rollout.
 export const checkResource = 'iacstackcheckrequests';
+// Discovery metadata only. Claim is technical and never a portal operation.
+const compositionFamilies = {
+  [resources.stack]: 'IaCStack',
+  [resources.run]: 'IaCStackRunRequest',
+  [resources.approval]: 'IaCStackApproval',
+  [resources.slot]: 'IaCStackReconcileRequest',
+  [retryResource]: retryKind,
+  [checkResource]: 'IaCStackCheckRequest',
+  iacstackclaims: 'IaCStackClaim',
+};
 export async function runtime(c: Client, forCheck = false) {
   const d = c.scope.deployment;
+  const next = d.version === experimental.version;
+  if (
+    next &&
+    (d.native?.revision !== experimental.revision ||
+      d.native.crdsSHA256 !== experimental.crdsSHA256)
+  )
+    return;
   const native =
     isNative(d.version) &&
     d.native?.readersVerified === true &&
@@ -548,19 +595,27 @@ export async function runtime(c: Client, forCheck = false) {
       .parse(raw);
     const v = dep.status,
       n = dep.spec.replicas;
-    const api = z
-      .object({
-        groupVersion: z.string().optional(),
-        resources: z.array(
-          z.object({
-            name: z.string(),
-            namespaced: z.boolean().optional(),
-            kind: z.string().optional(),
-            verbs: z.array(z.string()).optional(),
-          }),
-        ),
-      })
-      .parse(discovery);
+    const schema = z.object({
+      groupVersion: z.string().optional(),
+      resources: z.array(
+        z.object({
+          name: z.string(),
+          namespaced: z.boolean().optional(),
+          kind: z.string().optional(),
+          verbs: z.array(z.string()).optional(),
+        }),
+      ),
+    });
+    const api = schema.parse(discovery);
+    const complete = (group: typeof api, version: string) =>
+      group.groupVersion === 'iacstack.io/' + version &&
+      Object.entries(compositionFamilies).every(([name, kind]) => {
+        const matches = group.resources.filter((r) => r.name === name);
+        return matches.length === 1 && matches[0].namespaced === true && matches[0].kind === kind;
+      });
+    if (isComposition(d.version) && !complete(api, 'v1alpha1')) return;
+    if (next && !complete(schema.parse(await c.call('/apis/iacstack.io/v1beta1')), 'v1beta1'))
+      return;
     if (
       forCheck &&
       (!native ||

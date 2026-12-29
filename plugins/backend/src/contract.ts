@@ -1,3 +1,4 @@
+import { experimental } from './versions';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { inputMap, inputValue } from './native';
@@ -165,6 +166,7 @@ export const stackSchema = z.object({
   kind: z.literal('IaCStack'),
   metadata,
   spec: z.object({
+    pipelineRef: z.never().optional(),
     workflowRef: z.object({ name: dns }).optional(),
     sourceRef: z.object({
       repository: z.string(),
@@ -231,6 +233,43 @@ export const stackSchema = z.object({
     })
     .prefault({}),
 });
+// Normalize only the read projection. Approval, retry and provenance retain raw evidence.
+const ref087 = z.object({ name: dns }).strict();
+const stack087 = stackSchema
+  .extend({
+    apiVersion: z.enum([apiVersion, 'iacstack.io/v1beta1']),
+    spec: stackSchema.shape.spec
+      .extend({
+        workflowRef: ref087.optional(),
+        pipelineRef: ref087.optional(),
+        sourceRef: stackSchema.shape.spec.shape.sourceRef.extend({
+          repository: z.string().min(1).max(512),
+          path: z
+            .string()
+            .max(512)
+            .regex(/^([.]|[a-zA-Z0-9][a-zA-Z0-9_./-]*)$/)
+            .refine(
+              (path) =>
+                path === '.' ||
+                path.split('/').every((part) => part !== '' && part !== '.' && part !== '..'),
+            )
+            .default('.'),
+        }),
+      })
+      .refine((s) => !(s.workflowRef && s.pipelineRef)),
+  })
+  .transform<Stack>(({ spec: { pipelineRef, ...spec }, ...rest }) => ({
+    ...rest,
+    apiVersion,
+    spec: { ...spec, workflowRef: spec.workflowRef ?? pipelineRef },
+  }));
+const stack085 = stackSchema.refine(
+  (s) => s.spec.sourceRef.path !== '.' && s.spec.sourceRef.path.length > 0,
+);
+export function stackReader(version: string) {
+  if (version === 'v0.8.5') return stack085;
+  return version === experimental.version ? stack087 : stackSchema;
+}
 export type Stack = z.infer<typeof stackSchema>;
 export function capabilities(s: Stack) {
   const c = s.status.capabilities;

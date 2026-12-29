@@ -1,3 +1,6 @@
+import { isComposition, experimental } from './versions';
+import { snapshot } from './snapshot';
+import { authorizedEntries } from './audience';
 import { z } from 'zod';
 import { stringify } from 'yaml';
 import {
@@ -67,6 +70,7 @@ const actions = z.discriminatedUnion('mode', [
     .strict(),
 ]);
 type CatalogAccess = {
+  destinationId?: string;
   runtime?: z.infer<typeof nativeRuntime>;
   scope: RepoScope & { team?: string; environment?: string };
   grant: Pick<Access['grant'], 'user' | 'catalogVersions'>;
@@ -99,6 +103,8 @@ export function visible(a: CatalogAccess) {
   permit(
     config && (a.library || a.allowed('fleet')) && (a.allowed('consume') || a.allowed('design')),
   );
+  if (a.library?.config.audience)
+    return authorizedEntries(a.library, config.entries, a.destinationId);
   const allowed = a.grant.catalogVersions ? new Set(a.grant.catalogVersions) : undefined;
   const reachable = config.entries.filter((e) => !allowed || allowed.has(keyOf(e)));
   const offers = new Map(
@@ -146,8 +152,11 @@ export function search(a: CatalogAccess, raw: unknown) {
     filter = query.parse(raw),
     q = filter.q?.toLowerCase().trim() ?? '';
   const keys = ['kind', 'technology', 'category', 'domain', 'owner', 'version'] as const;
+  const permittedUse =
+    !filter.uses || entries.some((e) => e.kind === 'Offering' && e.digest === filter.uses);
   const filtered = entries.filter(
     (e) =>
+      permittedUse &&
       (!filter.uses ||
         (e.kind === 'GoldenPath' && e.requires?.some((r) => r.digest === filter.uses))) &&
       keys.every((k) => !filter[k] || filter[k] === e[k]) &&
@@ -171,7 +180,9 @@ export function search(a: CatalogAccess, raw: unknown) {
       .slice((page - 1) * size, page * size)
       .map(({ commit: _commit, requires, ...m }) => ({
         ...m,
-        ...(m.kind === 'GoldenPath' && requires ? { offeringCount: requires.length } : {}),
+        ...(m.kind === 'GoldenPath' && requires && !a.library?.config.audience
+          ? { offeringCount: requires.length }
+          : {}),
       })),
     facets: Object.fromEntries([
       ...keys.map((k) => [
@@ -189,8 +200,9 @@ export function search(a: CatalogAccess, raw: unknown) {
     ]),
   };
 }
-async function load(a: CatalogAccess, r: Reference, scm: Read) {
-  const pin = lookup(a, r);
+async function load(a: CatalogAccess, r: Reference, scm: Read, internal?: Pin) {
+  const pin = internal ?? lookup(a, r);
+  permit(pin.digest === r.digest && keyOf(pin) === keyOf(r));
   const text = await scm.read(pathFor(pin), pin.commit);
   requireThat(sha256(text) === pin.digest);
   const def = checkedYaml(text);
@@ -218,7 +230,7 @@ export type Resolution = {
   pins: Pin[];
   original?: string;
 };
-async function resolve(a: CatalogAccess, def: Definition, scm: Read) {
+async function resolve(a: CatalogAccess, def: Definition, scm: Read, root?: Pin) {
   const catalog = a.scope.catalog?.registry;
   permit(catalog);
   const checkSource = (o: Offering) => {
@@ -233,11 +245,23 @@ async function resolve(a: CatalogAccess, def: Definition, scm: Read) {
   } else {
     for (const n of def.stacks) {
       const key = keyOf(n.offering);
+      const viaPath =
+        root && root.kind === 'GoldenPath' && a.library?.config.audience && a.allowed('consume');
+      const internal = viaPath
+        ? catalog.entries.find((p) => keyOf(p) === key && p.digest === n.offering.digest)
+        : undefined;
+      if (viaPath)
+        permit(
+          internal &&
+            a.library?.nodes
+              ?.get(root.digest)
+              ?.some((x) => x.name === n.name && x.offering.digest === n.offering.digest),
+        );
       if (modules.has(key)) {
-        lookup(a, n.offering);
+        permit(pins.some((p) => keyOf(p) === key && p.digest === n.offering.digest));
         continue;
       }
-      const child = await load(a, n.offering, scm);
+      const child = await load(a, n.offering, scm, internal);
       valid(child.def.kind === 'Offering');
       checkSource(child.def);
       modules.set(key, child.def);
@@ -272,7 +296,7 @@ async function resolve(a: CatalogAccess, def: Definition, scm: Read) {
 }
 export async function reopen(a: CatalogAccess, r: Reference, scm: Read) {
   const { def, pin, text } = await load(a, r, scm);
-  const result = await resolve(a, def, scm);
+  const result = await resolve(a, def, scm, pin);
   result.pins.unshift(pin);
   return { ...result, original: text };
 }
@@ -325,8 +349,20 @@ export function formOf(r: Resolution) {
 export async function details(a: CatalogAccess, raw: unknown, scm: Read) {
   const r = ref.parse(raw),
     resolved = await reopen(a, r, scm);
+  const form = formOf(resolved);
+  const restricted = a.library?.config.audience && a.allowed('consume') && r.kind === 'GoldenPath';
   return {
-    form: formOf(resolved),
+    form: restricted
+      ? {
+          ...form,
+          fields: form.fields.map(({ name, dependsOn, schema }) => ({
+            name,
+            title: name,
+            dependsOn,
+            schema,
+          })),
+        }
+      : form,
     lifecycle: lifecycle(a, r),
     ...(a.allowed('design')
       ? { definition: resolved.def, modules: Array.from(resolved.modules.values()) }
@@ -445,12 +481,14 @@ export function render(a: CatalogAccess, r: Resolution, params: Order) {
           a.library &&
             runtime &&
             pin &&
+            (runtime.version !== experimental.version ||
+              runtime.crds === experimental.crdsSHA256) &&
             runtime.offerings.includes(pin.digest) &&
             (!o.allowedOverrides || runtime.overrideOfferings?.includes(pin.digest)) &&
             runtime.engines.includes(o.source.engine),
         );
         if (o.outputs || hasRefs || o.executionData) {
-          permit(runtime.version === 'v0.8.5' && runtime.claimProtocol === 'ControllerClaimV1');
+          permit(isComposition(runtime.version) && runtime.claimProtocol === 'ControllerClaimV1');
         }
         if ('driftCheckMode' in o.reconciliation && o.reconciliation.driftCheckMode === 'ReadOnly')
           permit(runtime.checker);
@@ -561,15 +599,16 @@ async function previewChecked(
   a: CatalogAccess,
   input: z.infer<typeof request> | z.infer<typeof actions>,
   scm: Review,
-  output: Review,
+  output: Review | undefined,
   destinationScope: RepoScope,
 ) {
   const s = a.scope,
     g = destinationScope.catalog;
-  permit(a.allowed(input.mode) && g && s.catalog?.registry);
-  supported(scm.revision && output.revision);
+  permit(a.allowed(input.mode) && (g || !output) && s.catalog?.registry);
+  supported(scm.revision && (!output || output.revision));
   const sourceRevision = await scm.revision();
-  const revision = scm === output ? sourceRevision : await output.revision();
+  requireThat(!a.library?.revision || sourceRevision === a.library.revision);
+  const revision = !output || scm === output ? sourceRevision : await output.revision!();
   let files, original: Resolution | undefined, r: Resolution;
   if (input.mode === 'design') {
     const draft = await checkedDraft(a, input, scm, true);
@@ -595,12 +634,19 @@ async function previewChecked(
   for (const pin of [...r.pins, ...(original?.pins ?? [])]) {
     requireThat(sha256(await scm.read(pathFor(pin), sourceRevision)) === pin.digest);
   }
-  const destination =
-    (g.host ?? 'github.com') + '/' + g.owner + '/' + g.repository + '@' + g.branch;
+  const destination = !g
+    ? 'Kubernetes · ' + s.cluster + '/' + s.namespace
+    : (g.host ?? 'github.com') + '/' + g.owner + '/' + g.repository + '@' + g.branch;
   const stamp = hash([
+    ...(a.library?.grant.history
+      ? [a.library.grant.history, a.library.grant.id, a.destinationId]
+      : []),
     ...(a.runtime ? [a.runtime] : []),
+    ...(a.library?.config.audience
+      ? [a.library.config.audience, a.library.grant, a.destinationId]
+      : []),
     a.grant.user,
-    g.provider,
+    g?.provider,
     ...(a.library
       ? [
           a.library.config.id,
@@ -617,7 +663,7 @@ async function previewChecked(
     revision,
     s.team,
     s.environment,
-    g.module,
+    g?.module ?? s.catalog.module,
     input,
     original?.pins,
     r.pins,
@@ -671,7 +717,7 @@ export async function libraryPreview(
   checkKeys(raw);
   if (simulateOnly) {
     const draft = standalone.extend(order).strict().parse(raw);
-    const a = selectLibrary(session, draft.catalog);
+    const a = await snapshot(selectLibrary(session, draft.catalog), repo);
     permit(a.grant.mode === 'design' && !submit);
     const view = libraryView(a);
     return simulateChecked(
@@ -681,16 +727,26 @@ export async function libraryPreview(
     );
   }
   const input = actions.parse(raw);
-  const a = selectLibrary(session, input.catalog);
+  const a = await snapshot(selectLibrary(session, input.catalog), repo);
   permit(a.grant.mode === input.mode);
   const view = libraryView(a);
   const target = input.mode === 'consume' ? targetOf(a, input.destination) : undefined;
   const scope = target?.scope ?? view.scope;
   const source = await repo(view.scope);
-  const output = target ? await repo(scope) : source;
+  const direct = target?.delivery === 'kubernetesIntent';
+  if (direct)
+    permit(
+      !submit &&
+        a.grant.history?.direct.includes(target.key) &&
+        session.verbs?.has('submitIntent') &&
+        target.policy &&
+        Date.parse(target.policy.expires) > Date.now(),
+    );
+  const output = direct ? undefined : target ? await repo(scope) : source;
   const principal = target
     ? {
         ...view,
+        destinationId: target.key,
         context: target.values,
         runtime: target.runtime,
         scope: {
@@ -702,13 +758,21 @@ export async function libraryPreview(
       }
     : view;
   const preview = await previewChecked(principal, input, source, output, scope);
-  if (!submit) return preview;
+  if (!submit)
+    return direct
+      ? { ...preview, files: preview.files.map((f) => ({ ...f, path: f.name })) }
+      : preview;
+  permit(output);
   requireThat(preview.stamp === submit.stamp);
   // The provider checks the destination head again at publication.
   // Recheck the independent definition repository after all pin reads.
   if (target) {
     supported(source.revision);
     requireThat((await source.revision()) === preview.sourceRevision);
+  }
+  if (a.revision) {
+    const current = await snapshot(selectLibrary(session, input.catalog), repo);
+    requireThat(current.revision === a.revision && hash(current.config) === hash(a.config));
   }
   return publishFiles(
     { ...scope, actor: session.user },

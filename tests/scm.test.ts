@@ -446,3 +446,100 @@ for (const provider of ['github', 'gitlab'] as const) {
     },
   );
 }
+
+import { sha256 } from '../plugins/backend/src/offering';
+test('D01–D03 GitHub proposal readback checks current head, scoped files and actual merged bytes', async (t) => {
+  const { net, repo } = await setup(t, 'github');
+  const target = { full_name: 'example/infra' };
+  const url = 'https://github.com/example/infra/pull/1';
+  const branch = change.head;
+  net.files.set(path, change.files[0].content);
+  Object.assign(net.merged, {
+    created_at: '2026-12-29T00:00:00Z',
+    html_url: url,
+    number: 1,
+    state: 'open',
+    merged: false,
+    changed_files: 1,
+    head: { repo: target, sha: pin, ref: branch },
+    base: { repo: target, ref: 'review' },
+  });
+  const api = await repo();
+  const files = [{ path, digest: sha256(change.files[0].content) }];
+  const observe = () => api.observe!(1, branch, files, pin);
+  assert.equal((await observe()).observation.state, 'open');
+  net.merged.state = 'closed';
+  assert.equal((await observe()).observation.state, 'closed');
+  Object.assign(net.merged, {
+    merged: true,
+    merged_at: '2026-12-29T00:01:00Z',
+    merge_commit_sha: pin,
+  });
+  assert.equal((await observe()).observation.commit, pin);
+  await assert.rejects(api.observe!(1, branch, files, 'b'.repeat(40)));
+  net.files.set(path, 'changed');
+  await assert.rejects(observe());
+  assert.equal(net.writes.length, 0);
+});
+
+test('A02 installed GitHub client requires a protected branch and independent current approval for policy and definition', async (t) => {
+  const net = transport('example/infra', 'review', pin);
+  t.after(() => net.stop());
+  const head = 'b'.repeat(40);
+  const actor = { type: 'User', login: 'reviewer' };
+  const project = { full_name: 'example/infra' };
+  const tree = [
+    { path: '.iacstack/audience.json', mode: '100644', sha: pin, size: 2, type: 'blob' },
+    { path: blueprint, mode: '100644', sha: head, size: 2, type: 'blob' },
+  ];
+  const branch = { protected: true, commit: { sha: pin } };
+  const reviews = [
+    { user: actor, state: 'APPROVED', commit_id: head, submitted_at: '2026-12-29T01:00:00Z' },
+  ];
+  const responses = new Map<string, unknown>([
+    ['/branches/review', branch],
+    ['/git/trees/' + pin, { truncated: false, tree }],
+    ['/git/trees/' + head, { truncated: false, tree }],
+    ['/commits', [{ sha: pin }]],
+    [
+      '/commits/' + pin + '/pulls',
+      [
+        {
+          number: 1,
+          user: { login: 'creator' },
+          merged_at: '2026-12-29T02:00:00Z',
+          base: { repo: project, ref: 'review' },
+          head: { repo: project, sha: head },
+          merge_commit_sha: pin,
+        },
+      ],
+    ],
+    ['/pulls/1/reviews', reviews],
+    ...[pin, head].map((sha): [string, unknown] => [
+      '/git/blobs/' + sha,
+      { encoding: 'base64', content: 'e30=' },
+    ]),
+  ]);
+  globalThis.fetch = async (input, init) => {
+    const req = new Request(input, init);
+    assert.equal(req.method, 'GET');
+    const root = 'https://api.github.com/repos/example/infra';
+    assert(req.url.startsWith(root + '/'));
+    const key = req.url.slice(root.length).split('?')[0];
+    assert(responses.has(key), key);
+    return Response.json(responses.get(key));
+  };
+  const api = await repository(net.config)({ ...scope(), purpose: 'design' });
+  const load = () => api.snapshot!(pin, { reviewers: ['reviewer'], owners: ['reviewer'] });
+  assert.deepEqual((await load()).files, [{ path: blueprint, commit: pin, text: '{}' }]);
+  branch.protected = false;
+  await assert.rejects(load());
+  branch.protected = true;
+  actor.login = 'creator';
+  await assert.rejects(api.snapshot!(pin, { reviewers: ['creator'], owners: ['creator'] }));
+  actor.login = 'reviewer';
+  reviews[0].commit_id = pin;
+  await assert.rejects(load());
+  reviews[0].commit_id = head;
+  await assert.rejects(api.snapshot!(pin, { reviewers: ['reviewer'], owners: ['another'] }));
+});

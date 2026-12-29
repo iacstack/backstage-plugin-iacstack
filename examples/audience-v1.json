@@ -1,0 +1,62 @@
+{
+  "version": "audience/v1",
+  "catalog": "platform",
+  "entries": [
+    {
+      "pin": {
+        "kind": "Offering",
+        "id": "vpc",
+        "version": "v1",
+        "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "authors": ["designer"],
+      "direct": []
+    },
+    {
+      "pin": {
+        "kind": "Offering",
+        "id": "eks",
+        "version": "v1",
+        "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "authors": ["designer"],
+      "direct": [{ "grant": "platform-consumer", "destination": "platform-dev" }]
+    },
+    {
+      "pin": {
+        "kind": "GoldenPath",
+        "id": "bootstrap",
+        "version": "v1",
+        "digest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      },
+      "authors": ["designer"],
+      "pathAudience": [
+        { "grant": "team-a", "destination": "dev-a" },
+        { "grant": "team-b", "destination": "dev-b" }
+      ],
+      "composition": [
+        {
+          "node": "network",
+          "destination": "dev-a",
+          "child": {
+            "kind": "Offering",
+            "id": "vpc",
+            "version": "v1",
+            "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        },
+        {
+          "node": "network",
+          "destination": "dev-b",
+          "child": {
+            "kind": "Offering",
+            "id": "vpc",
+            "version": "v1",
+            "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        }
+      ]
+    }
+  ],
+  "runtimeApproval": []
+}

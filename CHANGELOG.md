@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased · 0.4.0
+
+- Add [My Requests](docs/requests.md) for opted-in central catalogs, current group authorization, durable delivery receipts and an exclusive create-only intent destination for isolated evaluation.
+
+- Follow central GitHub proposals from a trusted task and show independently verified delivery evidence.
+- Opt into reviewed catalog refresh and independent direct and Golden Path audiences.
+- Confirm typed suggestions, customize capability labels and choose among four local appearances.
+- Add offline Controller contract checks. Controller 0.8.7 remains unqualified.
+
 ## v0.3.0
 
 - Switch between English and Brazilian Portuguese without losing a draft. The responsive catalog separates Golden Paths from individual offerings. Studio shows declared input and output connections. Review summarizes resources and keeps YAML available on demand.

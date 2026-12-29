@@ -1,6 +1,10 @@
+import { MyRequests } from './MyRequests.js';
+import { ProposalStatus } from './ProposalStatus.js';
+import type { Presentation } from './language.js';
 import { LanguagePicker, LanguageProvider, useLanguage } from './language.js';
 import { useState, useEffect, useRef } from 'react';
 import {
+  ClipboardList,
   Layers3,
   RefreshCw,
   Search,
@@ -236,6 +240,7 @@ const filters = [
 const filterValue = (r: Row, field: (typeof filters)[number]) =>
   field === 'drift' ? driftLabel(r) : r[field];
 type PortalProps = {
+  settings?: Presentation;
   explicit?: boolean;
   call: Call;
   entity?: string;
@@ -244,17 +249,37 @@ type PortalProps = {
 };
 export function Portal(props: PortalProps) {
   return (
-    <LanguageProvider>
+    <LanguageProvider settings={props.settings}>
       <PortalContent {...props} />
     </LanguageProvider>
   );
 }
 function PortalContent(props: PortalProps) {
-  const { t } = useLanguage();
+  const { t, language, theme } = useLanguage();
   const [local, go] = useState<Area>('operations');
   const area = props.area ?? local;
   if (!Object.prototype.hasOwnProperty.call(areaNames, area))
     return <p role="alert">{t('Unknown IaC Stack area.')}</p>;
+  // A trusted template link needs only task authorization. Do not request fleet access.
+  const ids =
+    typeof window === 'undefined'
+      ? []
+      : new URLSearchParams(window.location.search).getAll('proposal');
+  if (
+    !props.entity &&
+    !props.explicit &&
+    area === 'operations' &&
+    ids.length === 1 &&
+    /^[a-zA-Z0-9_-]{1,128}$/.test(ids[0])
+  ) {
+    return (
+      <div className="ia-root" lang={language} data-appearance={theme}>
+        <LanguagePicker />
+        <h1>{t('Proposal status')}</h1>
+        <ProposalStatus key={ids[0]} id={ids[0]} call={props.call} />
+      </div>
+    );
+  }
   return (
     <Workspace
       key={area}
@@ -279,7 +304,11 @@ function Workspace({
   area: Area;
   navigate: (a: Area) => void;
 }) {
-  const { t, language } = useLanguage();
+  const { t, language, theme } = useLanguage();
+  const tracking =
+    typeof window === 'undefined'
+      ? null
+      : new URLSearchParams(window.location.search).get('proposal');
   const builder = area === 'studio' || area === 'catalog',
     review = area === 'review';
   const [tick, setTick] = useState(0),
@@ -348,7 +377,7 @@ function Workspace({
   if (landing) return <p role="status">{t('Opening authorized area…')}</p>;
   if (error || (data && !permitted.includes(area)))
     return (
-      <div className="ia-root" lang={language}>
+      <div className="ia-root" lang={language} data-appearance={theme}>
         <LanguagePicker />
         <p role="alert">{error ? t(error) : t('Area unavailable for this account.')}</p>
         {explicit && !entity && (
@@ -365,7 +394,12 @@ function Workspace({
       </div>
     );
   return (
-    <div className={'ia-root' + (builder ? ' ia-builder' : '')} lang={language} ref={root}>
+    <div
+      className={'ia-root' + (builder ? ' ia-builder' : '')}
+      lang={language}
+      data-appearance={theme}
+      ref={root}
+    >
       <header className="ia-top">
         <div className="ia-wordmark">
           <div className="ia-logo" aria-hidden="true" />
@@ -381,6 +415,7 @@ function Workspace({
                   studio: Layers3,
                   catalog: Boxes,
                   review: ShieldCheck,
+                  myRequests: ClipboardList,
                 }[k];
                 return (
                   <button
@@ -399,6 +434,12 @@ function Workspace({
         )}
         <LanguagePicker />
       </header>
+      {!entity && tracking && /^[a-zA-Z0-9_-]{1,128}$/.test(tracking) && (
+        <section>
+          <h2>{t('Proposal status')}</h2>
+          <ProposalStatus id={tracking} key={tracking} call={call} />
+        </section>
+      )}
       <div className="ia-line ia-heading">
         <div>
           <h1>
@@ -443,6 +484,8 @@ function Workspace({
       )}
       {!data ? (
         <p role="status">{t('Reading configured clusters…')}</p>
+      ) : area === 'myRequests' ? (
+        <MyRequests call={call} tick={tick} />
       ) : builder ? (
         <>
           <p className="ia-intro">

@@ -1,0 +1,104 @@
+{
+  "revision": "aac4e1b71f78c5601454a47aef9ca7c3e94f9f3f",
+  "crdsSHA256": "92e8099c3cc9cab5b2df7f07be4b7744b20310281034211b3eac763f0ef47718",
+  "resources": [
+    {
+      "kind": "IaCStack",
+      "name": "iacstacks",
+      "namespaced": true,
+      "path": "config/crd/iacstack.yaml",
+      "sha256": "078a780dde526cac8847cfb3c38e39f5ae46760180b7cfb40ad973fbaea27a88",
+      "served": [
+        "v1alpha1",
+        "v1beta1"
+      ],
+      "storage": [
+        "v1alpha1"
+      ]
+    },
+    {
+      "kind": "IaCStackReconcileRequest",
+      "name": "iacstackreconcilerequests",
+      "namespaced": true,
+      "path": "config/crd/reconcile-request.yaml",
+      "sha256": "f495baab510d856f793d69c8c3140d5b4fb9039e882255fc970b06bfbb218d2f",
+      "served": [
+        "v1alpha1",
+        "v1beta1"
+      ],
+      "storage": [
+        "v1alpha1"
+      ]
+    },
+    {
+      "kind": "IaCStackRunRequest",
+      "name": "iacstackrunrequests",
+      "namespaced": true,
+      "path": "config/crd/run-request.yaml",
+      "sha256": "261c319042bad38c0588c70844afb6dd2399f11c66fdb9aef3d40de5f83b7909",
+      "served": [
+        "v1alpha1",
+        "v1beta1"
+      ],
+      "storage": [
+        "v1alpha1"
+      ]
+    },
+    {
+      "kind": "IaCStackApproval",
+      "name": "iacstackapprovals",
+      "namespaced": true,
+      "path": "config/crd/approval.yaml",
+      "sha256": "585318a5718140c23f69baf8c33c9a1e81a41847236b1bf5d51974f08b15513e",
+      "served": [
+        "v1alpha1",
+        "v1beta1"
+      ],
+      "storage": [
+        "v1alpha1"
+      ]
+    },
+    {
+      "kind": "IaCStackClaim",
+      "name": "iacstackclaims",
+      "namespaced": true,
+      "path": "config/crd/claim.yaml",
+      "sha256": "59900ceb4f6a82a3fa8fa3f1396647bb1101c11ecab88cb569080e2d0694ba87",
+      "served": [
+        "v1alpha1",
+        "v1beta1"
+      ],
+      "storage": [
+        "v1alpha1"
+      ]
+    },
+    {
+      "kind": "IaCStackRetryRequest",
+      "name": "iacstackretryrequests",
+      "namespaced": true,
+      "path": "config/crd/retry-request.yaml",
+      "sha256": "0fb618e0302c3255b5e6a1107f849db7807334fd2f54dacd219bd06821e15479",
+      "served": [
+        "v1alpha1",
+        "v1beta1"
+      ],
+      "storage": [
+        "v1alpha1"
+      ]
+    },
+    {
+      "kind": "IaCStackCheckRequest",
+      "name": "iacstackcheckrequests",
+      "namespaced": true,
+      "path": "config/crd/check-request.yaml",
+      "sha256": "b3ae7bf73b83fb07c9990b9268981a3808451fec325137948f02996222307ddc",
+      "served": [
+        "v1alpha1",
+        "v1beta1"
+      ],
+      "storage": [
+        "v1alpha1"
+      ]
+    }
+  ]
+}

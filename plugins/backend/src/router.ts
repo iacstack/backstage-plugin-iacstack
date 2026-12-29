@@ -1,6 +1,10 @@
+import { isComposition } from './versions';
+import { hasHistory, type RequestStore } from './requestStore';
+import { confirm, tracked, receive, requestDetail } from './requests';
 import { eligible as allowedOperation, nativeOptions } from './commands';
 import { publications } from './publications';
 import { checkedJson } from './offering';
+import { snapshot as catalogSnapshot } from './snapshot';
 import { trace } from './trace';
 import { policyReport } from './evidence';
 import express, { Request } from 'express';
@@ -34,7 +38,7 @@ import {
   checkView,
   slotView,
   metadata,
-  stackSchema,
+  stackReader,
   summary,
   requireThat,
 } from './contract';
@@ -152,7 +156,7 @@ export async function inventory(a: Access, area: Area = 'operations') {
     }
     const incompatible: Array<{ name: string; uid: string; generation: number }> = [];
     const rows = page.items.flatMap((item) => {
-      const parsed = stackSchema.safeParse(item);
+      const parsed = stackReader(c.scope.deployment.version).safeParse(item);
       if (!parsed.success || parsed.data.metadata.namespace !== namespace) {
         page.partial = true;
         const identity = z
@@ -222,6 +226,17 @@ async function fleet(p: Session, requested: unknown) {
   const allowedAreas = areas.filter(
     (key) => scopes.some((a) => permitsArea(a, key)) || catalogs.some((c) => keyOf(c.mode) === key),
   );
+  const available = hasHistory(p) ? [...allowedAreas, 'myRequests'] : allowedAreas;
+  if (requested === 'myRequests' || (!requested && !allowedAreas.length && hasHistory(p))) {
+    permit(hasHistory(p));
+    return {
+      observedAt: new Date().toISOString(),
+      groups: [],
+      areas: available,
+      area: 'myRequests',
+      catalogs: [],
+    };
+  }
   const area = z.enum(areas).optional().parse(requested) ?? allowedAreas[0];
   permit(area && allowedAreas.includes(area));
   const selected = catalogs.filter((c) => keyOf(c.mode) === area);
@@ -233,7 +248,7 @@ async function fleet(p: Session, requested: unknown) {
   return {
     observedAt: new Date().toISOString(),
     groups,
-    areas: allowedAreas,
+    areas: available,
     area,
     catalogs: selected,
   };
@@ -382,7 +397,7 @@ export async function detail(c: Client, s: Stack, execution: unknown, rawSpec: u
     snapshot: snapshot(s),
     runtime,
     publications:
-      version === 'v0.8.5' &&
+      isComposition(version) &&
       c.allowed('execution') &&
       allowedOperation(c, s, version, 'publications')
         ? publications(s, rawSpec)
@@ -511,6 +526,9 @@ export function router(
   authenticate: (req: Request) => Promise<Principal>,
   repo: Repository,
   auditor?: AuditorService,
+  observe?: (p: Session, req: Request, id: string) => Promise<unknown>,
+  store?: RequestStore,
+  task?: (req: Request, id: string) => Promise<unknown>,
 ) {
   const r = express.Router();
   const limits = new Map<string, { reset: number; count: number }>();
@@ -562,6 +580,47 @@ export function router(
       }
     };
   }
+  if (store) {
+    r.get(
+      '/v1/requests',
+      route((p, req) => store.list(p, req.query)),
+    );
+    r.get(
+      '/v1/requests/:id',
+      route((p, req) => requestDetail(store, p, z.uuid().parse(req.params.id), repo)),
+    );
+    r.get(
+      '/v1/requests/:id/timeline',
+      route((p, req) =>
+        store.timeline(
+          p,
+          z.uuid().parse(req.params.id),
+          z.coerce.number().int().positive().optional().parse(req.query.before),
+        ),
+      ),
+    );
+    r.post(
+      '/v1/internal/requests',
+      route(async (_p, req) => {
+        permit(task && req.is('application/json'));
+        return receive(
+          store,
+          () => authenticate(req),
+          repo,
+          req.body,
+          (id) => task(req, id),
+        );
+      }),
+    );
+  }
+  r.get(
+    '/v1/proposals/:taskId',
+    route(async (p, req) => {
+      const id = req.params.taskId;
+      permit(typeof id === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(id));
+      return observe ? observe(p, req, id) : { state: 'unknown' };
+    }),
+  );
   r.get(
     '/v1/fleet',
     route((p, req) => fleet(p, req.query.area)),
@@ -569,7 +628,7 @@ export function router(
   r.get(
     '/v1/libraries/:id/:view',
     route(async (p, req) => {
-      const grant = selectLibrary(p, req.params.id);
+      const grant = await catalogSnapshot(selectLibrary(p, req.params.id), repo);
       const a = libraryView(grant);
       if (req.params.view === 'search') return search(a, req.query);
       if (req.params.view === 'bindings') {
@@ -605,6 +664,10 @@ export function router(
       valid(req.is('application/json') && req.get('x-iacstack-action') === 'confirm');
       if (req.body && Object.hasOwn(req.body, 'catalog')) {
         valid(['preview', 'simulate'].includes(req.params.action));
+        if (req.params.action === 'preview' && tracked(p, req.body)) {
+          supported(store);
+          return confirm(store, p, req.body, repo);
+        }
         return libraryPreview(p, req.body, repo, req.params.action === 'simulate');
       }
       const a = p.access.find(
@@ -678,6 +741,8 @@ export function router(
           );
           const c = await client(a);
           identity = c.grant.identity;
+          if (store && parsed.data.action === 'decide')
+            await store.independent(p.user, cluster, ns, stack);
           requireThat((await readStack(c, stack)).stack.metadata.uid === uid);
           result = await execute(c, stack, parsed.data);
         } catch (error) {
@@ -723,7 +788,8 @@ export function router(
         case 'status':
           return detail(c, s, execution, rawSpec);
         case 'retry':
-          supported([controllerVersion, 'v0.8.0', 'v0.8.5'].includes((await discover(c)) ?? ''));
+          const detected = await discover(c);
+          supported(detected === controllerVersion || isNative(detected));
           return readRetry(c, s, receipt.parse(req.query));
         case 'requests':
           return records(c, s);

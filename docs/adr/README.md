@@ -22,3 +22,12 @@ For new architecture-affecting work, read relevant records and contracts during 
 - [ADR 0012 · Native public outputs in Golden Paths](0012-public-output-composition.md) · Proposed for Controller 0.8.5.
 
 - [ADR 0013 · Portal language and offering choices](0013-portal-presentation.md) · Proposed for v0.3.0.
+- [ADR 0014 · Separate proposal receipts from observed delivery](0014-proposal-observations.md) · Accepted
+- [ADR 0015 · Resolve reviewed catalog snapshots](0015-reviewed-catalog-snapshots.md) · Accepted
+- [ADR 0016 · Authorize direct use and composition independently](0016-composition-audiences.md) · Accepted
+- [ADR 0017 · Preserve typed native composition and review boundaries](0017-native-composition-compatibility.md) · Accepted
+- [ADR 0018 · Scope language, vocabulary and appearance to the plugin](0018-plugin-presentation.md) · Accepted
+- [ADR 0019 · Persist request receipts in the Backstage host](0019-request-receipts.md) · Accepted
+- [ADR 0020 · Separate request ownership from current permissions](0020-request-ownership.md) · Accepted
+- [ADR 0021 · Restrict initial intent creation to exclusive destinations](0021-intent-destinations.md) · Accepted
+- [ADR 0022 · Verify preloaded catalog artifacts independently of delivery](0022-preloaded-catalog.md) · Accepted

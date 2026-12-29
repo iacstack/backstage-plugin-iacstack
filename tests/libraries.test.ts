@@ -775,3 +775,157 @@ test('Payments Linux Web Server v1 verifies three independent releases on both e
     assert.deepEqual(writes, []);
   }
 });
+
+import { capture, observeTask } from '../plugins/backend/src/proposals';
+test('D01-D04 trusted completion follows the exact proposal, never implies sync or another actor grant', async () => {
+  const { payment, orders, repo } = lab();
+  const url = 'https://github.com/example/review/pull/1';
+  let merged = false;
+  const source: Repository = async (s) => ({
+    ...(await repo(s)),
+    observe: async (number, branch, files, expectedHead) => {
+      const head = 'e'.repeat(40);
+      if (expectedHead) assert.equal(expectedHead, head);
+      return {
+        proof: { number, branch, files, head, createdAt: '2026-12-29T00:00:00Z' },
+        observation: merged
+          ? { state: 'merged', commit: 'f'.repeat(40), url }
+          : { state: 'open', url },
+      };
+    },
+  });
+  const tracker = capture(source, payment, order, 'abc');
+  const { stamp } = await preview(payment, order, source);
+  await libraryPreview(payment, order, tracker.bound, false, { task: 'abc', stamp });
+  const task = {
+    id: 'abc',
+    status: 'processing',
+    spec: {
+      templateInfo: { entityRef: 'template:default/iacstack-golden' },
+      user: { ref: payment.user },
+      steps: [{ id: 'propose', action: 'iacstack:golden' }],
+      parameters: { payload: JSON.stringify(order) },
+      output: { iacstackReceipt: '${{ steps.propose.output.receipt }}' },
+    },
+  };
+  const read = async (path: string) =>
+    path
+      ? [
+          {
+            type: 'completion',
+            taskId: 'abc',
+            body: { output: { iacstackReceipt: tracker.receipt() } },
+          },
+        ]
+      : task;
+  const check = () => observeTask(payment, 'abc', read, source);
+  assert.equal((await check()).state, 'submitted');
+  task.status = 'completed';
+  assert.equal((await check()).state, 'open');
+  merged = true;
+  const result = await check();
+  assert.equal(result.state, 'merged');
+  assert(!('sync' in result));
+  await assert.rejects(observeTask(orders, 'abc', read, source));
+  task.spec.parameters.payload = JSON.stringify({ ...order, service: 'altered' });
+  await assert.rejects(check());
+  task.spec.output.iacstackReceipt = '';
+  assert.equal((await check()).state, 'unknown');
+});
+
+import { snapshot as reviewedSnapshot } from '../plugins/backend/src/snapshot';
+import { audience } from '../plugins/backend/src/audience';
+
+const reviewedPolicy = {
+  version: 'audience/v1',
+  catalog: 'platform',
+  entries: [
+    { pin: refOf(offering), authors: ['author'] },
+    {
+      pin: refOf(path),
+      authors: ['author'],
+      pathAudience: [{ grant: 'payment', destination: 'payment' }],
+      composition: [{ node: 'queue', child: refOf(offering), destination: 'payment' }],
+    },
+  ],
+};
+function independent() {
+  const fixture = lab();
+  const c = fixture.payment.libraries![0].config;
+  c.grants.forEach((g, i) => (g.id = ['author', 'payment', 'orders'][i]));
+  c.audience = audience.parse(reviewedPolicy);
+  return fixture;
+}
+test('I01–I04 exact reviewed path works without conferring child discovery or submission', async () => {
+  const { repo, payment, orders, author, writes } = independent();
+  const view = async (p: Session) => libraryView(await reviewedSnapshot(p.libraries![0], repo));
+  const a = await view(payment);
+  assert.deepEqual(
+    search(a, {}).items.map((x) => x.id),
+    ['inbox'],
+  );
+  assert.equal(search(a, { uses: refOf(offering).digest }).total, 0);
+  assert(!JSON.stringify(search(a, {})).includes('offeringCount'));
+  assert.equal(search(await view(orders), {}).total, 0);
+  assert.equal(search(await view(author), {}).total, 2);
+  const scm = await repo(a.scope);
+  await assert.rejects(details(a, refOf(offering), scm));
+  const safe = await details(a, refOf(path), scm);
+  assert(!JSON.stringify(safe).includes('mail'));
+  await assert.rejects(preview(payment, { ...order, ref: refOf(offering) }, repo));
+  const p = await preview(payment, order, repo);
+  await libraryPreview(payment, order, repo, false, { task: 'first', stamp: p.stamp });
+  assert.equal(writes.length, 1);
+  payment.libraries![0].config.audience!.entries[1].composition = [];
+  await assert.rejects(
+    libraryPreview(payment, order, repo, false, { task: 'second', stamp: p.stamp }),
+  );
+  assert.equal(writes.length, 1);
+  assert.equal(search(await view(payment), {}).total, 0);
+});
+test('A01–A04 reviewed snapshots refresh without mutating static settings and reject mixed revisions', async () => {
+  const { repo, payment, files, heads } = independent();
+  const a = payment.libraries![0];
+  delete a.config.audience;
+  a.config.reviewed = { reviewers: ['reviewer'], owners: ['owner'] };
+  a.config.registry.entries = [];
+  let empty = true,
+    change = false;
+  const source: Repository = async (s) => ({
+    ...(await repo(s)),
+    async snapshot() {
+      const commit = heads.source;
+      if (change) heads.source = 'a'.repeat(40);
+      return {
+        policy: JSON.stringify(reviewedPolicy),
+        files: empty ? [] : [...files].map(([path, text]) => ({ path, text, commit })),
+      };
+    },
+  });
+  const load = () => reviewedSnapshot(a, source);
+  assert.equal(search(libraryView(await load()), {}).total, 0);
+  empty = false;
+  assert.equal(search(libraryView(await load()), {}).total, 1);
+  assert.equal((await load()).config.registry.entries.length, 2);
+  assert.equal(a.config.registry.entries.length, 0);
+  const p = await preview(payment, order, source);
+  assert.equal(p.files.length, 1);
+  change = true;
+  await assert.rejects(load());
+  change = false;
+  files.set(pathFor(offering), 'invalid');
+  await assert.rejects(load());
+});
+test('I policy is bound to a single catalog and cannot silently take over legacy grants', () => {
+  const policy = audience.parse(JSON.parse(readFileSync('examples/audience-v1.json', 'utf8')));
+  const original = lab().payment.libraries![0].config;
+  assert(!libraries.safeParse([{ ...original, audience: policy }]).success);
+  const { payment } = independent(),
+    config = payment.libraries![0].config;
+  assert(!libraries.safeParse([{ ...config, id: 'other' }]).success);
+  assert(
+    !libraries.safeParse([
+      { ...config, grants: config.grants.map((g) => ({ ...g, catalogVersions: [] })) },
+    ]).success,
+  );
+});

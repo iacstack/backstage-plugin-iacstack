@@ -30,3 +30,5 @@ Verify denied scopes, role separation, real RBAC subjects, attempt binding, conc
 ## Related decisions
 
 [ADR 0002](0002-gitops-proposals.md), [ADR 0004](0004-evidence-and-topology.md), [ADR 0006](0006-runtime-qualification.md).
+
+See [ADR 0021](0021-intent-destinations.md) for the limited 0.4.0 extension. Existing installations retain this contract.

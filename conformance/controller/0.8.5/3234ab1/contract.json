@@ -1,0 +1,149 @@
+{
+  "revision": "3234ab12ce710f58af09a306e59cb2697152bfac",
+  "resources": [
+    {
+      "kind": "IaCStack",
+      "name": "iacstacks",
+      "namespaced": true,
+      "path": "config/crd/iacstack.yaml",
+      "sha256": "3c835361585cde1f6de2f874d2c06bcedd311d8941111d5dfa594fd0627509ca",
+      "served": [
+        "v1alpha1"
+      ],
+      "storage": [
+        "v1alpha1"
+      ]
+    },
+    {
+      "kind": "IaCStackReconcileRequest",
+      "name": "iacstackreconcilerequests",
+      "namespaced": true,
+      "path": "config/crd/reconcile-request.yaml",
+      "sha256": "73919d5a3ad853269ae5bf1df42fa2c92d32df265343cd752417f80c4c381fc2",
+      "served": [
+        "v1alpha1"
+      ],
+      "storage": [
+        "v1alpha1"
+      ]
+    },
+    {
+      "kind": "IaCStackRunRequest",
+      "name": "iacstackrunrequests",
+      "namespaced": true,
+      "path": "config/crd/run-request.yaml",
+      "sha256": "6708043d179d16a390c4608a56b86aa9867386a9942ab9b1a31330363959660d",
+      "served": [
+        "v1alpha1"
+      ],
+      "storage": [
+        "v1alpha1"
+      ]
+    },
+    {
+      "kind": "IaCStackApproval",
+      "name": "iacstackapprovals",
+      "namespaced": true,
+      "path": "config/crd/approval.yaml",
+      "sha256": "e3772eefc7e29838debe5f6cee9e43d6e8e31d6ea82562d5bf8054b217cccc72",
+      "served": [
+        "v1alpha1"
+      ],
+      "storage": [
+        "v1alpha1"
+      ]
+    },
+    {
+      "kind": "IaCStackClaim",
+      "name": "iacstackclaims",
+      "namespaced": true,
+      "path": "config/crd/claim.yaml",
+      "sha256": "98d33eae7a360e62af4a8e87c04a2ef7133bdffdc8d1ebe319c732717149b9d9",
+      "served": [
+        "v1alpha1"
+      ],
+      "storage": [
+        "v1alpha1"
+      ]
+    },
+    {
+      "kind": "IaCStackRetryRequest",
+      "name": "iacstackretryrequests",
+      "namespaced": true,
+      "path": "config/crd/retry-request.yaml",
+      "sha256": "63b6de5b299077c7fb37467b917ed051563674918457dabe3b07c5679c3068d2",
+      "served": [
+        "v1alpha1"
+      ],
+      "storage": [
+        "v1alpha1"
+      ]
+    },
+    {
+      "kind": "IaCStackCheckRequest",
+      "name": "iacstackcheckrequests",
+      "namespaced": true,
+      "path": "config/crd/check-request.yaml",
+      "sha256": "2b68d563f2114dbe41536fa72262bd310db91c228a2302d975b09e4b8978f07a",
+      "served": [
+        "v1alpha1"
+      ],
+      "storage": [
+        "v1alpha1"
+      ]
+    }
+  ],
+  "fields": {
+    "sourceRef": {
+      "type": "object",
+      "description": "Referência cujo acesso e revisão efetiva são resolvidos pelo executor.",
+      "required": [
+        "repository",
+        "path"
+      ],
+      "properties": {
+        "repository": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "description": "Identificador do repositório interpretado pelo executor."
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_./-]*$",
+          "description": "Caminho da stack validado contra a raiz permitida da fonte, sem traversal.",
+          "x-kubernetes-validations": [
+            {
+              "rule": "!self.matches('(^|/)[.]{1,2}(/|$)|//|/$')",
+              "message": "sourceRef.path não permite segmentos vazios, . ou .."
+            }
+          ]
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "default": "latest",
+          "description": "Versão/tag/ref da stack. Ausente/latest só é permitido depois de resolver e fixar revisão imutável para o Workflow."
+        }
+      }
+    },
+    "workflowRef": {
+      "type": "object",
+      "description": "Nome da integração autorizada pelo Platform Team; ausente utiliza a integração padrão.",
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 253,
+          "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
+        }
+      }
+    }
+  }
+}
