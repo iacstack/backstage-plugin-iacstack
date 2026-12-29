@@ -17,3 +17,9 @@ Back up the database before enabling the journal. Use a stable tenant and start 
 ## Validation scope
 
 Local testing covered PostgreSQL and SQLite, browser requests, Tekton approval and execution, and Argo direct execution. Controller 0.8.5 is the native baseline. The pinned 0.8.7 development build is experimental. Validate your host's router dependencies, SCM integration and Argo artifact access before rollout.
+
+## Host dependency advisory
+
+The maintainer accepted [GHSA-x8j4-g9rr-8j87](https://github.com/advisories/GHSA-x8j4-g9rr-8j87) for distributing these two plugin archives in v0.4.0 only. Backstage 1.58.0 can resolve React Router 6.30.6, which remains affected. The same host peer requirement applies to v0.3.0. Neither plugin bundles the router. The compatible 6.x line has no published fix at review time. Audit the host separately before deployment.
+
+This exception does not cover other findings, host deployments or later releases. Maintainers will check Backstage and React Router releases for a compatible fix and retire the exception after a clean installation with standard peers, a production audit free of this finding and navigation checks.
