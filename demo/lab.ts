@@ -143,6 +143,8 @@ export async function startLab(scopes = labConfig()) {
       mockServices.rootLogger.factory(),
       mockServices.logger.factory(),
       mockServices.auth.factory(),
+      mockServices.database.factory(),
+      mockServices.discovery.factory(),
       mockServices.httpAuth.factory(),
       mockServices.userInfo.factory(),
       mockServices.permissions.factory({ result: AuthorizeResult.ALLOW }),

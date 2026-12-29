@@ -1,0 +1,36 @@
+apiVersion: scaffolder.backstage.io/v1beta3
+kind: Template
+metadata:
+  name: iacstack-intent
+  title: IaC Stack · Create intent / Criar intenção
+  description: Submit a preview from the IaC Stack portal / Envie a prévia do portal IaC Stack
+  tags: [iacstack, intent]
+spec:
+  owner: group:default/platform
+  type: infrastructure
+  parameters:
+    - title: Reviewed preview / Prévia conferida
+      required: [payload, stamp, confirmation]
+      additionalProperties: false
+      properties:
+        confirmation:
+          type: string
+          format: uuid
+        payload:
+          type: string
+          maxLength: 49152
+        stamp:
+          type: string
+          pattern: '^[a-f0-9]{64}$'
+  steps:
+    - id: propose
+      name: Create intent / Criar intenção
+      action: iacstack:intent
+      input:
+        payload: ${{ parameters.payload }}
+        confirmation: ${{ parameters.confirmation }}
+        stamp: ${{ parameters.stamp }}
+  output:
+    links:
+      - title: My Requests / Minhas solicitações
+        url: /${{ steps.propose.output.trackingPath }}

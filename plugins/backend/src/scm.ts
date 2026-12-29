@@ -1,3 +1,6 @@
+import { preloaded } from './preloaded';
+import type { Evidence, Observation } from './proposals';
+import { sha256 } from './offering';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { resolveSafeChildPath } from '@backstage/backend-plugin-api';
@@ -24,6 +27,16 @@ type Change = {
 };
 export type EvidenceRef = { number: number; head: string; task: string };
 export type Review = {
+  snapshot?(
+    revision: string,
+    trust: { reviewers: string[]; owners: string[] },
+  ): Promise<{ policy: string; files: { path: string; text: string; commit: string }[] }>;
+  observe?(
+    number: number,
+    branch: string,
+    files: Evidence['files'],
+    expectedHead?: string,
+  ): Promise<{ proof: Evidence; observation: Observation }>;
   resolveRelease?(repository: string, release: string): Promise<string>;
   verify?(ref: EvidenceRef, merged: string): Promise<boolean>;
   manifest?(name: string, commit: string): Promise<string>;
@@ -39,6 +52,7 @@ export type RepoScope = Pick<Scope, 'catalog'> & {
   cluster?: string;
   namespace?: string;
   root?: string;
+  preloaded?: { file: string; digest: string; expires: string };
   purpose?: 'design' | 'consume';
 };
 export type Repository = (s: RepoScope, ctx?: Context) => Promise<Review>;
@@ -176,6 +190,7 @@ export function repository(config: Config): Repository {
   const integrations = ScmIntegrations.fromConfig(config);
   const credentials = DefaultGithubCredentialsProvider.fromIntegrations(integrations);
   return async (s, ctx) => {
+    if (s.preloaded) return preloaded(s);
     const g = s.catalog;
     permit(g);
     supported(
@@ -219,6 +234,122 @@ export function repository(config: Config): Repository {
         return data.tree;
       };
       return {
+        async snapshot(revision, trust) {
+          permit(s.purpose === 'design');
+          const info = await api.rest.repos.getBranch({ ...target, branch });
+          requireThat(info.data.protected && info.data.commit.sha === revision);
+          const blobs = await tree(revision);
+          const files = blobs.filter((e) => e.path && blueprintPath(e.path));
+          const policyPath = '.iacstack/audience.json';
+          const entry = blobs.find((e) => e.path === policyPath);
+          requireThat(entry && files.length <= 100);
+          const verified = async (e: typeof entry, policy: boolean) => {
+            const path = e.path;
+            requireThat(
+              path && e.type === 'blob' && e.mode === '100644' && e.size && e.size <= 32768,
+            );
+            const history = (
+              await api.rest.repos.listCommits({ ...target, sha: revision, path, per_page: 2 })
+            ).data;
+            requireThat(history.length > 0 && (policy || history.length === 1));
+            const commit = sha.parse(history[0].sha);
+            const linked = (
+              await api.rest.repos.listPullRequestsAssociatedWithCommit({
+                ...target,
+                commit_sha: commit,
+                per_page: 2,
+              })
+            ).data;
+            requireThat(linked.length === 1);
+            const pr = linked[0];
+            requireThat(
+              pr.merged_at &&
+                pr.base.ref === branch &&
+                pr.base.repo.full_name === project &&
+                pr.head.repo?.full_name === project &&
+                pr.user &&
+                (pr.merge_commit_sha === commit || pr.head.sha === commit),
+            );
+            const reviews = (
+              await api.rest.pulls.listReviews({ ...target, pull_number: pr.number, per_page: 100 })
+            ).data;
+            requireThat(reviews.length < 100);
+            const accepted = new Set<string>();
+            for (const review of reviews) {
+              const actor = review.user?.login;
+              if (!actor || actor === pr.user.login || review.user?.type !== 'User') continue;
+              if (
+                review.state === 'APPROVED' &&
+                review.submitted_at &&
+                Date.parse(review.submitted_at) <= Date.parse(pr.merged_at) &&
+                review.commit_id === pr.head.sha
+              )
+                accepted.add(actor);
+              else if (review.state !== 'COMMENTED') accepted.delete(actor);
+            }
+            requireThat(
+              (policy ? trust.owners : trust.reviewers).some((name) => accepted.has(name)),
+            );
+            const reviewed = (await tree(pr.head.sha)).find((x) => x.path === path);
+            requireThat(reviewed?.mode === '100644' && reviewed.sha === e.sha);
+            return {
+              path,
+              commit,
+              text: decode(
+                (await api.rest.git.getBlob({ ...target, file_sha: sha.parse(e.sha) })).data,
+              ),
+            };
+          };
+          const policy = (await verified(entry, true)).text;
+          const collected = [];
+          for (const e of files) collected.push(await verified(e, false));
+          return { policy, files: collected };
+        },
+        async observe(number, headBranch, files, expectedHead) {
+          permit(
+            Number.isSafeInteger(number) && number > 0 && files.length > 0 && files.length <= 12,
+          );
+          const { data: p } = await api.rest.pulls.get({ ...target, pull_number: number });
+          requireThat(
+            p.number === number &&
+              p.base.repo.full_name === project &&
+              p.base.ref === branch &&
+              p.head.repo?.full_name === project &&
+              p.head.ref === headBranch &&
+              p.html_url === root + '/pull/' + number &&
+              p.changed_files === files.length,
+          );
+          const head = sha.parse(p.head.sha);
+          requireThat(!expectedHead || head === expectedHead);
+          const verify = async (commit: string) => {
+            const entries = await tree(commit);
+            for (const file of files) {
+              const entry = entries.find((x) => x.path === file.path);
+              requireThat(
+                entry?.type === 'blob' &&
+                  entry.mode === '100644' &&
+                  entry.size &&
+                  entry.size <= 35000,
+              );
+              const blob = await api.rest.git.getBlob({
+                ...target,
+                file_sha: sha.parse(entry.sha),
+              });
+              requireThat(sha256(decode(blob.data)) === file.digest);
+            }
+          };
+          await verify(head);
+          const proof = { number, head, branch: headBranch, createdAt: p.created_at, files };
+          const url = p.html_url;
+          if (p.merged) {
+            const commit = sha.parse(p.merge_commit_sha);
+            requireThat(p.merged_at && p.state === 'closed');
+            await verify(commit);
+            return { proof, observation: { state: 'merged', url, mergedAt: p.merged_at, commit } };
+          }
+          requireThat(p.state === 'open' || p.state === 'closed');
+          return { proof, observation: { state: p.state, url } };
+        },
         async resolveRelease(repository, release) {
           const u = new URL(repository);
           permit(u.origin === 'https://' + host && u.protocol === 'https:');

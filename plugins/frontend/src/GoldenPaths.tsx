@@ -1,3 +1,4 @@
+import { ProposalStatus } from './ProposalStatus.js';
 import { useLanguage } from './language.js';
 import type { ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
@@ -36,6 +37,9 @@ type Node = Part & { parameters: Record<string, { fixed: Value } | { expose: tru
 type Type = { type: Kind; fields: Field[] };
 type Form = { stacks: Part[]; fields: Field[] };
 type Preview = {
+  delivery?: string;
+  confirmation?: string;
+  owner?: string;
   digest?: string;
   previous?: { path: string; content: string };
   files: { name: string; path: string; content: string }[];
@@ -151,6 +155,11 @@ function Choice({
     </label>
   );
 }
+function trackingURL(id: string) {
+  const url = new URL(window.location.href);
+  url.searchParams.set('proposal', id);
+  return url.pathname + url.search + url.hash;
+}
 export function Review({
   call,
   payload,
@@ -170,6 +179,7 @@ export function Review({
     [task, done] = useState<{ id: string; key: string }>();
   const lock = useRef(false);
   const preview = view?.key === key ? view.preview : undefined;
+  const direct = preview?.delivery === 'kubernetesIntent';
   const submitted = task?.key === key;
   useEffect(() => {
     if (view && view.key !== key) set(undefined);
@@ -180,7 +190,8 @@ export function Review({
       submit &&
       (!preview ||
         !window.confirm(
-          t('Open a PR or MR for human review in') +
+          (preview.owner ? preview.owner + ' · ' : '') +
+            t(direct ? 'Create declarative intent in' : 'Open a PR or MR for human review in') +
             ' ' +
             preview.destination +
             '?\n' +
@@ -208,8 +219,14 @@ export function Review({
         });
       } else if (preview) {
         const result = (await call('golden/task', {
-          templateRef: 'template:default/iacstack-golden',
-          values: { payload: key, stamp: preview.stamp },
+          templateRef: direct
+            ? 'template:default/iacstack-intent'
+            : 'template:default/iacstack-golden',
+          values: {
+            payload: key,
+            stamp: preview.stamp,
+            ...(preview.confirmation ? { confirmation: preview.confirmation } : {}),
+          },
         })) as { id?: string };
         if (!result.id || !/^[a-zA-Z0-9_-]{1,128}$/.test(result.id))
           throw Error('Task unconfirmed');
@@ -219,7 +236,9 @@ export function Review({
       if (!submit) set(undefined);
       fail(
         submit
-          ? 'Submission unconfirmed. Check Scaffolder tasks and Git before submitting again.'
+          ? direct
+            ? 'Check My Requests before resubmitting.'
+            : 'Submission unconfirmed. Check Scaffolder tasks and Git before submitting again.'
           : 'Preview unavailable. Check inputs, scope, runtime and the published revision.',
       );
     } finally {
@@ -238,16 +257,35 @@ export function Review({
     </div>
   );
   const receipt = task && (
-    <p role="status">
-      {submitted ? t('Submitted to Scaffolder.') : t('Previous submission.')}{' '}
-      <a href={'/create/tasks/' + task.id}>
-        {t('Track task and review PR or MR')} <ArrowRight />
-      </a>
-    </p>
+    <>
+      <p role="status">
+        {submitted ? t('Submitted to Scaffolder.') : t('Previous submission.')}{' '}
+        <a href={'/create/tasks/' + task.id}>
+          {t(direct ? 'Track task' : 'Track task and review PR or MR')} <ArrowRight />
+        </a>
+      </p>
+      {submitted && preview?.confirmation && (
+        <a href={'?area=myRequests&request=' + encodeURIComponent(preview.confirmation)}>
+          {t('My Requests')}
+        </a>
+      )}
+      {!direct && 'catalog' in payload && submitted && (
+        <>
+          <a href={trackingURL(task.id)}>{t('Reopen proposal status')}</a>
+          <ProposalStatus key={task.id} id={task.id} call={call} />
+        </>
+      )}
+    </>
   );
   const submitButton = !submitted && (
     <button disabled={busy} className="primary" onClick={() => run(true)}>
-      <GitPullRequest /> {t('Submit for review')}
+      {direct ? (
+        t('Create intent')
+      ) : (
+        <>
+          <GitPullRequest /> {t('Submit for review')}
+        </>
+      )}
     </button>
   );
   if (guided) {
@@ -292,19 +330,28 @@ export function Review({
                 {guided.outline(preview.files.map((f) => f.name))}
                 <div className="of-section">
                   <h3>
-                    {t('YAML files ·')} {preview.files.length}
+                    {t(direct ? 'Intents' : 'YAML files ·')} {preview.files.length}
                   </h3>
                   {files}
                 </div>
               </div>
               <aside className="of-section of-git">
                 <h3>
-                  <GitPullRequest /> {t('Git review')}
+                  {direct ? (
+                    t('Kubernetes intent')
+                  ) : (
+                    <>
+                      <GitPullRequest /> {t('Git review')}
+                    </>
+                  )}
                 </h3>
+                {preview.owner && <p>{preview.owner}</p>}
                 {guided.target ?? <p>{preview.destination}</p>}
                 <p>
                   {t(
-                    'The proposal goes to Git for independent review. Resources can only be created after approval and synchronization.',
+                    direct
+                      ? 'The Controller may start immediately. Plan approval follows the destination policy.'
+                      : 'The proposal goes to Git for independent review. Resources can only be created after approval and synchronization.',
                   )}
                 </p>
                 {error && <p role="alert">{t(error)}</p>}

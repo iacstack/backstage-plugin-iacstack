@@ -97,7 +97,7 @@ try {
       .filter({ hasText: name + '@v1' })
       .click();
   const bind = (key) => field('Binding for ' + key);
-  await button('New offering').click();
+  await button('New capability').click();
   await page.getByLabel('First sync and drift policy').selectOption('Continuous');
   await field('Output name').fill('private_ip');
   await button('Add output').click();
@@ -106,7 +106,7 @@ try {
   await button('New Golden Path').click();
   await field('ID').fill('web-server');
   await field('Title').fill('Web server on EC2');
-  await button('Add offerings').click();
+  await button('Add capabilities').click();
   for (const id of ['vpc', 'ec2', 'nginx']) await button('Select ' + id + '@v1').click();
   await button('Add selected (3)').click();
   await bind('cidr').waitFor();

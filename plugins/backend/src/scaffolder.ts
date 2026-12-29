@@ -1,3 +1,9 @@
+import { tracked } from './requests';
+type Send = (
+  c: BackstageCredentials,
+  b: unknown,
+) => Promise<{ id: string; replay?: boolean; stopped?: boolean }>;
+import { capture, templateDestination } from './proposals';
 import { checkedJson } from './offering';
 import { coreServices, createBackendModule } from '@backstage/backend-plugin-api';
 import {
@@ -13,9 +19,21 @@ import { proposeGolden } from './golden';
 import type { BackstageCredentials } from '@backstage/backend-plugin-api';
 import { allowed } from './index';
 
+export function trackingPath(baseUrl: string, id: string) {
+  permit(/^[a-zA-Z0-9_-]{1,128}$/.test(id));
+  const prefix = new URL(baseUrl).pathname.split('/').filter(Boolean);
+  return [...prefix, 'iacstack'].join('/') + '?proposal=' + id;
+}
+function receiptText(raw?: string) {
+  return raw
+    ? 'PR created / PR criado · ' + JSON.parse(raw).proof.createdAt
+    : 'No verified receipt. Check Git. / Sem comprovante verificado. Consulte o Git.';
+}
 export function goldenAction(
   resolve: (credentials: BackstageCredentials) => Promise<Access[] | Session>,
   repo: Repository,
+  baseUrl = 'http://localhost',
+  send?: Send,
 ) {
   return createTemplateAction({
     id: 'iacstack:golden',
@@ -23,16 +41,44 @@ export function goldenAction(
     schema: {
       input: (z) =>
         z
-          .object({ payload: z.string().max(49152), stamp: z.string().regex(/^[a-f0-9]{64}$/) })
+          .object({
+            confirmation: z.string().optional(),
+            payload: z.string().max(49152),
+            stamp: z.string().regex(/^[a-f0-9]{64}$/),
+          })
           .strict(),
-      output: { url: (z) => z.string(), expected: (z) => z.string() },
+      output: {
+        trackingPath: (z) => z.string(),
+        statusText: (z) => z.string(),
+        receipt: (z) => z.string().optional(),
+        url: (z) => z.string(),
+        expected: (z) => z.string(),
+      },
     },
     async handler(ctx) {
       try {
         permit(!ctx.isDryRun && ctx.templateInfo?.entityRef === 'template:default/iacstack-golden');
-        const principal = await resolve(await ctx.getInitiatorCredentials());
+        const credentials = await ctx.getInitiatorCredentials();
+        const principal = await resolve(credentials);
         const payload = checkedJson(ctx.input.payload);
-        const bound: Repository = (s) => repo(s, ctx);
+        const journal = !Array.isArray(principal) && tracked(principal, payload);
+        permit(journal === !!ctx.input.confirmation);
+        if (journal) {
+          permit(send);
+          const result = await send(credentials, {
+            op: 'reserve',
+            task: ctx.task.id,
+            ...ctx.input,
+          });
+          permit(result.id === ctx.input.confirmation && !result.replay);
+        }
+        const tracking = capture(
+          repo,
+          Array.isArray(principal) ? { access: principal, user: '' } : principal,
+          payload,
+          ctx.task.id,
+        );
+        const bound: Repository = (s) => tracking.bound(s, ctx);
         const result =
           !Array.isArray(principal) &&
           payload &&
@@ -49,6 +95,12 @@ export function goldenAction(
                 bound,
               );
         permit('url' in result);
+        const receipt = tracking.receipt();
+        if (journal && receipt && send)
+          await send(credentials, { op: 'finish', task: ctx.task.id, ...ctx.input, receipt });
+        ctx.output('trackingPath', trackingPath(baseUrl, ctx.task.id));
+        ctx.output('statusText', receiptText(receipt));
+        if (receipt) ctx.output('receipt', receipt);
         ctx.output('url', result.url);
         ctx.output('expected', result.expected);
       } catch {
@@ -67,12 +119,13 @@ export default createBackendModule({
     env.registerInit({
       deps: {
         config: coreServices.rootConfig,
+        discovery: coreServices.discovery,
         auth: coreServices.auth,
         policy: coreServices.permissions,
         userInfo: coreServices.userInfo,
         actions: scaffolderActionsExtensionPoint,
       },
-      async init({ config, auth, policy, userInfo, actions }) {
+      async init({ discovery, config, auth, policy, userInfo, actions }) {
         const configAccess = readSettings(config);
         const repo = repository(config);
         async function resolve(credentials: BackstageCredentials) {
@@ -91,8 +144,76 @@ export default createBackendModule({
             verifiedOwnership(configAccess, user, info),
           );
         }
+        const baseUrl = config.getOptionalString('app.baseUrl') ?? 'http://localhost';
+        const send: Send = async (credentials, b) => {
+          const { token } = await auth.getPluginRequestToken({
+            onBehalfOf: credentials,
+            targetPluginId: 'iacstack',
+          });
+          const response = await fetch(
+            (await discovery.getBaseUrl('iacstack')) + '/v1/internal/requests',
+            {
+              method: 'POST',
+              redirect: 'error',
+              headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+              body: JSON.stringify(b),
+              signal: AbortSignal.timeout(120000),
+            },
+          );
+          permit(response.ok);
+          return response.json();
+        };
+        if (
+          configAccess.catalogs.some((c) =>
+            c.destinations.some((d) => d.delivery === 'kubernetesIntent'),
+          )
+        )
+          actions.addActions(
+            createTemplateAction({
+              id: 'iacstack:intent',
+              schema: {
+                input: (z) =>
+                  z
+                    .object({
+                      payload: z.string().max(49152),
+                      stamp: z.string().regex(/^[a-f0-9]{64}$/),
+                      confirmation: z.string().uuid(),
+                    })
+                    .strict(),
+                output: { trackingPath: (z) => z.string() },
+              },
+              async handler(ctx) {
+                try {
+                  permit(
+                    !ctx.isDryRun &&
+                      ctx.templateInfo?.entityRef === 'template:default/iacstack-intent',
+                  );
+                  const credentials = await ctx.getInitiatorCredentials();
+                  const p = await resolve(credentials);
+                  permit(tracked(p, checkedJson(ctx.input.payload)));
+                  const result = await send(credentials, {
+                    op: 'create',
+                    task: ctx.task.id,
+                    ...ctx.input,
+                  });
+                  permit(result.id === ctx.input.confirmation);
+                  ctx.output(
+                    'trackingPath',
+                    trackingPath(baseUrl, ctx.task.id).split('?')[0] +
+                      '?area=myRequests&request=' +
+                      result.id,
+                  );
+                  permit(!result.stopped);
+                } catch {
+                  throw Error(
+                    'Check My Requests before any further action. / Consulte Minhas solicitações antes de prosseguir.',
+                  );
+                }
+              },
+            }),
+          );
         actions.addActions(
-          goldenAction(resolve, repo),
+          goldenAction(resolve, repo, baseUrl, send),
           createTemplateAction({
             id: 'iacstack:propose',
             description: 'Open a governed IaC Stack pull request',
@@ -105,7 +226,13 @@ export default createBackendModule({
                     size: z.enum(['small', 'medium']),
                   })
                   .strict(),
-              output: { url: (z) => z.string(), expected: (z) => z.string() },
+              output: {
+                receipt: (z) => z.string().optional(),
+                trackingPath: (z) => z.string(),
+                statusText: (z) => z.string(),
+                url: (z) => z.string(),
+                expected: (z) => z.string(),
+              },
             },
             async handler(ctx) {
               try {
@@ -116,21 +243,20 @@ export default createBackendModule({
                 );
                 permit(product);
                 const params = order.parse(ctx.input);
-                const destinations = (await resolve(credentials)).access.filter(
-                  (a) =>
-                    a.allowed('template') &&
-                    a.scope.environment === params.environment &&
-                    a.scope.catalog?.templates.includes(product),
-                );
-                permit(destinations.length === 1);
-                const c = await client(destinations[0]);
+                const principal = await resolve(credentials);
+                const c = await client(templateDestination(principal, product, params.environment));
+                const tracking = capture(repo, principal, params, ctx.task.id, product);
                 const result = await propose(
                   c,
                   product,
                   params,
                   ctx.task.id,
-                  await repo(c.scope, ctx),
+                  await tracking.bound(c.scope, ctx),
                 );
+                const receipt = tracking.receipt();
+                ctx.output('trackingPath', trackingPath(baseUrl, ctx.task.id));
+                ctx.output('statusText', receiptText(receipt));
+                if (receipt) ctx.output('receipt', receipt);
                 ctx.output('url', result.url);
                 ctx.output('expected', result.expected);
               } catch {

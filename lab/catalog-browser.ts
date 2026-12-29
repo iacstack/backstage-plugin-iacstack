@@ -63,7 +63,7 @@ export async function inspectCatalog(page: Page, role: 'design' | 'consume') {
   try {
     await page.getByLabel('Search stacks').waitFor();
     await button(role === 'design' ? 'Golden Path Studio' : 'Infrastructure Catalog').click();
-    const q = page.getByLabel('Search offerings');
+    const q = page.getByLabel('Search capabilities');
     await q.fill('linux web server');
     if (role === 'design') {
       await button('Edit linux-web-server@v1').click();
@@ -71,7 +71,7 @@ export async function inspectCatalog(page: Page, role: 'design' | 'consume') {
     } else {
       await button('Request linux-web-server@v1').click();
       await page.getByText('Request infrastructure', { exact: true }).waitFor();
-      assert.equal(await button('New offering').count(), 0);
+      assert.equal(await button('New capability').count(), 0);
     }
     await page.getByLabel('Service name').fill('payment-lab');
     await page.getByLabel('shared.hostname', { exact: true }).fill('payment-edge');

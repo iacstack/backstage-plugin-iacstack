@@ -1,3 +1,7 @@
+import { readFileSync } from 'node:fs';
+const compositionResources: { name: string; kind: string; namespaced: boolean }[] = JSON.parse(
+  readFileSync('conformance/controller/0.8.5/3234ab1/contract.json', 'utf8'),
+).resources;
 import { createHash } from 'node:crypto';
 import {
   access,
@@ -241,13 +245,20 @@ export function reader(
           },
           status: { observedGeneration: 1, replicas: 1, updatedReplicas: 1, readyReplicas: 1 },
         };
-      if (path === '/apis/iacstack.io/v1alpha1')
+      if (path === '/apis/iacstack.io/v1alpha1' || path === '/apis/iacstack.io/v1beta1')
         return {
-          groupVersion: 'iacstack.io/v1alpha1',
-          resources: [
-            ...Object.values(resources).map((name) => ({ name })),
-            { name: retryResource, kind: retryKind, namespaced: true, verbs: ['get', 'create'] },
-          ],
+          groupVersion: path.slice('/apis/'.length),
+          resources: ['v0.8.5', 'v0.8.7'].includes(c.scope.deployment.version)
+            ? compositionResources.map((r) => ({ ...r, verbs: ['get', 'create'] }))
+            : [
+                ...Object.values(resources).map((name) => ({ name })),
+                {
+                  name: retryResource,
+                  kind: retryKind,
+                  namespaced: true,
+                  verbs: ['get', 'create'],
+                },
+              ],
         };
       const root = '/apis/argoproj.io/v1alpha1/namespaces/ops/workflows';
       if (path.startsWith(root + '?')) return { metadata: {}, items: runs };

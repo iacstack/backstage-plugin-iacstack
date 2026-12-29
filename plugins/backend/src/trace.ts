@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { parseDocument } from 'yaml';
 import { z } from 'zod';
 import { Client, permit } from './access';
-import { Stack, stackSchema, requireThat, label } from './contract';
+import { Stack, stackReader, requireThat, label } from './contract';
 import { workflow } from './evidence';
 import type { Repository } from './scm';
 import { ref, checkKeys } from './offering';
@@ -45,6 +45,7 @@ export async function trace(
   s: Stack,
   rawSpec: unknown,
   repo: Repository,
+  manifestRoot = 'infra',
 ): Promise<Trace> {
   permit(c.allowed('detail') && c.allowed('requests') && c.grant.provenance);
   const { links, catalog: g } = c.scope;
@@ -71,9 +72,9 @@ export async function trace(
   if (!['github', 'gitlab'].includes(g.provider ?? 'github')) return out;
   const root = 'https://' + (g.host ?? 'github.com') + '/' + g.owner + '/' + g.repository;
   const gl = g.provider === 'gitlab';
-  const directory = 'infra/' + c.scope.cluster + '/' + s.metadata.namespace;
+  const directory = manifestRoot + '/' + c.scope.cluster + '/' + s.metadata.namespace;
   try {
-    const scm = await repo(c.scope);
+    const scm = await repo({ ...c.scope, root: manifestRoot });
     if (!scm.manifest) return out;
     const raw = await scm.manifest(s.metadata.name, revision);
     requireThat(Buffer.byteLength(raw) <= 32768);
@@ -86,7 +87,7 @@ export async function trace(
     requireThat(!doc.errors.length && !doc.warnings.length);
     const file = doc.toJS({ maxAliasCount: 0 });
     checkKeys(file);
-    const parsed = stackSchema.parse({
+    const parsed = stackReader(c.scope.deployment.version).parse({
       ...file,
       metadata: { ...file.metadata, uid: 'git', generation: 1, resourceVersion: 'git' },
     });

@@ -1,0 +1,12 @@
+{
+  "status": "proposed",
+  "source": "https://github.com/iacstack/iac-stack-controller/blob/876fa5e18e02ad53f2ce9986d5f65f6b1c0dd742/docs/product-roadmap.md",
+  "runtimeDigest": null,
+  "storage": null,
+  "conversion": null,
+  "served": ["v1alpha1", "v1beta1"],
+  "aliasVariants": [["v1beta1"], ["v1alpha1", "v1beta1"]],
+  "rootVariants": ["omitted", "."],
+  "profiles": ["legacy", "argo", "tekton"],
+  "registered": ["IaCStack", "IaCStackReconcileRequest", "IaCStackRunRequest", "IaCStackApproval", "IaCStackClaim", "IaCStackRetryRequest", "IaCStackCheckRequest"]
+}

@@ -166,18 +166,25 @@ function outputChoices(
     prop.maximum !== undefined
   )
     return [];
-  return stacks.slice(0, stacks.indexOf(node)).flatMap((n) => {
-    const producer = modules[moduleKey(n.offering)];
-    if (
-      !node.dependsOn.includes(n.name) ||
-      !producer.wireProfile ||
-      producer.reconciliation?.mode !== 'Continuous'
-    )
-      return [];
-    return Object.entries(producer.outputs ?? {})
-      .filter(([, o]) => o.type === prop.type)
-      .map(([name]) => ({ stack: n.name, name }));
-  });
+  return stacks
+    .slice(0, stacks.indexOf(node))
+    .flatMap((n) => {
+      const producer = modules[moduleKey(n.offering)];
+      if (
+        !node.dependsOn.includes(n.name) ||
+        !producer.wireProfile ||
+        producer.reconciliation?.mode !== 'Continuous'
+      )
+        return [];
+      return Object.entries(producer.outputs ?? {})
+        .filter(([, o]) => o.type === prop.type)
+        .map(([name]) => ({ stack: n.name, name }));
+    })
+    .sort(
+      (a, b) =>
+        Number(b.name === key) - Number(a.name === key) ||
+        outputID(a).localeCompare(outputID(b), 'en'),
+    );
 }
 function wouldCycle(stacks: Stack[], node: Stack, dependency: string) {
   const seen = new Set<string>();
@@ -388,7 +395,7 @@ function OrderForm({
             name={id}
             prop={p}
             required={required}
-            invalid={invalid}
+            invalid={invalid || (required && v === undefined)}
             value={values[id]}
             write={(v) => {
               const next = { ...values };
@@ -439,7 +446,8 @@ function OrderForm({
           <b>{service}</b>{' '}
           {destination && (
             <span className="of-version">
-              {destination.id} · {destination.cluster}/{destination.namespace}
+              {destination.id} · {destination.cluster}/{destination.namespace}{' '}
+              {destination.delivery === 'kubernetesIntent' ? '· Kubernetes' : ''}
             </span>
           )}
         </div>
@@ -485,7 +493,8 @@ function OrderForm({
                 <option value="">{t('Choose a destination…')}</option>
                 {destinations.map((d) => (
                   <option key={d.id} value={d.id}>
-                    {d.id} · {d.cluster}/{d.namespace}
+                    {d.id} · {d.cluster}/{d.namespace} ·{' '}
+                    {d.delivery === 'kubernetesIntent' ? 'Kubernetes' : 'Git'}
                   </option>
                 ))}
               </select>
@@ -495,7 +504,8 @@ function OrderForm({
             <div className="of-value">
               <span>{t('Destination')}</span>
               <strong>
-                {destination.id} · {destination.cluster}/{destination.namespace}
+                {destination.id} · {destination.cluster}/{destination.namespace}{' '}
+                {destination.delivery === 'kubernetesIntent' ? '· Kubernetes' : ''}
               </strong>
             </div>
           )}
@@ -578,18 +588,26 @@ function OrderForm({
           guided={{
             controls: inputs,
             outline,
-            target: destination && (
-              <dl className="of-target">
-                <dt>{t('Repository')}</dt>
-                <dd>{destination.repository}</dd>
-                <dt>{t('Target branch')}</dt>
-                <dd>{destination.branch}</dd>
-                <dt>{t('Directory')}</dt>
-                <dd>
-                  {destination.root}/{destination.cluster}/{destination.namespace}
-                </dd>
-              </dl>
-            ),
+            target:
+              destination?.delivery === 'kubernetesIntent' ? (
+                <p>
+                  {destination.id} · {destination.cluster}/{destination.namespace}{' '}
+                  {destination.delivery === 'kubernetesIntent' ? '· Kubernetes' : ''}
+                </p>
+              ) : (
+                destination && (
+                  <dl className="of-target">
+                    <dt>{t('Repository')}</dt>
+                    <dd>{destination.repository}</dd>
+                    <dt>{t('Target branch')}</dt>
+                    <dd>{destination.branch}</dd>
+                    <dt>{t('Directory')}</dt>
+                    <dd>
+                      {destination.root}/{destination.cluster}/{destination.namespace}
+                    </dd>
+                  </dl>
+                )
+              ),
           }}
         />
       )}
@@ -1274,6 +1292,9 @@ function Designer({
                       <div className="of-binding" key={k}>
                         <strong>
                           {k} <small>{p.type}</small>
+                          {choices.length > 1 && (
+                            <small>{t('Same type. Confirm the intended source.')}</small>
+                          )}
                         </strong>
 
                         <select
@@ -1326,6 +1347,7 @@ function Designer({
                               {choices.map((o) => (
                                 <option key={outputID(o)} value={'output:' + outputID(o)}>
                                   {t('Output ·')} {outputID(o)}
+                                  {o.name === k ? ' · ' + t('Name and type match') : ''}
                                 </option>
                               ))}
                             </optgroup>
@@ -1479,7 +1501,8 @@ function Picker({
     ...(adding ? { kind: 'Offering' } : {}),
     ...(uses ? { uses: uses.digest, kind: 'GoldenPath' } : {}),
   });
-  const { data, error } = useRead<Page>(call, route(target) + 'search?' + params, 0);
+  const [revision, refresh] = useState(0);
+  const { data, error } = useRead<Page>(call, route(target) + 'search?' + params, revision);
   // Keep the paging controls focusable while the new page is loading.
   const canGoBack = !!data && page > 1;
   const canGoForward = !!data && page * data.size < data.total;
@@ -1523,6 +1546,19 @@ function Picker({
             }}
           />
         </label>
+        {'catalog' in target && (
+          <button
+            type="button"
+            onClick={() => {
+              select(undefined);
+              pick([]);
+              facets.current = {};
+              refresh((n) => n + 1);
+            }}
+          >
+            {t('Refresh catalog')}
+          </button>
+        )}
         <button aria-expanded={expanded} onClick={() => expand(!expanded)}>
           <SlidersHorizontal /> {t('Filters')}{' '}
           {Object.keys(filters).filter((k) => k !== 'sort').length || ''}
@@ -1659,11 +1695,13 @@ function Picker({
       )}
       {data?.total === 0 && (
         <p>
-          {uses && !text && !Object.keys(filters).some((k) => k !== 'sort')
-            ? t(
-                'No compatible Golden Path is available for this version. Contact the platform team.',
-              )
-            : t('No matching items. Try another search or clear the filters.')}
+          {edit && !adding && !text && Object.keys(filters).length === 0
+            ? t('Create your first offering with New offering.')
+            : uses && !text && !Object.keys(filters).some((k) => k !== 'sort')
+              ? t(
+                  'No compatible Golden Path is available for this version. Contact the platform team.',
+                )
+              : t('No matching items. Try another search or clear the filters.')}
         </p>
       )}
       {(['GoldenPath', 'Offering'] as const).map((kind) => {
@@ -1750,13 +1788,15 @@ export function CentralCatalog({ catalogs, call }: { catalogs: Library[]; call: 
             <select value={catalog?.id ?? ''} onChange={(e) => select(e.target.value)}>
               <option value="">{t('Choose a catalog…')}</option>
               {catalogs.map((c) => (
-                <option key={c.id}>{c.id}</option>
+                <option key={c.id} value={c.id}>
+                  {c.catalogName ?? c.id} {c.owner}
+                </option>
               ))}
             </select>
           </label>
         ) : (
           <strong>
-            {t('Catalog ·')} {catalog?.id}
+            {t('Catalog ·')} {catalog?.catalogName ?? catalog?.id} {catalog?.owner}
           </strong>
         )}
         {catalog?.repository && (

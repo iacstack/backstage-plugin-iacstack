@@ -38,15 +38,19 @@ export const areaNames = {
   studio: 'Golden Path Studio',
   catalog: 'Infrastructure Catalog',
   review: 'Change Review',
+  myRequests: 'My Requests',
 } as const;
 export type Area = keyof typeof areaNames;
 export type Library = {
+  owner?: string;
+  catalogName?: string;
   id: string;
   mode: 'design' | 'consume';
   repository?: string;
   branch?: string;
   contextKeys?: string[];
   destinations?: {
+    delivery?: string;
     id: string;
     cluster: string;
     namespace: string;

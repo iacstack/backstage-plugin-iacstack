@@ -1,0 +1,440 @@
+import type { DatabaseService } from '@backstage/backend-plugin-api';
+import { parse } from 'yaml';
+import { randomUUID } from 'node:crypto';
+import { z } from 'zod';
+import { hash, requireThat } from './contract';
+import { permit, valid } from './access';
+import type { Session, LibraryAccess } from './libraries';
+import { sha256, type Reference } from './offering';
+import type { Evidence } from './proposals';
+
+type DB = Awaited<ReturnType<DatabaseService['getClient']>>;
+const records = 'iacstack_orders',
+  children = 'iacstack_children',
+  events = 'iacstack_events',
+  tickets = 'iacstack_confirmations';
+const now = () => new Date().toISOString();
+const migration = '001_request_receipts';
+export const journalSettings = z
+  .object({
+    tenant: z.string().regex(/^[a-z0-9-]{1,63}$/),
+    retentionDays: z.number().int().min(1).max(3650).default(90),
+    replayDays: z.number().int().min(1).max(3650),
+    writesEnabled: z.boolean(),
+  })
+  .strict();
+export type JournalConfig = z.infer<typeof journalSettings>;
+export async function openStore(service: DatabaseService, config: JournalConfig) {
+  const db = await service.getClient();
+  if (!service.migrations?.skip)
+    await db.migrate.latest({
+      tableName: 'iacstack_migrations',
+      migrationSource: {
+        getMigrations: async () => [migration],
+        getMigrationName: () => migration,
+        getMigration: async () => ({
+          up: async (tx: DB) => {
+            await tx.schema.createTable(tickets, (t) => {
+              t.string('id').primary();
+              t.string('binding').notNullable();
+              t.string('expires').notNullable();
+            });
+            await tx.schema.createTable(records, (t) => {
+              t.string('id').primary();
+              for (const k of [
+                'tenant',
+                'actor',
+                'owner',
+                'boundary',
+                'destination',
+                'mode',
+                'catalog',
+                'item',
+                'version',
+                'digest',
+                'created',
+                'changed',
+                'status',
+                'stamp',
+                'task',
+                'source',
+              ])
+                t.string(k).notNullable();
+              t.string('closed');
+              t.text('proof');
+              t.unique(['tenant', 'task']);
+              t.index(['tenant', 'boundary', 'created', 'id']);
+            });
+            await tx.schema.createTable(children, (t) => {
+              t.string('request').notNullable();
+              t.string('name').notNullable();
+              t.text('dependencies').notNullable();
+              t.string('reservation').unique().notNullable();
+              t.string('digest').notNullable();
+              t.string('status').notNullable();
+              t.string('uid');
+              t.integer('generation');
+              t.primary(['request', 'name']);
+            });
+            await tx.schema.createTable(events, (t) => {
+              t.increments('seq');
+              t.string('request').index();
+              t.string('name');
+              t.string('status');
+              t.string('at');
+              t.string('evidence');
+            });
+          },
+          down: async () => {
+            throw Error('Preserve request history');
+          },
+        }),
+      },
+    });
+  for (const table of [tickets, records, children, events])
+    requireThat(await db.schema.hasTable(table), 503, 'MigrationRequired');
+  requireThat(
+    (await db.schema.hasTable('iacstack_migrations')) &&
+      (await db('iacstack_migrations').where({ name: migration }).first()),
+    503,
+    'MigrationRequired',
+  );
+  return new RequestStore(db, config);
+}
+type Channel = 'git' | 'kubernetesIntent';
+export type Envelope = {
+  actor: string;
+  owner: string;
+  boundary: string;
+  destination: string;
+  mode: Channel;
+  catalog: string;
+  item: string;
+  version: string;
+  digest: string;
+  stamp: string;
+  source: string;
+};
+type Row = Envelope & {
+  id: string;
+  status: string;
+  task: string;
+  created: string;
+  changed: string;
+  proof?: string;
+};
+type Child = {
+  dependencies: string;
+  name: string;
+  status: string;
+  uid?: string;
+  generation?: number;
+  digest: string;
+};
+export function boundary(a: LibraryAccess, id: string) {
+  const d = a.config.destinations.find((x) => x.id === id);
+  permit(d && a.grant.destinations.includes(id) && a.grant.history);
+  return hash([
+    a.config.id,
+    a.grant.id,
+    a.grant.subject,
+    a.grant.history.groupUid,
+    d.id,
+    d.cluster,
+    d.namespace,
+    d.delivery ?? 'git',
+    d.host,
+    d.owner,
+    d.repository,
+    d.branch,
+    d.root,
+  ]);
+}
+export function envelope(
+  a: LibraryAccess,
+  id: string,
+  ref: Reference,
+  stamp: string,
+  source: string,
+): Envelope {
+  const d = a.config.destinations.find((x) => x.id === id);
+  permit(d && a.grant.history?.own);
+  return {
+    actor: a.user,
+    owner: a.grant.subject,
+    boundary: boundary(a, id),
+    destination: id,
+    mode: d.delivery ?? 'git',
+    catalog: a.config.id,
+    item: ref.kind + '/' + ref.id,
+    version: ref.version,
+    digest: ref.digest,
+    stamp,
+    source,
+  };
+}
+function grants(p: Session) {
+  return (p.historyLibraries ?? p.libraries ?? [])
+    .flatMap((a) =>
+      a.grant.history
+        ? a.grant.destinations.map((id) => ({
+            id: boundary(a, id),
+            owner: a.grant.subject,
+            own: !!(a.grant.history?.own && p.verbs?.has('requests.readOwn')),
+            group: !!(
+              a.grant.history?.group &&
+              p.verbs?.has('requests.readGroup') &&
+              a.grant.subject.startsWith('group:')
+            ),
+          }))
+        : [],
+    )
+    .filter((g) => g.own || g.group);
+}
+export const hasHistory = (p: Session) => grants(p).length > 0;
+const filters = z
+  .object({
+    group: z.string().max(128).optional(),
+    destination: z.string().max(63).optional(),
+    mode: z.enum(['git', 'kubernetesIntent']).optional(),
+    item: z.string().max(80).optional(),
+    status: z.string().max(40).optional(),
+    since: z.iso.datetime().optional(),
+    until: z.iso.datetime().optional(),
+    cursor: z.string().max(512).optional(),
+    limit: z.coerce.number().int().min(1).max(100).default(25),
+  })
+  .strict();
+
+export class RequestStore {
+  constructor(
+    private db: DB,
+    readonly config: JournalConfig,
+  ) {}
+  async independent(actor: string, cluster: string, namespace: string, name: string) {
+    const reservation = hash([hash([cluster, namespace]), name]);
+    const prior = await this.db(children)
+      .join(records, records + '.id', children + '.request')
+      .where({ reservation, actor, tenant: this.config.tenant })
+      .first();
+    permit(!prior);
+  }
+  async issue(entry: Envelope) {
+    permit(this.config.writesEnabled);
+    const id = randomUUID();
+    await this.db(tickets).insert({
+      id,
+      binding: hash([this.config.tenant, entry]),
+      expires: new Date(Date.now() + 900000).toISOString(),
+    });
+    return id;
+  }
+  async reserve(
+    entry: Envelope,
+    id: string,
+    task: string,
+    files: { name: string; content: string }[],
+    physical: string,
+  ) {
+    permit(this.config.writesEnabled && /^[a-zA-Z0-9_-]{1,128}$/.test(task));
+    const tenant = this.config.tenant,
+      created = now();
+    const ticket = await this.db(tickets).where({ id }).first();
+    requireThat(ticket && ticket.binding === hash([tenant, entry]) && ticket.expires > created);
+    const existing = () =>
+      this.db(records)
+        .where({ id, tenant, actor: entry.actor, boundary: entry.boundary, stamp: entry.stamp })
+        .first();
+    try {
+      await this.db.transaction(async (tx) => {
+        await tx(records).insert({
+          ...entry,
+          tenant,
+          id,
+          task,
+          status: 'received',
+          created,
+          changed: created,
+        });
+        await tx(children).insert(
+          files.map((f) => ({
+            request: id,
+            name: f.name,
+            digest: sha256(f.content),
+            dependencies: JSON.stringify(
+              (parse(f.content).spec.dependsOn ?? []).map((d: { name: string }) => d.name),
+            ),
+            status: 'unsent',
+            reservation: hash([physical, f.name]),
+          })),
+        );
+        await tx(events).insert({ request: id, status: 'received', at: created });
+      });
+    } catch (e) {
+      if (await existing()) return false;
+      if (
+        [
+          'ERR_SQLITE_ERROR',
+          '23505',
+          'SQLITE_CONSTRAINT_UNIQUE',
+          'SQLITE_CONSTRAINT_PRIMARYKEY',
+        ].includes((e as { code: string }).code)
+      )
+        requireThat(false);
+      throw e;
+    }
+    return true;
+  }
+  async record(
+    id: string,
+    status: string,
+    opts: {
+      name?: string;
+      uid?: string;
+      generation?: number;
+      proof?: Evidence;
+      expected?: string;
+      evidence?: string;
+      terminal?: boolean;
+    } = {},
+  ) {
+    const at = now();
+    await this.db.transaction(async (tx) => {
+      const res = await tx(records)
+        .where({
+          id,
+          tenant: this.config.tenant,
+          ...(!opts.name && opts.expected ? { status: opts.expected } : {}),
+        })
+        .update({
+          changed: at,
+          ...(!opts.name ? { status } : {}),
+          ...(opts.terminal ? { closed: at } : {}),
+          ...(opts.proof ? { proof: JSON.stringify(opts.proof) } : {}),
+        });
+      requireThat(res === 1);
+      if (opts.name)
+        requireThat(
+          (await tx(children)
+            .where({
+              request: id,
+              name: opts.name,
+              ...(opts.expected ? { status: opts.expected } : {}),
+            })
+            .update({
+              status,
+              ...(opts.uid ? { uid: opts.uid, generation: opts.generation } : {}),
+            })) === 1,
+        );
+      await tx(events).insert({
+        request: id,
+        status,
+        at,
+        name: opts.name ?? null,
+        evidence: opts.evidence ?? null,
+      });
+    });
+  }
+  async list(p: Session, raw: unknown) {
+    const { cursor, ...f } = filters.parse(raw),
+      rights = grants(p);
+    const ids = rights
+      .filter((g) => (f.group ? g.group && g.owner === f.group : g.own))
+      .map((g) => g.id);
+    permit(ids.length || (!f.group && rights.length));
+    const q = this.db(records).where({ tenant: this.config.tenant }).whereIn('boundary', ids);
+    if (!f.group) q.where({ actor: p.user });
+    for (const key of ['destination', 'mode', 'item', 'status'] as const)
+      if (f[key]) q.where(key, f[key]!);
+    if (f.since) q.where('created', '>=', f.since);
+    if (f.until) q.where('created', '<=', f.until);
+    const key = hash([p.user, this.config.tenant, rights, f]);
+    const count = await q.clone().count({ total: 'id' }).first();
+    if (cursor) {
+      const id = z.uuid().parse(cursor.slice(0, 36));
+      valid(hash([key, id]) === cursor.slice(36));
+      const last = await q.clone().where({ id }).first();
+      permit(last);
+      q.andWhere(function () {
+        this.where('created', '<', last.created).orWhere(function () {
+          this.where('created', last.created).andWhere('id', '<', id);
+        });
+      });
+    }
+    const rows = await q
+      .select(
+        'id',
+        'owner',
+        'item',
+        'version',
+        'destination',
+        'mode',
+        'created',
+        'changed',
+        'status',
+      )
+      .orderBy('created', 'desc')
+      .orderBy('id', 'desc')
+      .limit(f.limit + 1);
+    const items = rows.slice(0, f.limit),
+      last = items.at(-1)?.id;
+    const progress = await this.db(children)
+      .whereIn(
+        'request',
+        items.map((i) => i.id),
+      )
+      .select('request', 'name', 'status');
+    return {
+      items: items.map((i) => ({
+        ...i,
+        children: progress
+          .filter((n) => n.request === i.id)
+          .map((n) => ({ name: n.name, status: i.mode === 'git' ? i.status : n.status })),
+      })),
+      total: Number(count?.total ?? 0),
+      groups: [...new Set(rights.filter((g) => g.group).map((g) => g.owner))],
+      cursor: rows.length > f.limit ? last + hash([key, last]) : undefined,
+    };
+  }
+  async lookup(p: Session, id: string) {
+    const row: Row = await this.db(records).where({ tenant: this.config.tenant, id }).first();
+    requireThat(
+      row &&
+        grants(p).some(
+          (g) => g.id === row.boundary && ((g.own && row.actor === p.user) || g.group),
+        ),
+      404,
+      'NotFound',
+    );
+    const nodes: Child[] = await this.db(children)
+      .where({ request: id })
+      .select('name', 'status', 'uid', 'generation', 'digest', 'dependencies');
+    return { row, nodes };
+  }
+  async timeline(p: Session, id: string, before?: number) {
+    await this.lookup(p, id);
+    const query = this.db(events).where({ request: id });
+    // Leave the first page unbounded. A valid JS cursor may exceed PostgreSQL's
+    // integer column, so widen the bound parameter while keeping seq indexable.
+    if (before !== undefined) query.where('seq', '<', this.db.raw('cast(? as bigint)', [before]));
+    return query.select('seq', 'at', 'name', 'status').orderBy('seq', 'desc').limit(50);
+  }
+  // Call only from host maintenance, never a public mutation.
+  async purge() {
+    const cutoff = new Date(
+      Date.now() - 86400000 * Math.max(this.config.retentionDays, this.config.replayDays),
+    ).toISOString();
+    await this.db.transaction(async (tx) => {
+      const ids = (
+        await tx(records)
+          .where({ tenant: this.config.tenant })
+          .where('closed', '<', cutoff)
+          .limit(100)
+          .select('id')
+      ).map((r) => r.id);
+      for (const t of [events, children]) await tx(t).whereIn('request', ids).delete();
+      await tx(records).whereIn('id', ids).delete();
+      await tx(tickets).where('expires', '<', cutoff).delete();
+    });
+  }
+}

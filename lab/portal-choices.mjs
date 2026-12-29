@@ -95,7 +95,7 @@ export async function verifyPortal(browser) {
       contents: `
   import {createRoot} from 'react-dom/client';
   import {Portal} from './plugins/frontend/dist/Portal.js';
-  createRoot(document.getElementById('lab')).render(<Portal area={location.search.slice(1)} call={window.client}/>);
+  createRoot(document.getElementById('lab')).render(<Portal area={location.pathname.endsWith("/iacstack") ? "operations" : location.search.slice(1)} call={window.client}/>);
   `,
     },
     jsx: 'automatic',
@@ -110,7 +110,7 @@ export async function verifyPortal(browser) {
     r
       .request()
       .url()
-      .startsWith(origin + '?')
+      .startsWith(origin + '?') || r.request().url().startsWith(origin+'host/iacstack?proposal=')
       ? r.fulfill({
           contentType: 'text/html',
           body:
@@ -128,12 +128,14 @@ export async function verifyPortal(browser) {
   let actor = squad;
   let reviewed;
   let submissions = 0;
+  let fleetReads = 0;
   await page.exposeFunction('client', async (path, body) => {
     const url = new URL(path, origin);
     const params = Object.fromEntries(url.searchParams);
     const lib = actor.libraries[0];
     switch (url.pathname) {
       case '/fleet':
+        fleetReads++;
         return {
           groups: [],
           areas: actor === squad ? ['operations', 'catalog'] : ['operations', 'studio'],
@@ -148,6 +150,8 @@ export async function verifyPortal(browser) {
       case '/catalog/preview':
         reviewed = await libraryPreview(actor, body, repo);
         return reviewed;
+      case '/proposals/local-ack':
+        return {state:'merged',url:'https://github.com/example/infra/pull/15',commit:'e'.repeat(40),createdAt:'2026-12-28T17:05:09Z',observedAt:new Date().toISOString(),mergedAt:'2026-12-28T17:05:52Z'};
       case '/golden/task': {
         assert.equal(body.values.stamp, reviewed.stamp);
         const again = await libraryPreview(actor, JSON.parse(body.values.payload), repo);
@@ -190,7 +194,19 @@ export async function verifyPortal(browser) {
     await page.setViewportSize({ width: 1360, height: 800 });
   };
   await go('catalog');
-  await field('Language').selectOption('pt-BR');
+  for (const locale of ['en','pt-BR']) {
+    await page.locator('.ia-language select').selectOption(locale);
+    const theme=field(locale==='en'?'Appearance':'Aparência');
+    for (const choice of ['Light','Dark','Blue','Red']) {
+      await theme.selectOption(choice);
+      assert.equal(await page.locator('.ia-root').getAttribute('data-appearance'),choice);
+      assert.equal(await page.locator('body').getAttribute('data-appearance'),null);
+      await capture('theme-'+choice+'-'+locale);
+      await mobile('theme-'+choice+'-'+locale);
+    }
+    await button(locale==='en'?'Reset theme':'Redefinir tema').click();
+    assert.equal(await theme.inputValue(),'Blue');
+  }
   await button('Filtros').click();
   await mobile('filters');
   await button('Filtros').click();
@@ -247,7 +263,24 @@ export async function verifyPortal(browser) {
   page.once('dialog', (d) => (d.message().includes('revisão humana') ? d.accept() : d.dismiss()));
   await button('Enviar para revisão').click();
   await page.locator('a[href="/create/tasks/local-ack"]').waitFor();
+  await page.locator('.ia-proposal').getByText('Integrado',{exact:true}).waitFor();
+  assert.match(await page.locator('.ia-proposal').innerText(),/PR criado/);
+  assert.match(await page.locator('.ia-proposal').innerText(),/sem confirmação/);
+  await button('Atualizar estado do Git').click();
   assert.equal(submissions, 1);
+  const beforeTracking = fleetReads;
+  const {trackingPath} = await import('../plugins/backend/dist/scaffolder.js');
+  for (const template of ['golden','instance','environment']) {
+    const output = parse(readFileSync('examples/'+template+'.yaml','utf8')).spec.output;
+    const link = output.links[0].url.replace('${{ steps.propose.output.trackingPath }}',trackingPath(origin+'host','local-ack'));
+    await page.goto(new URL(link,origin).href);
+    await page.addScriptTag({content:bundle.outputFiles[0].text});
+    await page.locator('.ia-proposal').getByText('Integrado',{exact:true}).waitFor();
+    assert.match(await page.locator('.ia-proposal').innerText(),/sem confirmação/);
+  }
+  assert.equal(fleetReads,beforeTracking);
+  assert.equal(submissions,1);
+  console.log('PASS D01 three mounted template links, no fleet read or resubmission');
   await go('studio');
   await button('Editar web-server@v1').click();
   await page.locator('.of-graph>svg path').nth(4).waitFor();
@@ -255,7 +288,7 @@ export async function verifyPortal(browser) {
   await mobile('flow');
   await capture('flow-pt');
   await button('Voltar ao catálogo').click();
-  await button('Nova oferta').click();
+  await button('Nova capacidade').click();
   await field('Nome do campo').fill('service_plan');
   await button('Adicionar entrada').click();
   await field('Limitar a uma lista de opções').check();

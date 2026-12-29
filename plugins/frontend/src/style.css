@@ -362,9 +362,9 @@
   outline-offset: 2px;
 }
 .ia-root button.primary {
-  background: #004fec;
+  background: var(--action, #004fec);
   color: white;
-  border-color: #004fec;
+  border-color: var(--action, #004fec);
 }
 .ia-root a {
   color: var(--blue);
@@ -1868,4 +1868,72 @@
   .ia-root .of-graph button {
     width: clamp(200px, 80cqw, 270px);
   }
+}
+
+.ia-root .ia-preferences {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-width: 100%;
+}
+.ia-root .ia-preferences :is(button, select) {
+  font-size: 13px;
+  max-width: 100%;
+  padding: 5px 8px;
+}
+.ia-root.ia-root[data-appearance='Light'],
+.ia-root.ia-root[data-appearance='Red'] {
+  color-scheme: light;
+}
+.ia-root.ia-root[data-appearance='Dark'] {
+  color-scheme: dark;
+  --blue: #e2e8f0;
+  --action: #34465e;
+  --tint: #293747;
+}
+.ia-root[data-appearance='Light'] {
+  --blue: #334155;
+  --action: #334155;
+  --tint: #eef2f6;
+  background: #fff;
+}
+.ia-root[data-appearance='Red'] {
+  --blue: #b50b27;
+  --action: #b50b27;
+  --tint: #fff0f2;
+}
+.ia-root .ia-proposal {
+  overflow-wrap: anywhere;
+  border-inline-start: 3px solid var(--blue);
+  padding-inline: 12px;
+}
+.ia-root .ia-proposal p {
+  margin-block: 6px;
+}
+.ia-root :is(a, summary):focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 3px;
+}
+
+.ia-root .ia-requests {
+  overflow-wrap: anywhere;
+}
+.ia-root .ia-requests button {
+  max-width: 100%;
+  white-space: normal;
+  text-align: start;
+  height: auto;
+  flex-wrap: wrap;
+  padding-block: 0.65rem;
+}
+.ia-root .ia-requests label {
+  display: grid;
+  gap: 0.3rem;
+  min-width: 0;
+  max-width: 100%;
+}
+.ia-root .ia-requests :is(input, select) {
+  min-width: 0;
+  max-width: 100%;
 }

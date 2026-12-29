@@ -58,7 +58,7 @@ function principal(name: string, without?: Verb) {
   )[0];
 }
 test('area menu and API use effective permissions per scope, never ownership', () => {
-  assert.deepEqual(Object.keys(areaNames), areas);
+  assert.deepEqual(Object.keys(areaNames), [...areas, 'myRequests']);
   for (const [name, area] of Object.entries({
     operator: '',
     designer: 'studio',

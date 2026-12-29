@@ -1,5 +1,7 @@
 # Install in an existing Backstage app
 
+**Plugin v0.4.0.** Read the [release notes](release-0.4.0.md) and [request journal setup](requests.md). Verify host peer compatibility and audit the resolved router before installation. Backstage frontend-defaults 0.5.9 requires React Router DOM 6, while [GHSA-x8j4-g9rr-8j87](https://github.com/advisories/GHSA-x8j4-g9rr-8j87) requires React Router 7.18.3 or later. Do not override peer checks or ship a vulnerable host.
+
 **Plugin v0.3.0.** Start with a matching package pair in an isolated host. The frontend uses Backstage navigation hooks. Audit the host router separately. Review the [release scope](release-0.3.0.md) and [central catalog migration](central-catalog.md#migration). For native composition use [Controller v0.8.5 and verified pins](golden-path-085.md) with the [native runtime matrix](design/catalog-v1alpha3.md). The v0.6.0 image below is only for the legacy lane.
 
 **Plugin v0.2.0.** Requires controller v0.6.0, matching CRDs, a pinned image, a compatible runner and an existing Backstage host using the new frontend and backend systems. Start in an isolated portal with the build instructions below. See the [qualification limits](release-0.2.0.md). The entity extension uses the Catalog React alpha entry point.
@@ -21,11 +23,11 @@ Pin the runner in each trusted WorkflowTemplate and verify its provenance and ex
 After the official release exists, download both archives and SHA256SUMS from its GitHub release. Check that the tag is published and the release is complete before installing.
 
 ```sh
-gh release download v0.3.0 --repo iacstack/backstage-plugin-iacstack --dir /tmp/plugins
+gh release download v0.4.0 --repo iacstack/backstage-plugin-iacstack --dir /tmp/plugins
 (cd /tmp/plugins && sha256sum --strict -c SHA256SUMS)
 ```
 
-Follow [the version and deployment limits](release-0.3.0.md) before registering the plugins. Keep the previous host build and configuration for rollback. Remove both plugin registrations, the module and grants to disable this version. Existing Git proposals and Kubernetes requests remain under their owners' control.
+Follow [the version and deployment limits](release-0.4.0.md) before registering the plugins. Keep the previous host build and configuration for rollback. Remove both plugin registrations, the module and grants to disable this version. Existing Git proposals and Kubernetes requests remain under their owners' control.
 
 ## Alternative build from the reviewed checkout
 
@@ -37,11 +39,11 @@ npm test
 npm pack --workspaces
 ```
 
-The two archives are named `iacstack-backstage-plugin-iacstack-0.3.0.tgz` and `iacstack-backstage-plugin-iacstack-backend-0.3.0.tgz`. Copy them into a private local folder accessible to the app's package manager. In the example below replace /tmp/plugins with the absolute path. Use React and React DOM from the host. The frontend no longer requires a direct React Router peer. The local Backstage fixture uses React 18.3.1 and React Router 7.18.8. Some Backstage packages still declare React Router 6 peers. Check the host's supported adapter, peer ranges and resolved versions before rollout. Installing this plugin does not patch the host. Verify all router copies against [GHSA-x8j4-g9rr-8j87](https://github.com/advisories/GHSA-x8j4-g9rr-8j87) and test entity navigation, query parameters and browser history in the target app.
+The two archives are named `iacstack-backstage-plugin-iacstack-0.4.0.tgz` and `iacstack-backstage-plugin-iacstack-backend-0.4.0.tgz`. Copy them into a private local folder accessible to the app's package manager. In the example below replace /tmp/plugins with the absolute path. Use React and React DOM from the host. The frontend no longer requires a direct React Router peer. The local Backstage fixture uses React 18.3.1 and React Router 7.18.8. Some Backstage packages still declare React Router 6 peers. Check the host's supported adapter, peer ranges and resolved versions before rollout. Installing this plugin does not patch the host. Verify all router copies against [GHSA-x8j4-g9rr-8j87](https://github.com/advisories/GHSA-x8j4-g9rr-8j87) and test entity navigation, query parameters and browser history in the target app.
 
 ```sh
-yarn --cwd packages/app add file:/tmp/plugins/iacstack-backstage-plugin-iacstack-0.3.0.tgz
-yarn --cwd packages/backend add file:/tmp/plugins/iacstack-backstage-plugin-iacstack-backend-0.3.0.tgz
+yarn --cwd packages/app add file:/tmp/plugins/iacstack-backstage-plugin-iacstack-0.4.0.tgz
+yarn --cwd packages/backend add file:/tmp/plugins/iacstack-backstage-plugin-iacstack-backend-0.4.0.tgz
 ```
 
 Register the default frontend export once. If your app discovers installed plugins automatically, verify the page is already present before adding it explicitly. Keep the existing Catalog and Scaffolder features.

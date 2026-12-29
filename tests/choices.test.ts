@@ -145,3 +145,17 @@ test('standalone and Golden Path choices are enforced by the native renderer wit
     await assert.rejects(fixture(false).preview(composed, {}));
   }
 });
+
+import { copy, vocabulary } from '../plugins/frontend/src/language';
+test('F01/F02 localize configured singular and plural without rewriting wire identifiers', () => {
+  assert.equal(copy('pt-BR', 'New offering'), 'Nova capacidade');
+  assert.equal(copy('en', 'Offerings'), 'Capabilities');
+  const terms = {
+    en: { singular: 'Service', plural: 'Services' },
+    'pt-BR': { singular: 'Serviço', plural: 'Serviços' },
+  };
+  assert.equal(copy('en', 'Offering', terms), 'Service');
+  assert.equal(copy('pt-BR', 'Offerings', terms), 'Serviços');
+  assert.equal(copy('pt-BR', 'offerings/example/v1.yaml', terms), 'offerings/example/v1.yaml');
+  assert.equal(vocabulary('en', { en: { singular: '<b>', plural: 'bad' } }).plural, 'Capabilities');
+});

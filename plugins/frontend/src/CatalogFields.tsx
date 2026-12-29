@@ -70,7 +70,13 @@ export function Input({
     <label>
       {label}
       {required ? ' *' : ''}
-      {invalid && <small role="alert">{t('Check the allowed value and limits.')}</small>}
+      {invalid && (
+        <small role="alert">
+          {required && value === undefined
+            ? t('A value is required.')
+            : t('Check the allowed value and limits.')}
+        </small>
+      )}
       {choices ? (
         <select
           aria-label={name}
