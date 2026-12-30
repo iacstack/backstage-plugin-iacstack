@@ -1,4 +1,4 @@
-import { isComposition, experimental } from './versions';
+import { supportsNativeBindings, matchesRuntimePins } from './versions';
 import { snapshot } from './snapshot';
 import { authorizedEntries } from './audience';
 import { z } from 'zod';
@@ -481,14 +481,16 @@ export function render(a: CatalogAccess, r: Resolution, params: Order) {
           a.library &&
             runtime &&
             pin &&
-            (runtime.version !== experimental.version ||
-              runtime.crds === experimental.crdsSHA256) &&
+            matchesRuntimePins(runtime, 'destination') &&
             runtime.offerings.includes(pin.digest) &&
             (!o.allowedOverrides || runtime.overrideOfferings?.includes(pin.digest)) &&
             runtime.engines.includes(o.source.engine),
         );
         if (o.outputs || hasRefs || o.executionData) {
-          permit(isComposition(runtime.version) && runtime.claimProtocol === 'ControllerClaimV1');
+          permit(
+            supportsNativeBindings(runtime.version) &&
+              runtime.claimProtocol === 'ControllerClaimV1',
+          );
         }
         if ('driftCheckMode' in o.reconciliation && o.reconciliation.driftCheckMode === 'ReadOnly')
           permit(runtime.checker);
@@ -647,6 +649,7 @@ async function previewChecked(
       : []),
     a.grant.user,
     g?.provider,
+    ...(g?.publishing ? [g.publishing] : []),
     ...(a.library
       ? [
           a.library.config.id,
