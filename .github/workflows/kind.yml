@@ -75,7 +75,9 @@ jobs:
       - name: Check official controller binding
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash scripts/check-controller-release.sh
+        run: |
+          bash scripts/check-controller-release.sh
+          node scripts/check-native-releases.mjs
       - run: |
           [[ "$IACSTACK_LAB_CONTROLLER" =~ ^ghcr\.io/iacstack/iacstack-controller@sha256:[a-f0-9]{64}$ ]]
           [[ "$IACSTACK_LAB_RUNNER" =~ ^ghcr\.io/iacstack/iacstack-runner-opentofu@sha256:[a-f0-9]{64}$ ]]

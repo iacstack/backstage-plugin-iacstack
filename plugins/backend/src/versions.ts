@@ -5,6 +5,16 @@ const common = {
   write: 'v1alpha1',
   claimProtocol: 'ControllerClaimV1',
   engines: Object.freeze(['argo', 'tekton'] as const),
+  // Reference workflows from the same source revision. Production integrations
+  // still require their own host attestations and per-target integration hashes.
+  examples: Object.freeze({
+    'examples/typed-inputs/argo.yaml':
+      'bfb9d6d7460de146a5f64f8acec19d67572d4caf139675d24c0170e9e88f291d',
+    'examples/typed-inputs/tekton.yaml':
+      '57e067fc22ee1291f74bfd03221dd0c2bcafbf2fd72789a2eaee1c92a582f970',
+    'examples/typed-inputs/values.yaml':
+      'c6439614ade24d1f845809bc80ab46eddd4293beb925fb0d077c976aa8738b39',
+  }),
   // Reader bundle, not the Controller release source. See conformance/lock.json.
   readers: Object.freeze({
     controller: '998e81bf152a6547951e86f1a42435c0e1dc8f71',
