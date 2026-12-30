@@ -42,6 +42,27 @@ yarn --cwd packages/backend add file:/tmp/plugins/iacstack-backstage-plugin-iacs
 - In Studio, inspect producer output and consumer input types and establish a direct dependency. Keep the published version immutable. Create and compare a new native version, simulate the squad inputs and submit it for independent review. Never rewrite existing consumers.
 - If rollout fails, stop new submissions, retain the journal and confirm open tasks with the platform team. Restore the matched host pair, module, templates and settings only after reconciling the backup window. Preserve a compatible reader for active requests. Never compensate by deleting resources or resending an order.
 
+## Host navigation and compatibility
+
+Register the default frontend export once. Keep the Catalog plugin and the existing Infrastructure tab. Backstage owns the page, history and application prefix. For example, a host under `/developer` can expose the page under `/developer/iacstack`. Copy the link rendered by the app. The plugin uses its root route, the existing `area`, `request` and `proposal` parameters, and the [public route bindings](design/rfc-frontend-host.md). No router, global theme change or new SCM provider is required from the plugin.
+
+| External route | Default host target | Parameters |
+| --- | --- | --- |
+| `iacstack.ongoingTask` | `scaffolder.ongoingTask` | `taskId` |
+| `iacstack.selectedTemplate` | `scaffolder.selectedTemplate` | `namespace`, `templateName` |
+
+Keep the defaults or use the host's normal `app.routes.bindings` for equivalent destinations. A missing route produces an explanation. Keep the receipt and check the binding before retrying navigation. Never resubmit a request to repair a link. After the local build, run `CHROME=/usr/bin/chromium node lab/navigation-browser.mjs` to exercise a prefixed app with simulated routes, browser history, missing bindings and a standalone proposal. This test uses the development lock.
+
+| Evaluated host | Result for 0.5.0 development |
+| --- | --- |
+| Backstage 1.57.0 | Below the frontend and Catalog API minimums. Router 7.18.8 conflicts with frontend-defaults 0.5.8. |
+| Backstage 1.58.0 | Blocked. React 18.3.1 and Router DOM 7.18.8 fail strict installation with frontend-defaults 0.5.9 even before adding the plugin. |
+| Other releases | Unverified. No production frontend profile is qualified yet. |
+
+Start with a clean official app outside the checkout. Preserve its manifest and lock. Repeat with the same pair of verified archives installed by file path. Use the host's package manager and a separate strict npm consumer with peer enforcement enabled. Compare all resolved copies, peer warnings, licenses, production and complete audits, including build tools. Run the app's build and consumer type checks without skipping library declarations. Start both services, check one registration per feature, test the Catalog tab, permissions, language, appearance, task links and navigation after refresh and upgrade.
+
+The package has no direct Router, Material UI or core-plugin-api dependency. It still reaches version-bridge through frontend-plugin-api and reaches core-plugin-api and Material UI 4 through Catalog React. Check the host and plugin paths separately. Recheck an official compatible update of the parent packages before installing. Do not bypass peers, suppress findings or reuse the 0.4.0 exception.
+
 ## Dependency and acceptance limits
 
 The development lock resolves React Router DOM 7.18.8. Both Backstage frontend-defaults 0.5.9 and core-plugin-api 1.13.1 declare a React Router DOM peer of ^6.30.2. The repository's existing legacy-peer-deps setting is limited to its development fixture. It does not establish a supported host. [GHSA-x8j4-g9rr-8j87](https://github.com/advisories/GHSA-x8j4-g9rr-8j87) requires a patched router. Hold rollout until the installation resolves supported, patched peers and passes host navigation tests. No previous waiver applies. The 0.5.10-next.1 and 1.13.2-next.0 peers still require ^6.30.2. Release 6.30.6 is within the advisory range. The relevant fix starts at 7.18.3. Keep the release blocked pending a patched, peer-compatible graph.

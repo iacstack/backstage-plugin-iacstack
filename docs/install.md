@@ -41,6 +41,8 @@ npm test
 npm pack --workspaces
 ```
 
+> For 0.5.0 development, follow the [host compatibility matrix and routing guide](backstage-050.md#host-navigation-and-compatibility). The archive names below belong to 0.4.0.
+
 The two archives are named `iacstack-backstage-plugin-iacstack-0.4.0.tgz` and `iacstack-backstage-plugin-iacstack-backend-0.4.0.tgz`. Copy them into a private local folder accessible to the app's package manager. In the example below replace /tmp/plugins with the absolute path. Use React and React DOM from the host. The frontend no longer requires a direct React Router peer. The local Backstage fixture uses React 18.3.1 and React Router 7.18.8. Some Backstage packages still declare React Router 6 peers. Check the host's supported adapter, peer ranges and resolved versions before rollout. Installing this plugin does not patch the host. Verify all router copies against [GHSA-x8j4-g9rr-8j87](https://github.com/advisories/GHSA-x8j4-g9rr-8j87) and test entity navigation, query parameters and browser history in the target app.
 
 ```sh

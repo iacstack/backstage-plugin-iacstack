@@ -35,6 +35,14 @@ Use apenas o par com digests conferidos de uma compilação autorizada. O [guia 
 
 A instalação continua bloqueada até resolver os peers do React Router em um host compatível e corrigido. Consulte os [alertas de dependências](backstage-050.md#dependency-and-acceptance-limits). O resultado da auditoria local não autoriza exceções no host.
 
+### Navegação e compatibilidade da 0.5.0
+
+Registre o frontend apenas uma vez. Mantenha a aba Infrastructure do Catalog e as integrações da organização. O Backstage controla o histórico e o prefixo de instalação. Por padrão, `iacstack.ongoingTask` aponta para `scaffolder.ongoingTask` e `iacstack.selectedTemplate` para `scaffolder.selectedTemplate`. Use os destinos equivalentes de `app.routes.bindings` se necessário. Quando faltar uma rota, preserve o recibo e procure a equipe da plataforma. Não reenvie o pedido para recuperar o link.
+
+Após o build local, use `CHROME=/usr/bin/chromium node lab/navigation-browser.mjs` para testar o prefixo, voltar e avançar, a proposta isolada e a ausência de rota com serviços simulados. Consulte a [matriz de hosts](backstage-050.md#host-navigation-and-compatibility). Ainda não há perfil de frontend homologado. A instalação estrita com Router DOM 7.18.8 falha em 1.57.0 e 1.58.0 mesmo sem o plugin. O pacote também alcança restrições de Router e Material UI por version-bridge e Catalog React. A 1.57.0 está abaixo dos mínimos da API de frontend e do Catalog.
+
+Em cada versão candidata, verifique primeiro o host limpo fora deste checkout e depois uma cópia com os mesmos dois tgz. Compare os locks, peers, licenças, duplicações e auditorias de produção e completas. Confira a CLI e os tipos sem ignorar declarações, inicialização, registro único, autorização, histórico, links, idiomas e aparências após a atualização. Aguarde versões oficiais corrigidas e compatíveis. A exceção de 0.4.0 não se aplica.
+
 ## v0.4.0
 
 Acompanhe a entrega e a aprovação de cada etapa em Minhas solicitações. Consulte as [notas da versão](release-0.4.0.md), a [instalação](install.md) e a [migração do histórico](requests.md).

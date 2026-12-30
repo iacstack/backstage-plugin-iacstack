@@ -2,6 +2,7 @@
 
 ## Unreleased · 0.5.0
 
+- Use [host navigation](docs/adr/0028-host-navigation.md) for requests, proposals, templates and tasks. Preserve host paths and report missing bindings. Isolate Catalog integration and declare the frontend's public filter types. Strict consumer compatibility remains open.
 - Register confirmed catalog orders before dispatch, reserve names across workers, track individual children and retain uncertain receipts. Read the [journal migration](docs/requests.md) before upgrading.
 - Restrict scope groups by current Catalog membership and immutable UID. Keep the user's individual Kubernetes identity and independent plan decisions.
 - Add keyboard confirmation, per-source status, stale and drift explanations, 12-second refresh, native binding diagnostics and verified review filters in English and Brazilian Portuguese.
