@@ -7,8 +7,7 @@ import { once } from 'node:events';
 import express from 'express';
 import { parse } from 'yaml';
 import knex from 'knex';
-import Better from 'knex/lib/dialects/better-sqlite3';
-import { DatabaseSync } from 'node:sqlite';
+import { Local } from './localSqlite';
 import { releaseProfiles, supportsNativeBindings } from '../plugins/backend/src/versions';
 import { prefix, resources, type Verb } from '../plugins/backend/src/access';
 import { Failure, hash } from '../plugins/backend/src/contract';
@@ -21,26 +20,6 @@ import { projection } from '../plugins/backend/src/projection';
 import { router } from '../plugins/backend/src/router';
 import { inlineFixture, reader } from './argo-inline-fixture';
 
-// Exercise Knex migrations and disk transactions even under npm ci --ignore-scripts.
-class Local extends Better {
-  _driver() {
-    return DatabaseSync;
-  }
-  async acquireRawConnection() {
-    const db = new DatabaseSync(this.connectionSettings.filename);
-    return {
-      close: () => db.close(),
-      prepare: (sql: string) => {
-        const stmt = db.prepare(sql);
-        return {
-          reader: !!stmt.columns().length,
-          run: (args: string[]) => stmt.run(...args),
-          all: (args: string[]) => stmt.all(...args),
-        };
-      },
-    };
-  }
-}
 const read = (s: string) => readFileSync('examples/golden-path-085/' + s, 'utf8');
 const group = 'group:default/web',
   user = 'user:default/squad';
