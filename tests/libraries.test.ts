@@ -99,6 +99,7 @@ const path: Definition = {
 };
 const grant = (team: string) => ({
   subject: 'group:default/' + team,
+  groupUid: 'uid-' + team,
   mode: 'consume',
   destinations: [team],
 });

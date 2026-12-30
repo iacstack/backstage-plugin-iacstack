@@ -1,5 +1,22 @@
 # Architecture
 
+## 0.5 development boundary
+
+A named user retains one Kubernetes subject per scope. When a scope uses
+`groups`, each subject needs a `groupGrants` entry with the current Catalog
+UID and a permitted action list. Intersect the selected rule with the user's
+actions and explicit Permission decisions. Select one rule by setting
+`groupGrant` on the user when memberships overlap. Ambiguity denies access.
+Use `sharedNamespace: true` only for named request observations, with no fleet
+rights. Configure isolated namespaces for inventory and operational roles.
+
+Catalog groups also require an immutable `groupUid`, configured under
+`history` for tracked requests. Require both UserInfo membership and the live
+Catalog Group's `hasMember` relationship during HTTP requests and task execution.
+Migrate all mapped groups and reviewer UIDs before restarting replicas.
+See [scope example](../examples/app-config.yaml), [catalog example](../examples/central-catalog.yaml)
+and [access decisions](adr/0023-request-scope.md).
+
 ## v0.2.6 development boundary
 
 [ADR 0010](adr/0010-independent-catalog.md) adds a central path alongside the original scope-bound configuration. The HTTP broker and Scaffolder resolve the same host principal, permissions, catalog rule and public context. Design reads and proposes against the definition repository. Consumption reads that repository and proposes against a separately pinned destination base. The renderer validates typed primitives and delegates the wire format to a [versioned encoder](../plugins/backend/src/wire.ts). Central paths never construct a Kubernetes client. [Configuration and migration](central-catalog.md) cover old pins and merge checks.
