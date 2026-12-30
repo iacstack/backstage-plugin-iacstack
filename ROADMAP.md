@@ -2,6 +2,17 @@
 
 These milestones describe plugin scope without committing to release dates. v0.3.0 targets Controller 0.8 compatibility. Native composition for Controller 0.8.5 is in development under [ADR 0012](docs/adr/0012-public-output-composition.md). Features that depend on other products stay unavailable until the relevant contracts and runtime versions are verified.
 
+## Proposed · Let platform teams choose how Scaffolder publishes GitOps proposals
+
+Platform teams should be able to reuse their existing Backstage SCM integration and review workflow without adding provider-specific code to IaC Stack. This is a roadmap proposal for design review, with no release assigned. The [current SCM guide](docs/scm.md) and [ADR 0002](docs/adr/0002-gitops-proposals.md) remain in effect.
+
+- **Configure once per destination.** Let the administrator bind an approved destination to a trusted publisher registered in the Scaffolder backend. Keep the existing template entry points (`iacstack:golden` and `iacstack:propose`). A publisher can wrap a Backstage provider action or an organization's own action. Requesters cannot select arbitrary actions, credentials, repositories, branches or paths.
+- **Keep the preview binding.** IaC Stack reauthorizes the requester, regenerates the manifests and checks the exact bytes, paths and base revision against the confirmed preview. The publisher uses the host's credentials to create the branch, commit and PR or MR. It must support independent read-back of the actual change.
+- **Track the real review.** Define a versioned receipt linking the request and task to the repository, base and head revisions, review ID and URL. Verify the remote diff before confirming publication in My Requests. Track merge, GitOps sync and execution separately. Preserve independent review and never auto-merge.
+- **Acceptance checks.** Demonstrate the same template with an existing provider and a separately registered publisher (for example, a local Gitea integration). Check that switching publishers requires no plugin rebuild. Reject stale previews, extra files, untrusted bindings and unverifiable receipts. Recover from a lost response without duplicating a PR. Preserve existing configurations and keep unqualified providers disabled.
+
+Design should document the host registration and destination mapping, define migration and failure behavior, and propose a successor ADR if the trusted action boundary changes.
+
 ## v0.2.6 · Development
 
 This version incorporates the entire unpublished v0.2.5 checkpoint below. [Central Git catalogs](docs/central-catalog.md) separate authoring and consumption from operational access. Explicit schema and context bindings govern all versioned inputs. [Development evidence](docs/development-0.2.6.md) and integrated qualification remain separate. Wait for official controller v0.7 artifacts before testing that runtime. No independent v0.2.5 release is planned.
