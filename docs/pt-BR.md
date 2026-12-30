@@ -24,6 +24,8 @@ Os testes usam dados locais. O último abre o aplicativo Backstage na rota `/iac
 4. Encaminhe o plano pendente a um revisor independente em **Revisão de mudanças**. Cada plano tem sua própria evidência, prazo e decisão. A aceitação da decisão ainda pode aguardar entrega. Verifique todas as etapas no Controller.
 5. No Studio, confira a saída do produtor, a entrada do consumidor e a dependência direta. Preserve a versão publicada, compare a nova versão nativa, simule os parâmetros da squad e peça revisão do Git. A migração para o catálogo do Controller 0.9 permanece indisponível.
 
+No [laboratório de Composition](controller-profiles.md#isolated-linux-lab), **Intenção aceita** confirma a entrega do pai. A execução depende da confirmação do Controller e de cada filho. Se o acesso for negado, peça à equipe de plataforma para conferir seu escopo. Em caso de conflito ou dado desatualizado, atualize a consulta e peça à equipe para conferir a identidade e a geração do recurso. Se a leitura estiver indisponível, atualize ou consulte a equipe. Guarde o ID e não reenvie. O histórico de entrega permanece separado das tentativas do Controller, mesmo quando elas expiraram ou o acesso está restrito ou desativado.
+
 ### Preparar a atualização do host
 
 Use apenas o par com digests conferidos de uma compilação autorizada. Na raiz do Backstage, siga os [comandos para a 0.5.0](backstage-050.md#host-upgrade-rehearsal). Ao ajustar o caminho de cada arquivo, mantenha o nome completo do pacote antes de `@file:`, tanto no app quanto no backend. Para a versão publicada, use os [arquivos da 0.4.0](install.md#install-the-github-archives). A versão 0.5.0 ainda não foi lançada.

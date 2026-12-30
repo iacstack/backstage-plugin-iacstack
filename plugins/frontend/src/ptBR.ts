@@ -6,6 +6,18 @@ export const ptBR: Readonly<Record<string, string>> = {
   'Composition name': 'Nome da composição',
   'Controller creates the child resources.': 'O Controller cria os recursos filhos.',
   'Awaiting readback': 'Aguardando leitura de confirmação',
+  'The parent was accepted. Execution remains unverified.':
+    'O recurso pai foi aceito. A execução ainda não foi verificada.',
+  'The observation is stale or conflicts with the current resource. Refresh and ask the platform team to check its identity and generation. Do not resubmit.':
+    'A observação está desatualizada ou diverge do recurso atual. Atualize e peça à equipe de plataforma para conferir a identidade e a geração do recurso. Não reenvie.',
+  'Access to attempt history is denied. Ask the platform team to check your history permission.':
+    'Acesso ao histórico de tentativas negado. Peça à equipe de plataforma para conferir sua permissão de leitura do histórico.',
+  'The Controller has disabled attempt history. Use the current status and delivery history.':
+    'O histórico de tentativas está desativado no Controller. Consulte o estado atual e o histórico de entrega.',
+  'Retained attempts have expired. Check the current status and delivery history.':
+    'As tentativas retidas expiraram. Consulte o estado atual e o histórico de entrega.',
+  'Attempt history is unavailable. Refresh or ask the platform team to check the Controller.':
+    'Histórico de tentativas indisponível. Atualize ou peça à equipe de plataforma para verificar o Controller.',
   'Retained attempts': 'Tentativas retidas',
   'Output impact': 'Impacto das saídas',
   'Template commit': 'Commit do template',

@@ -170,6 +170,15 @@ const reasons: Record<string, string> = {
     'Scaffolder failed. Ask the platform team to check the task and existing receipts. Do not resubmit.',
   awaitingReceipt:
     'Awaiting a receipt. The platform team can check the queue. Refresh without resubmitting.',
+  observationConflict:
+    'The observation is stale or conflicts with the current resource. Refresh and ask the platform team to check its identity and generation. Do not resubmit.',
+  attemptsDenied:
+    'Access to attempt history is denied. Ask the platform team to check your history permission.',
+  attemptsDisabled:
+    'The Controller has disabled attempt history. Use the current status and delivery history.',
+  attemptsExpired: 'Retained attempts have expired. Check the current status and delivery history.',
+  attemptsUnavailable:
+    'Attempt history is unavailable. Refresh or ask the platform team to check the Controller.',
   clusterDenied:
     'Cluster access denied. Ask the platform team to check your scope and permissions.',
   unavailable: 'Observation unavailable. Refresh or ask the platform team. Do not resubmit.',

@@ -22,6 +22,7 @@ type Detail = Item & {
     complete: boolean;
     partial?: boolean;
     reason?: string;
+    historyReason?: 'attemptsDenied' | 'attemptsDisabled';
     templateCommit?: string;
     specDigest: string;
     children: {
@@ -260,6 +261,9 @@ function RequestView({
             <h3>{title(d)}</h3>
             <code>{d.id}</code>
             <div role="status">
+              {d.status === 'accepted' && d.composition && !d.composition.complete && (
+                <p>{t('The parent was accepted. Execution remains unverified.')}</p>
+              )}
               {d.status === 'partial' && <Guidance reason="partial" />}
               <Guidance
                 reason={
@@ -347,9 +351,13 @@ function RequestView({
                   {badge(
                     d.composition.complete && stale(d.observedAt) ? 'Stale' : d.composition.phase,
                   )}{' '}
-                  {d.composition.reason && t(d.composition.reason)}{' '}
+                  {!d.composition.templateCommit && d.composition.reason && t(d.composition.reason)}{' '}
                   {d.composition.partial && t('Partial')}
                 </p>
+                {d.composition.templateCommit && d.composition.reason !== d.reason && (
+                  <Guidance reason={d.composition.reason} />
+                )}
+                <Guidance reason={d.composition.historyReason} />
                 <p>
                   SHA-256 · <code>{d.composition.specDigest}</code>
                 </p>
@@ -376,7 +384,16 @@ function RequestView({
                         {i.checkState && t(i.checkState)} {i.changedKeys?.join(', ')}
                       </p>
                     ))}
-                    {child.attempts && (
+                    {child.attempts && child.attempts.availability !== 'Available' && (
+                      <Guidance
+                        reason={
+                          child.attempts.availability === 'Expired'
+                            ? 'attemptsExpired'
+                            : 'attemptsUnavailable'
+                        }
+                      />
+                    )}
+                    {child.attempts?.availability === 'Available' && (
                       <details>
                         <summary>
                           {t('Retained attempts')} · {t(child.attempts.availability)}{' '}

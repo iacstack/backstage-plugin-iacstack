@@ -64,10 +64,12 @@ test('platform v1 gates capabilities independently and refuses an absent or conf
     impact: false,
     attempts: false,
   });
-  assert.equal(
-    platformCapabilities({ ...capabilities, history: 'disabled' }, 'demo', now).impact,
-    true,
-  );
+  assert.deepEqual(platformCapabilities({ ...capabilities, history: 'disabled' }, 'demo', now), {
+    composition: true,
+    catalog: true,
+    impact: true,
+    attempts: false,
+  });
   assert.throws(() => platformCapabilities(capabilities, 'demo', now + 60000));
   assert.throws(() => platformCapabilities(capabilities, 'changed', now));
   assert.deepEqual(platformCatalog(catalog, 'demo', []), []);

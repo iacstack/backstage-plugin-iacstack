@@ -8,6 +8,10 @@ Open Infrastructure Catalog, select one complete grant and destination, configur
 
 A PR needs independent review. A merge needs separate synchronization evidence. For direct delivery an accepted stack may start immediately. A pending plan belongs in **Change Review** with an independent reviewer. A recorded decision can still await delivery. Only a confirmed Controller result can show verification. Unknown or partial results require inspection of each child. Never infer execution from a task or redraw a missing receipt from a name.
 
+In the [Composition lab](controller-profiles.md#isolated-linux-lab), **Intent accepted** confirms delivery of the parent. Execution stays unverified until the Controller and every required child agree. For denied access, ask the platform team to check your scope. For conflicting or stale observations, refresh and ask the team to verify resource identity and generation. For an unavailable observation, refresh or contact the team. Keep the request ID and do not resubmit. These diagnostics omit inaccessible children and their dependency links.
+
+**Delivery history** stays separate from Controller attempts. Expired or unavailable attempts cannot be reconstructed. A history permission denial or disabled history leaves the current authorized observation available.
+
 ## Host migration
 
 1. Install matching frontend, backend and Scaffolder module builds with identical protected catalog settings, the [updated golden template](../examples/golden.yaml), enabled permissions and authenticated plugin discovery. Restrict template ownership, task access, task logs and action invocation. Require canonical user identities and current UserInfo plus Catalog Group hasMember evidence. Ensure Catalog identity freshness before activation.

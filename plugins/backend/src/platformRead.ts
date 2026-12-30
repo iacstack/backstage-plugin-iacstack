@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import { client, authorized, permit, resources, type Client } from './access';
-import { apiVersion, hash, id, requireThat } from './contract';
+import { client, authorized, can, permit, resources, type Client } from './access';
+import { apiVersion, Failure, hash, id, requireThat } from './contract';
 import type { Session } from './libraries';
 import { sha256 } from './offering';
 import { platformCapabilities, observeComposition, previewComposition } from './platform';
@@ -181,7 +181,11 @@ export async function compositionProgress(
   const scope = hash([tenant, p.user, grant.id, row.id, uid, a.grant.identity, enabled]);
   const load = async (child: (typeof observation.children)[number]) => {
     const { name, id: childID } = child;
-    permit(child.uid && child.generation && (await authorized(c, 'get', resources.stack, name)));
+    requireThat(child.uid && child.generation, 503, 'Unavailable');
+    // An inconclusive self review must block the GET without claiming a denial.
+    const review = await can(c, 'get', resources.stack, name);
+    requireThat(!review.evaluationError, 503, 'Unavailable');
+    permit(review.allowed && !review.denied);
     const ref = { name, namespace, uid: child.uid, generation: child.generation };
     const stack = await c.call(c.base + resources.stack + '/' + name);
     const owner = childBinding(stack, ref, {
@@ -221,31 +225,50 @@ export async function compositionProgress(
       status.conditions?.some(
         (v) => v.type === 'Ready' && v.status === 'True' && v.observedGeneration === ref.generation,
       );
-    return { auth, stack, child, ref, ready, event: status?.outputContractV2 };
+    const stale =
+      (child.observedGeneration !== undefined && child.observedGeneration !== ref.generation) ||
+      (status?.observedGeneration !== undefined && status.observedGeneration !== ref.generation);
+    return { auth, stack, child, ref, ready, stale, event: status?.outputContractV2 };
   };
   const loaded: Awaited<ReturnType<typeof load>>[] = [];
+  // One bounded diagnostic for the parent, independent of child order. Never
+  // return failed names, counts, upstream messages or the failed dependency edge.
+  const failures = new Set<number>();
   for (const child of observation.children) {
     try {
       loaded.push(await load(child));
-    } catch {
-      /* An unavailable child cannot establish readiness or supply evidence. */
+    } catch (error) {
+      failures.add(error instanceof Failure ? error.status : 503);
     }
   }
-  const children = loaded.map(({ auth, stack, child }) => {
+  const partial = loaded.length !== entry.childIDs.length;
+  const reason = failures.has(403)
+    ? 'clusterDenied'
+    : failures.has(409) || loaded.some((x) => x.stale)
+      ? 'observationConflict'
+      : partial
+        ? 'unavailable'
+        : undefined;
+  const historyReason = !a.allowed('requests.readAttempts')
+    ? 'attemptsDenied'
+    : !enabled.attempts
+      ? 'attemptsDisabled'
+      : undefined;
+  const children = loaded.map(({ auth, stack, child, stale }) => {
     let attempts;
-    if (enabled.attempts && a.allowed('requests.readAttempts')) {
+    if (!historyReason) {
       try {
         attempts = retainedAttempts(auth, stack, { limit: 32 });
       } catch {
-        /* An invalid window remains unavailable. */
+        attempts = { availability: 'Unavailable' as const, items: [] };
       }
     }
     const impacts =
       enabled.impact && a.allowed('requests.readImpact')
-        ? (entry.dependencies?.[child.id] ?? []).map((key) => {
+        ? (entry.dependencies?.[child.id] ?? []).flatMap((key) => {
             const source = loaded.find((x) => x.child.id === key);
+            if (!source) return [];
             try {
-              permit(source);
               if (!source.event)
                 return { source: key, ...selectiveImpact(auth, stack, { ref: source.ref }) };
               const event = publication.parse(source.event);
@@ -266,7 +289,7 @@ export async function compositionProgress(
     return {
       id: child.id,
       name: child.name,
-      phase: child.phase,
+      phase: stale ? 'Stale' : child.phase,
       observedAt: child.observedAt,
       attempts,
       impacts,
@@ -282,7 +305,9 @@ export async function compositionProgress(
   return {
     complete,
     phase: !complete && observation.phase === 'Ready' ? 'Unknown' : observation.phase,
-    partial: loaded.length !== entry.childIDs.length,
+    partial,
+    reason,
+    historyReason: children.length ? historyReason : undefined,
     children,
     specDigest: preview.specDigest,
     templateCommit: pin.commit,

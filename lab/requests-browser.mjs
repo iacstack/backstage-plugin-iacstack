@@ -73,6 +73,7 @@ try {
   const platform = (file) =>
     JSON.parse(readFileSync('conformance/controller/0.9.0/763baf9/' + file + '.json', 'utf8'));
   const vector = platform('request');
+  let compositionDetail;
   await page.exposeFunction('api', async (path, body) => {
     if (path === 'fleet?area=catalog')
       return {
@@ -98,6 +99,7 @@ try {
         stamp: 'a'.repeat(64),
       };
     }
+    if (compositionDetail && path === 'requests/' + id) return compositionDetail;
     if (scenario === 'platform' && path === 'requests/' + id)
       return {
         ...row,
@@ -429,6 +431,105 @@ try {
   await page.getByText(/NotSubscribed/).waitFor();
   await page.getByText(/Retained attempts/).click();
   await page.getByText(/ExecutionFailed/).waitFor();
+  const beforeDiagnostics = [...writes];
+  const parent = {
+    ...row,
+    item: 'Composition/relational-database',
+    items: [{ name: vector.metadata.name, state: 'unknown', status: 'accepted' }],
+  };
+  const observation = {
+    templateCommit: 'c'.repeat(40),
+    specDigest: platform('preview').specDigest,
+    complete: false,
+    phase: 'Unknown',
+    partial: true,
+    children: [],
+  };
+  const language = page.locator('.ia-language select');
+  for (const [reason, en, pt] of [
+    [
+      'clusterDenied',
+      /Cluster access denied.*platform team/,
+      /Acesso ao cluster negado.*equipe de plataforma/,
+    ],
+    [
+      'observationConflict',
+      /stale or conflicts.*Refresh.*platform team/,
+      /desatualizada ou diverge.*Atualize.*equipe de plataforma/,
+    ],
+    [
+      'unavailable',
+      /Observation unavailable.*Refresh.*platform team/,
+      /Observação indisponível.*Atualize.*equipe de plataforma/,
+    ],
+  ]) {
+    compositionDetail = { ...parent, reason, composition: { ...observation, reason } };
+    await button('Refresh').click();
+    await page.getByText(en).waitFor();
+    await page.getByText('The parent was accepted. Execution remains unverified.').waitFor();
+    await page.getByRole('heading', { name: 'Delivery history', exact: true }).waitFor();
+    assert.equal(await page.locator('article').count(), 0);
+    const visible = await page.locator('body').innerText();
+    assert.equal(await page.getByText(reason, { exact: true }).count(), 0);
+    assert.equal(await page.locator('.ia-next-action').count(), 1);
+    assert.doesNotMatch(
+      visible,
+      /ExecutionFailed|Verified|Final status|Confirm submission|Create intent|Last observation/,
+    );
+    await language.selectOption('pt-BR');
+    await page.getByText(pt).waitFor();
+    await page.getByText(/O recurso pai foi aceito/).waitFor();
+    await language.selectOption('en');
+  }
+  for (const [value, message, pt] of [
+    ['Expired', /Retained attempts have expired/, /As tentativas retidas expiraram/],
+    ['Unavailable', /Attempt history is unavailable/, /Histórico de tentativas indisponível/],
+    [
+      'attemptsDenied',
+      /Access to attempt history is denied.*platform team/,
+      /Acesso ao histórico de tentativas negado/,
+    ],
+    [
+      'attemptsDisabled',
+      /Controller has disabled attempt history/,
+      /histórico de tentativas está desativado/,
+    ],
+  ]) {
+    const restricted = value.startsWith('attempts');
+    compositionDetail = {
+      ...parent,
+      items: [{ ...parent.items[0], state: 'Verified' }],
+      composition: {
+        ...observation,
+        complete: true,
+        phase: 'Ready',
+        partial: false,
+        historyReason: restricted ? value : undefined,
+        children: [
+          {
+            id: 'database',
+            name: 'child',
+            phase: 'Ready',
+            attempts: restricted ? undefined : { availability: value, items: [] },
+          },
+        ],
+      },
+    };
+    await button('Refresh').click();
+    await page.getByText(message).waitFor();
+    await language.selectOption('pt-BR');
+    await page.getByText(pt).waitFor();
+    await language.selectOption('en');
+    await page.getByRole('heading', { name: 'Delivery history', exact: true }).waitFor();
+    assert.doesNotMatch(
+      await page.locator('body').innerText(),
+      /ExecutionFailed|Execution remains unverified|Cluster access denied/,
+    );
+  }
+  assert.deepEqual(writes, beforeDiagnostics);
+  console.log(
+    'PASS Composition diagnostics, next actor in EN and PT-BR, history visibility and read-only refresh',
+  );
   assert.deepEqual(errors, []);
   console.log(
     'PASS tracked dispatch and recovery, partial receipts, approval filters, refresh, 429, EN/PT-BR × four themes, mobile, keyboard and revocation',

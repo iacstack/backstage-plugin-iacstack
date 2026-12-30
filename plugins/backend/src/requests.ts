@@ -431,6 +431,7 @@ export async function requestDetail(
         proof,
         revision,
       );
+      if ('templateCommit' in composition) reason ??= composition.reason;
       Object.assign(items[0], {
         state: composition.complete ? 'Verified' : 'unknown',
         observedAt: composition.observedAt,
@@ -616,6 +617,11 @@ export async function requestDetail(
     gitObservedAt,
     mergedAt,
     commit,
-    observedAt: times.length === items.length ? times.sort()[0] : (gitObservedAt ?? changed),
+    // A delivery timestamp cannot establish when a Composition was observed.
+    observedAt: composition
+      ? composition.observedAt
+      : times.length === items.length
+        ? times.sort()[0]
+        : (gitObservedAt ?? changed),
   };
 }
