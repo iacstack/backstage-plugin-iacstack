@@ -23,7 +23,12 @@ import {createRoot} from 'react-dom/client';
 import {Portal} from './plugins/frontend/dist/Portal.js';
 import {Review} from './plugins/frontend/dist/GoldenPaths.js';
 const area=new URLSearchParams(location.search).get('area');
-createRoot(document.getElementById('root')).render(area?<Portal area={area} call={window.api}/>:<Review call={window.api} enabled payload={{mode:'consume',catalog:'platform',ref:{kind:'GoldenPath',id:'web'}}} guided={{controls:'web',outline:()=>null}}/>);
+const observe=async(path,body)=>{
+ const result=await window.api(path,body);
+ if(result.failure) throw Object.assign(Error('raw diagnostic must stay hidden'),result.failure);
+ return result;
+};
+createRoot(document.getElementById('root')).render(area?<Portal area={area} call={observe}/>:<Review call={window.api} enabled payload={{mode:'consume',catalog:'platform',ref:{kind:'GoldenPath',id:'web'}}} guided={{controls:'web',outline:()=>null}}/>);
 `,
   },
   jsx: 'automatic',
@@ -41,7 +46,16 @@ try {
   const page = await browser.newPage({ locale: 'en-US' });
   const errors = [];
   let revoked = false,
-    tasks = 0;
+    tasks = 0,
+    registrations = 0,
+    links = 0,
+    details = 0,
+    single = 0,
+    reads = 0;
+  let scenario = 'ok',
+    state = 'approval',
+    old = false;
+  const writes = [];
   page.setDefaultTimeout(5000);
   page.on('pageerror', (e) => errors.push(e.message));
   await page.route('**/*', (r) =>
@@ -65,22 +79,120 @@ try {
         files: [{ name: 'web', path: 'web', content: 'kind: IaCStack' }],
         stamp: 'a'.repeat(64),
       };
+    if (path === 'requests') {
+      writes.push(path);
+      registrations++;
+      assert.equal(body.confirmation, id);
+      assert.equal(body.stamp, 'a'.repeat(64));
+      assert.equal(JSON.parse(body.payload).ref.id, 'web');
+      if (scenario === 'lostRegistration') throw Error('lost response');
+      return { id, state: 'registered', dispatchAllowed: scenario !== 'duplicate' };
+    }
+    if (path === 'requests/' + id + '/task') {
+      writes.push(path);
+      assert.deepEqual(body, { task: 'task1' });
+      links++;
+      if (scenario === 'lostAssociation') throw Error('lost response');
+      return { id };
+    }
     if (path === 'golden/task') {
+      writes.push(path);
       tasks++;
+      if (scenario === 'lostTask') throw Error('lost response');
       assert.equal(body.templateRef, 'template:default/iacstack-intent');
       assert.equal(body.values.confirmation, id);
       return { id: 'task1' };
     }
     if (path === 'fleet?area=myRequests') return { groups: [], areas: ['myRequests'] };
-    if (revoked) throw Error('Permission denied.');
-    if (path === 'requests/' + id)
+    if (path === 'fleet?area=review') {
+      const scope = { cluster: 'c', namespace: 'sandbox', team: 'web', environment: 'dev' };
+      return {
+        groups: [
+          {
+            ...scope,
+            status: 'Connected',
+            entities: [],
+            rows: ['one', 'two', 'three'].map((name, index) => ({
+              ...scope,
+              name,
+              mode: 'Continuous',
+              uid: name,
+              drift: 'Unknown',
+              state: 'approval',
+              detail: true,
+              ...(index === 2
+                ? {}
+                : { requestId: id, squad: 'web-squad', risk: index === 0 ? 'high' : 'low' }),
+            })),
+          },
+        ],
+        areas: ['review'],
+        observedAt: new Date().toISOString(),
+      };
+    }
+    reads++;
+    if (revoked) return { failure: { status: 403 } };
+    if (scenario === 'throttled') return { failure: { status: 429, retryAfter: 70000 } };
+    if (path === 'requests/' + id || path === 'requests/' + id + '/progress?child=web') {
+      if (path.includes('progress?')) single++;
+      else details++;
+      if (scenario === 'registered') return { ...row, status: 'registered', items: [] };
+      if (scenario === 'partial')
+        return {
+          ...row,
+          status: 'partial',
+          items: [
+            {
+              name: 'db',
+              handle: 'db',
+              status: 'refused',
+              state: 'unknown',
+              reason: 'clusterDenied',
+            },
+            {
+              name: 'network',
+              handle: 'network',
+              status: 'accepted',
+              state: 'Verified',
+              observedAt: new Date().toISOString(),
+            },
+          ],
+        };
+      if (scenario === 'merged')
+        return {
+          ...row,
+          mode: 'git',
+          status: 'proposed',
+          git: 'merged',
+          gitObservedAt: new Date().toISOString(),
+          items: [
+            {
+              name: 'web',
+              handle: 'web',
+              status: 'proposed',
+              state: 'unknown',
+              reason: 'awaitingSync',
+            },
+          ],
+        };
       return {
         ...row,
+        task: 'task1',
         observedAt: new Date().toISOString(),
         items: [
-          { name: 'web', status: 'accepted', approval: 'Pending', state: 'approval', attempt: 1 },
+          {
+            name: 'web',
+            handle: 'web',
+            status: 'accepted',
+            drift: 'Unknown',
+            approval: state === 'approval' ? 'Pending' : 'Approved',
+            state,
+            attempt: 1,
+            observedAt: new Date(Date.now() - (old ? 301000 : 0)).toISOString(),
+          },
         ],
       };
+    }
     if (path === 'requests/' + id + '/timeline')
       return [{ at: row.created, status: 'received', seq: 1 }];
     if (path.startsWith('requests?')) return { total: 1, items: [row], groups: [row.owner] };
@@ -91,8 +203,17 @@ try {
   await mount();
   const button = (name) => page.getByRole('button', { name, exact: true });
   await button('Preview files').click();
-  page.once('dialog', (d) => (d.message().includes(row.owner) ? d.accept() : d.dismiss()));
   await button('Create intent').click();
+  const dialog = page.getByRole('dialog', { name: /Create declarative intent in sandbox/ });
+  await dialog.getByText(new RegExp(row.owner)).waitFor();
+  assert.ok(await button('Cancel').evaluate((el) => el === document.activeElement));
+  await page.keyboard.press('Escape');
+  assert.ok(await button('Create intent').evaluate((el) => el === document.activeElement));
+  assert.equal(registrations, 0);
+  await button('Create intent').click();
+  await button('Confirm submission').press('Enter');
+  await page.locator('a[href="/create/tasks/task1"]').waitFor();
+  assert.deepEqual(writes, ['requests', 'golden/task', 'requests/' + id + '/task']);
   const link = page.getByRole('link', { name: 'My Requests' });
   await link.waitFor();
   assert.doesNotMatch(await page.locator('body').innerText(), /Git|PR created/);
@@ -100,8 +221,36 @@ try {
   await page.waitForURL('**/iacstack?area=myRequests&request=*');
   await mount();
   await page.getByText(/Awaiting plan approval/).waitFor();
+  old = true;
+  await button('Refresh · web').click();
+  await page.locator('article').getByText('Stale', { exact: true }).waitFor();
+  assert.equal(single, 1);
+  old = false;
   await page.reload();
+  await page.clock.install();
   await mount();
+  await page.getByText(/Awaiting plan approval/).waitFor();
+  const beforePoll = details;
+  const hide = async (hidden) =>
+    page.evaluate((hidden) => {
+      Object.defineProperty(document, 'hidden', { value: hidden, configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    }, hidden);
+  await hide(true);
+  await page.clock.fastForward(24000);
+  assert.equal(details, beforePoll);
+  await hide(false);
+  await page.waitForFunction(() => !document.querySelector('.ia-refresh button').disabled);
+  assert.equal(details, beforePoll + 1);
+  state = 'Verified';
+  await page.clock.fastForward(12500);
+  await page.locator('article').getByText('Verified', { exact: true }).waitFor();
+  await page.clock.fastForward(12500);
+  assert.equal(details, beforePoll + 2);
+  await page.locator('.ia-drift summary').click();
+  await page.getByText('There is no current verified observation.').waitFor();
+  state = 'approval';
+  await button('Refresh').click();
   await page.getByText(/Awaiting plan approval/).waitFor();
   for (const locale of ['en', 'pt-BR']) {
     await page.locator('.ia-language select').selectOption(locale);
@@ -135,9 +284,66 @@ try {
   await page.getByRole('alert').waitFor();
   assert.equal(await page.locator('article').count(), 0);
   assert.equal(tasks, 1);
+  const deniedReads = reads;
+  await page.clock.fastForward(65500);
+  assert.equal(reads, deniedReads);
+  revoked = false;
+  await page.locator('.ia-language select').selectOption('en');
+  scenario = 'registered';
+  await button('Refresh').click();
+  await page.getByText(/Ask the platform team to check the queue/).waitFor();
+  assert.equal(await page.locator('article').count(), 0);
+  scenario = 'partial';
+  await button('Refresh').click();
+  await page.getByText(/Cluster access denied/).waitFor();
+  assert.match(await page.locator('section.ia-requests').innerText(), /Verified resources · 1\/2/);
+  scenario = 'merged';
+  await button('Refresh all').click();
+  await page.getByText(/Ask the GitOps owner/).waitFor();
+  scenario = 'throttled';
+  await page.clock.fastForward(12500);
+  await page.getByText(/Rate limit reached/).waitFor();
+  assert.ok(await button('Refresh').isDisabled());
+  const throttledReads = reads;
+  await page.clock.fastForward(60000);
+  assert.equal(reads, throttledReads);
+  scenario = 'registered';
+  await page.clock.fastForward(10500);
+  await page.getByText(/Ask the platform team to check the queue/).waitFor();
+  assert.doesNotMatch(await page.locator('body').innerText(), /raw diagnostic/);
+  await page.goto('https://portal.invalid/iacstack?area=review');
+  await mount();
+  await page.getByLabel('squad', { exact: true }).selectOption('web-squad');
+  assert.equal(await page.locator('tbody tr').count(), 2);
+  await page.getByLabel('risk', { exact: true }).selectOption('high');
+  assert.equal(await page.locator('tbody tr').count(), 1);
+  await page.locator('.ia-sibling').click();
+  assert.equal(await page.locator('tbody tr').count(), 2);
+  await button('Reset').click();
+  await page.getByLabel('risk', { exact: true }).selectOption('Unknown');
+  assert.equal(await page.locator('tbody tr').count(), 1);
+  for (const [test, message] of [
+    ['duplicate', 'Already registered.'],
+    ['lostRegistration', 'Task not confirmed.'],
+    ['lostTask', 'Task not confirmed.'],
+    ['lostAssociation', 'Link unconfirmed.'],
+  ]) {
+    scenario = test;
+    await page.goto('https://portal.invalid/iacstack');
+    await mount();
+    await button('Preview files').click();
+    await button('Create intent').click();
+    await button('Confirm submission').click();
+    await page.getByText(message, { exact: false }).waitFor();
+    assert.equal(await button('Create intent').count(), 0);
+    assert.equal(await link.getAttribute('href'), '?area=myRequests&request=' + id);
+  }
+  assert.equal(registrations, 5);
+  assert.equal(tasks, 3);
+  assert.equal(links, 2);
   assert.deepEqual(errors, []);
   console.log(
-    'K05/L05 direct confirmation, reopen, EN/PT-BR × four themes, 390px, keyboard and revocation passed',
+    'PASS tracked dispatch and recovery, partial receipts, approval filters, refresh, 429, EN/PT-BR × four themes, mobile, keyboard and revocation',
   );
 } finally {
   await browser.close();

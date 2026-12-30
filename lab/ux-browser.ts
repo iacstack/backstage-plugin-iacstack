@@ -233,11 +233,13 @@ export function startUx() {
         assert.equal(files[i], readFileSync(join('examples/golden', path), 'utf8'));
       }
       await review.screenshot({ path: join(dir, 'preview.png') });
-      page.once('dialog', (d) => d.dismiss());
       await click('Submit for review');
+      await page.getByRole('dialog', { name: /human review/ }).waitFor();
+      await page.keyboard.press('Escape');
+      assert.ok(await button('Submit for review').evaluate((el) => el === document.activeElement));
       assert.equal(tasks, 0);
-      page.once('dialog', (d) => (d.message().includes('human review') ? d.accept() : d.dismiss()));
       await click('Submit for review');
+      await click('Confirm submission');
       await review.getByText('Submitted to Scaffolder.', { exact: false }).waitFor();
       assert.equal(tasks, 1);
       for (const name of ['Preview files', 'Regenerate preview', 'Submit for review'])

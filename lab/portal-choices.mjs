@@ -260,8 +260,9 @@ export async function verifyPortal(browser) {
   await button('Submit for review').waitFor();
   assert.deepEqual(parse(await yaml.textContent()).spec.inputs, { tier: 'T3' });
   await field('Language').selectOption('pt-BR');
-  page.once('dialog', (d) => (d.message().includes('revisão humana') ? d.accept() : d.dismiss()));
   await button('Enviar para revisão').click();
+  await page.getByRole('dialog', { name: /revisão humana/ }).waitFor();
+  await button('Confirmar envio').click();
   await page.locator('a[href="/create/tasks/local-ack"]').waitFor();
   await page.locator('.ia-proposal').getByText('Integrado',{exact:true}).waitFor();
   assert.match(await page.locator('.ia-proposal').innerText(),/PR criado/);
