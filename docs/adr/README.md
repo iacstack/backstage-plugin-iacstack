@@ -41,3 +41,5 @@ For new architecture-affecting work, read relevant records and contracts during 
 - [ADR 0026 — Versioned Controller capabilities and singular platform intent](0026-controller-capabilities.md) · Accepted
 
 - [ADR 0027 — Exclusive parent creation and individual plan authority](0027-governed-intent-and-review.md) · Accepted
+
+- [ADR 0028 — Host navigation and frontend compatibility](0028-host-navigation.md) · Accepted
