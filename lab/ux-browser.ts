@@ -142,7 +142,7 @@ export function startUx() {
       await page.getByText('Observed Sep 8, 14:05:38', { exact: true }).waitFor();
       assert.equal(await page.evaluate(() => navigator.language), 'pt-BR');
       assert.equal(await page.getByText('Sep 8, 14:02:11', { exact: true }).count(), 4);
-      const cells = () => page.locator('tbody tr td:nth-child(6)').allTextContents();
+      const cells = () => page.locator('tbody tr td:nth-child(6) summary').allTextContents();
       assert.deepEqual(await cells(), [
         'Unknown',
         'N/A',
@@ -152,6 +152,13 @@ export function startUx() {
         'Unknown',
         'Unknown',
       ]);
+      const explanation=page.locator('tbody .ia-drift').first();
+      const summary=explanation.locator('summary');
+      await summary.focus();
+      await summary.press('Enter');
+      assert.match(await explanation.innerText(),/no current verified observation/);
+      await summary.press('Enter');
+      assert.equal(await explanation.getAttribute('open'),null);
       await page.screenshot({ path: join(dir, 'fleet.png') });
       const root = page.locator('.ia-root');
       const logo = await page
