@@ -18,7 +18,7 @@ import {
 import { type Change } from '../plugins/backend/src/scm';
 import { apiVersion } from '../plugins/backend/src/contract';
 const bytes = (name: string) =>
-  readFileSync('conformance/controller/0.9.0/3d22f74/' + name + '.json', 'utf8');
+  readFileSync('conformance/controller/0.9.0/763baf9/' + name + '.json', 'utf8');
 const file = (name: string) => JSON.parse(bytes(name));
 const now = Date.parse('2026-12-30T16:02:00Z');
 const capabilities = file('capabilities'),
@@ -109,13 +109,15 @@ test('public schema preserves false, zero, defaults, nested native types and den
     parameters: { ...order.parameters, enabled: false, count: 0, nodes: [{ n: 'one' }] },
   };
   assert.deepEqual(preview(git, p, c).intent.spec.parameters, p.parameters);
-  assert.equal(preview(git, order, c).intent.spec.parameters.count, 1);
+  assert.equal(preview(git, order, c).intent.spec.parameters.count, undefined);
   p.parameters.nodes[0].n = '1';
   assert.throws(() => preview(git, p, c));
   fields.count.script = 'unknown';
   assert.throws(() => preview(git, order, c));
 });
 test('one identical Composition through either transport, no expansion, no fallback after failure', async () => {
+  assert.equal(preview().specDigest, file('preview').specDigest);
+  assert.deepEqual(preview().intent, request);
   const g = preview(),
     d = preview(direct);
   assert.deepEqual(g.intent, request);

@@ -11,13 +11,13 @@ const digest = (file: string) => createHash('sha256').update(read(file)).digest(
 const vector = (file: string) => JSON.parse(read(file + '.json').toString());
 
 test('platform-v1 vectors match the pinned upstream checksums byte for byte', () => {
-  assert.equal(lock.revision, '3d22f74182315d079e5d10d930ebbf008727869f');
+  assert.equal(lock.revision, '763baf977a9776784f60452cab6b154c12511663');
   assert.equal(lock.path, 'tests/contract/conformance/platform-v1');
   assert.equal(digest('README.md'), lock.readmeSHA256);
   assert.equal(digest('SHA256SUMS'), lock.checksumsSHA256);
   const files = ['README.md', 'SHA256SUMS'];
   for (const line of read('SHA256SUMS').toString().trimEnd().split('\n')) {
-    const match = /^([a-f0-9]{64})  ([a-z]+\.json)$/.exec(line);
+    const match = /^([a-f0-9]{64})  ([a-z-]+\.(?:json|yaml))$/.exec(line);
     assert(match);
     const [, hash, file] = match;
     assert.equal(digest(file), hash, file);

@@ -1,4 +1,4 @@
-// RFC 013, Controller 3d22f74. Development wire adapter. The public router
+// RFC 013, Controller 763baf9. Development wire adapter. The public router
 // cannot select this profile before the installed release passes runtime checks.
 import { isDeepStrictEqual as equal } from 'node:util';
 import { RE2JS } from 're2js';
@@ -185,6 +185,7 @@ const catalog = z.object({
         ...hints,
         parameters: fields,
         childIDs: z.array(logical).min(1).max(16),
+        dependencies: z.record(logical, z.array(logical).max(16)).optional(),
       }),
     )
     .max(1024),
@@ -235,7 +236,13 @@ export function platformCatalog(raw: unknown, revision: string, allowlist: Pin[]
       !seen.has(key) &&
         allowed.length === 1 &&
         pin.parse(allowed[0]).digest === e.digest &&
-        new Set(e.childIDs).size === e.childIDs.length,
+        new Set(e.childIDs).size === e.childIDs.length &&
+        Object.entries(e.dependencies ?? {}).every(
+          ([key, deps]) =>
+            e.childIDs.includes(key) &&
+            new Set(deps).size === deps.length &&
+            deps.every((d) => d !== key && e.childIDs.includes(d)),
+        ),
     );
     seen.add(key);
     schema(e.parameters);
@@ -269,7 +276,12 @@ const scope = z
   .strict();
 type Scope = z.infer<typeof scope>;
 const order = z
-  .object({ model: z.literal('composition'), name: label, templateRef, parameters: inputMap })
+  .object({
+    model: z.literal('composition'),
+    name: label,
+    templateRef,
+    parameters: inputMap.default({}),
+  })
   .strict();
 export function previewComposition(
   trusted: Scope,
@@ -290,7 +302,9 @@ export function previewComposition(
       input.templateRef.version === entry.version &&
       input.templateRef.digest === entry.digest,
   );
-  const parameters = schema(entry.parameters)(input.parameters);
+  // Defaults belong to Controller rendering, never to the admitted spec.
+  schema(entry.parameters)(input.parameters);
+  const parameters = input.parameters;
   const intent = {
     apiVersion,
     kind: 'IaCStackComposition',
@@ -301,6 +315,7 @@ export function previewComposition(
   return {
     intent,
     content,
+    specDigest: 'sha256:' + sha256(canonical(intent.spec)),
     childIDs: entry.childIDs,
     stamp: hash([s, entry, content]),
     scope: s,
