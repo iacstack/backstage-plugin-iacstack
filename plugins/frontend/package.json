@@ -22,7 +22,7 @@
     "@backstage/frontend-plugin-api": "^1.1.0",
     "@backstage/plugin-catalog-react": "^4.1.0",
     "@backstage/catalog-model": "^1.7.0",
-    "@backstage/core-plugin-api": "^1.13.1",
+    "@backstage/filter-predicates": "^0.2.2",
     "lucide-react": "^0.577.0",
     "re2js": "^2.13.0"
   },

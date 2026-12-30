@@ -65,3 +65,27 @@ test('verified trace paths and template names resolve through host bindings only
   assert.equal(linkTarget({ ...nav, task: undefined }, { task: 'id_1' }), undefined);
   assert.equal(linkTarget({ ...nav, template: undefined }, { template: 'instance' }), undefined);
 });
+
+test('the shipped frontend keeps host packages out of its direct runtime requirements', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { dependencies, peerDependencies } = JSON.parse(
+    readFileSync('plugins/frontend/package.json', 'utf8'),
+  );
+  for (const name of ['react', 'react-dom']) assert.ok(peerDependencies[name]);
+  for (const name of [
+    '@backstage/frontend-plugin-api',
+    '@backstage/plugin-catalog-react',
+    '@backstage/filter-predicates',
+  ])
+    assert.ok(dependencies[name]);
+  for (const name of [
+    '@backstage/frontend-defaults',
+    '@backstage/core-plugin-api',
+    '@material-ui/core',
+    'react-router',
+    'react-router-dom',
+  ]) {
+    assert.equal(dependencies[name], undefined);
+    assert.equal(peerDependencies[name], undefined);
+  }
+});
