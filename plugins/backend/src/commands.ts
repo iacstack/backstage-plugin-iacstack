@@ -1,4 +1,4 @@
-import { isComposition } from './versions';
+import { supportsNativeBindings } from './versions';
 import { protectedKey, canonical, validMap, inputValue, InputValue } from './native';
 import { RE2JS } from 're2js';
 import { isDeepStrictEqual } from 'node:util';
@@ -135,7 +135,7 @@ export function eligible(
   op: 'run' | 'reconcile' | 'review' | 'decide' | 'check' | 'retry' | 'publications',
 ) {
   if (
-    !isComposition(version) &&
+    !supportsNativeBindings(version) &&
     (op === 'publications' ||
       s.spec.outputs?.length ||
       s.spec.inputRefs ||

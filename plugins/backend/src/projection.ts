@@ -1,4 +1,4 @@
-import { isComposition } from './versions';
+import { supportsNativeBindings } from './versions';
 import { z } from 'zod';
 import { hash, id, summary, stackRef, type Stack } from './contract';
 import { currentGate, eligible } from './commands';
@@ -99,7 +99,7 @@ export function projection(c: Client, s: Stack, raw: unknown) {
     state = 'Authorization requested';
   const outputs =
     state === 'Verified' &&
-    isComposition(c.scope.deployment.version) &&
+    supportsNativeBindings(c.scope.deployment.version) &&
     c.allowed('detail') &&
     c.allowed('execution') &&
     eligible(c, s, c.scope.deployment.version, 'publications')
