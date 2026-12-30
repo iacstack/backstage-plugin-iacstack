@@ -27,12 +27,12 @@ The first two browser checks use the compiled plugin with local fixtures. The fi
 
 ## Host upgrade rehearsal
 
-Use only a matched pair from a separately authorized build. Verify its checksums and the host peer graph **before** installation. The following example assumes the verified files already exist. Do not fetch a 0.5.0 release from these instructions.
+Use only a matched pair from a separately authorized build. Verify its checksums and the host peer graph **before** installation. Run the commands from the Backstage root with the verified files in `/tmp/plugins`. Yarn requires each local archive to be identified by its package name. Do not fetch a 0.5.0 release from these instructions.
 
 ```sh
 (cd /tmp/plugins && sha256sum -c SHA256SUMS)
-yarn --cwd packages/app add file:/tmp/plugins/iacstack-backstage-plugin-iacstack-0.5.0.tgz
-yarn --cwd packages/backend add file:/tmp/plugins/iacstack-backstage-plugin-iacstack-backend-0.5.0.tgz
+yarn --cwd packages/app add @iacstack/backstage-plugin-iacstack@file:/tmp/plugins/iacstack-backstage-plugin-iacstack-0.5.0.tgz
+yarn --cwd packages/backend add @iacstack/backstage-plugin-iacstack-backend@file:/tmp/plugins/iacstack-backstage-plugin-iacstack-backend-0.5.0.tgz
 ```
 
 - Install [only the peers required by the chosen Git binding](scm.md). Register the frontend, backend and Scaffolder module once each as in [installation](install.md). For a custom binding use the factories in [the registration guide](scm.md#registering-an-organization-action) instead of the default backend registrations.

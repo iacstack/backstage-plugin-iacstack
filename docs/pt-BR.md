@@ -26,7 +26,7 @@ Os testes usam dados locais. O último abre o aplicativo Backstage na rota `/iac
 
 ### Preparar a atualização do host
 
-Use apenas o par com digests conferidos de uma compilação autorizada. O [guia de desenvolvimento](backstage-050.md) inclui os comandos de instalação local e a matriz de dependências. A versão 0.5.0 ainda não foi lançada.
+Use apenas o par com digests conferidos de uma compilação autorizada. Na raiz do Backstage, siga os [comandos para a 0.5.0](backstage-050.md#host-upgrade-rehearsal). Ao ajustar o caminho de cada arquivo, mantenha o nome completo do pacote antes de `@file:`, tanto no app quanto no backend. Para a versão publicada, use os [arquivos da 0.4.0](install.md#install-the-github-archives). A versão 0.5.0 ainda não foi lançada.
 
 - Instale os [peers do provedor escolhido](scm.md) e registre uma vez a interface, o backend e o módulo do Scaffolder. Se usar a fábrica da organização, siga o exemplo de registro do host. Separe o leitor das credenciais de escrita.
 - Congele envios e esvazie a fila. Teste o backup e a restauração. Aplique as [migrações 001 e 002](requests.md) com escrita e manutenção desligadas. Mantenha um tenant estável. Confira o UID de cada grupo, o vínculo de membro e o teto de ações do usuário em cada [escopo](../examples/app-config.yaml). Os direitos de grupo não se somam.
