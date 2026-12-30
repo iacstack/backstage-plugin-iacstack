@@ -3,10 +3,11 @@ import { order, type Product } from './gitops';
 import { z } from 'zod';
 import { readStack } from './commands';
 import { trace } from './trace';
-import { hash, requireThat, summary } from './contract';
-import { client, runtime, permit } from './access';
+import { Failure, hash, requireThat, summary } from './contract';
+import { authorized, resources, client, runtime, permit } from './access';
 import { selectLibrary, sourceOf, targetOf, type Session } from './libraries';
-import type { Repository, RepoScope } from './scm';
+import { receiptFor, type Repository, type RepoScope } from './scm';
+import { publicationReceipt } from './publishing';
 import { snapshot } from './snapshot';
 import { authorizedEntries } from './audience';
 import { ref } from './offering';
@@ -15,10 +16,11 @@ import { sha256 } from './offering';
 const sha = z.string().regex(/^[0-9a-f]{40}$/);
 const digest = z.string().regex(/^[0-9a-f]{64}$/);
 export const evidence = z.object({
+  receipt: publicationReceipt.optional(),
   number: z.number().int().positive().safe(),
   head: sha,
   branch: z.string().regex(/^iacstack\/[0-9a-f]{32}$/),
-  createdAt: z.iso.datetime(),
+  createdAt: z.iso.datetime().max(30),
   files: z
     .array(z.object({ path: z.string().max(256), digest }))
     .min(1)
@@ -118,6 +120,7 @@ async function context(p: Session, raw: unknown, id: string, repo: Repository, p
       scope.catalog?.owner,
       scope.catalog?.branch,
       scope.catalog?.host,
+      ...(scope.catalog?.publishing ? [scope.catalog.publishing] : []),
       scope.cluster,
       scope.namespace,
       scope.root,
@@ -127,7 +130,14 @@ async function context(p: Session, raw: unknown, id: string, repo: Repository, p
 }
 
 // The action records only a verified readback. Task parameters are never proof.
-export function capture(repo: Repository, p: Session, raw: unknown, id: string, product?: Product) {
+export function capture(
+  repo: Repository,
+  p: Session,
+  raw: unknown,
+  id: string,
+  product?: Product,
+  request?: string,
+) {
   let record: string | undefined;
   const bound: Repository = async (s, ctx) => {
     const api = await repo(s, ctx);
@@ -140,13 +150,50 @@ export function capture(repo: Repository, p: Session, raw: unknown, id: string, 
     return {
       ...api,
       async publish(change) {
-        const url = await api.publish(change);
         const { binding } = await context(p, raw, id, repo, product);
-        const proof = await api.observe!(
-          Number(url.split('/').at(-1)),
-          change.head,
-          change.files.map((f) => ({ path: f.path, digest: sha256(f.content) })),
-        );
+        const files = change.files.map((f) => ({ path: f.path, digest: sha256(f.content) }));
+        const base = change.base ?? (await api.revision?.());
+        const expected = base ? { base, task: id, request, files, branch: change.head } : undefined;
+        // A separate, read-only session confirms the result. Reserve space for
+        // the largest proof before a provider can mutate a repository.
+        const reader = await repo(s);
+        permit(reader.observe);
+        if (reader.find) {
+          permit(expected);
+          const number = Number.MAX_SAFE_INTEGER;
+          const proof = evidence.parse({
+            number,
+            files,
+            branch: change.head,
+            head: expected.base,
+            createdAt: '9999-12-31T23:59:59.999999999Z',
+            receipt: receiptFor(s, expected, number),
+          });
+          requireThat(
+            Buffer.byteLength(JSON.stringify({ binding, proof })) <= 8192,
+            413,
+            'TooLarge',
+          );
+        }
+        let url: string;
+        try {
+          url = await api.publish({
+            ...change,
+            base,
+            request,
+            description: change.description + (request ? ' Request ' + request + '.' : ''),
+          });
+        } catch (error) {
+          if (error instanceof Failure || error instanceof z.ZodError) throw error;
+          if (!reader.find || !expected || ctx?.signal?.aborted) throw error;
+          const proof = evidence.parse(await reader.find(expected));
+          permit(proof.receipt);
+          record = JSON.stringify({ binding, proof });
+          return proof.receipt.url;
+        }
+        const number = Number(url.split('/').at(-1));
+        const receipt = reader.find && expected ? receiptFor(s, expected, number) : undefined;
+        const proof = await reader.observe(number, change.head, files, undefined, receipt);
         requireThat(proof.observation.url === url);
         record = JSON.stringify({ binding, proof: evidence.parse(proof.proof) });
         return url;
@@ -188,7 +235,9 @@ export async function observeTask(p: Session, id: string, read: TaskRead, repo: 
     (k) => spec.templateInfo.entityRef === 'template:default/iacstack-' + k,
   );
   permit(spec.steps[0].action === (product ? 'iacstack:propose' : 'iacstack:golden'));
-  const goldenParams = z.object({ payload: z.string().max(49152) }).safeParse(spec.parameters);
+  const goldenParams = z
+    .object({ payload: z.string().max(49152), confirmation: z.uuid().optional() })
+    .safeParse(spec.parameters);
   const params = order.safeParse(spec.parameters);
   permit(product ? params.success : goldenParams.success);
   if (status === 'open' || status === 'processing') return { state: 'submitted' };
@@ -213,9 +262,17 @@ export async function observeTask(p: Session, id: string, read: TaskRead, repo: 
   if (!output.success || !output.data.output.iacstackReceipt) return { state: 'unknown' };
   const { binding: stored, proof } = receipt.parse(JSON.parse(output.data.output.iacstackReceipt));
   permit(binding === stored);
+  if (proof.receipt)
+    permit(proof.receipt.task === id && proof.receipt.request === goldenParams.data?.confirmation);
   const api = await repo(scope);
   if (!api.observe) return { state: 'unknown' };
-  const result = await api.observe(proof.number, proof.branch, proof.files, proof.head);
+  const result = await api.observe(
+    proof.number,
+    proof.branch,
+    proof.files,
+    proof.head,
+    proof.receipt,
+  );
   requireThat(result.proof.createdAt === proof.createdAt);
   const targets =
     result.observation.state === 'merged' && result.observation.commit
@@ -263,15 +320,18 @@ export async function delivery(
   commit: string,
   url: string,
   repo: Repository,
+  request?: { owner: string; names: string[]; connect: typeof client },
 ) {
   const matches = p.access.filter(
     (a) =>
       a.scope.cluster === scope.cluster &&
       a.scope.namespace === scope.namespace &&
       a.grant.provenance &&
-      ['fleet', 'detail', 'requests', 'execution'].every((v) =>
-        a.allowed(v as 'fleet' | 'detail' | 'requests' | 'execution'),
-      ),
+      (request
+        ? (!a.group || a.group === request.owner) && a.allowed('observeIntent')
+        : ['fleet', 'detail', 'requests', 'execution'].every((v) =>
+            a.allowed(v as 'fleet' | 'detail' | 'requests' | 'execution'),
+          )),
   );
   if (matches.length !== 1) return [];
   const a = matches[0],
@@ -292,6 +352,7 @@ export async function delivery(
     const root = scope.root ?? 'infra';
     const receipts = a.scope.links?.receipts.filter(
       (r) =>
+        (!request || request.names.includes(r.name)) &&
         r.review?.task === id &&
         r.review.head === proof.head &&
         r.review.number === proof.number &&
@@ -301,12 +362,13 @@ export async function delivery(
     if (receipts?.length !== 1) continue;
     try {
       const receipt = receipts[0];
-      const c = await client(a);
+      const c = await (request?.connect ?? client)(a);
+      if (request) permit(await authorized(c, 'get', resources.stack, receipt.name));
       if (!(await runtime(c))) continue;
       const { stack, rawSpec } = await readStack(c, receipt.name);
       if (receipt.uid !== stack.metadata.uid || receipt.generation !== stack.metadata.generation)
         continue;
-      const origin = await trace(c, stack, rawSpec, repo, root);
+      const origin = await trace(c, stack, rawSpec, repo, root, !!request);
       if (
         origin.proposal !== url ||
         origin.revision !== commit ||

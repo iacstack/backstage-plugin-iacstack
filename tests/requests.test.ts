@@ -9,13 +9,14 @@ import { parse } from 'yaml';
 import knex from 'knex';
 import Better from 'knex/lib/dialects/better-sqlite3';
 import { DatabaseSync } from 'node:sqlite';
+import { releaseProfiles, supportsNativeBindings } from '../plugins/backend/src/versions';
 import { prefix, resources, type Verb } from '../plugins/backend/src/access';
 import { Failure, hash } from '../plugins/backend/src/contract';
 import { session, libraries, type Session } from '../plugins/backend/src/libraries';
 import { pathFor, sha256 } from '../plugins/backend/src/offering';
 import { preloaded } from '../plugins/backend/src/preloaded';
 import { openStore, journalSettings } from '../plugins/backend/src/requestStore';
-import { confirm, receive, requestDetail } from '../plugins/backend/src/requests';
+import { confirm, receive, requestDetail, registerRequest } from '../plugins/backend/src/requests';
 import { projection } from '../plugins/backend/src/projection';
 import { router } from '../plugins/backend/src/router';
 import { inlineFixture, reader } from './argo-inline-fixture';
@@ -50,6 +51,7 @@ async function fixture(
   individual = false,
   controller = 'v0.8.5',
   engine = 'argo',
+  official = false,
 ) {
   const dir = mkdtempSync(tmpdir() + '/al1-');
   // Explicit test opt-in only. Isolate each run from other plugins and parallel tests.
@@ -113,7 +115,19 @@ async function fixture(
   const dest = config.destinations[0],
     direct = delivery === 'kubernetesIntent';
   const native = c.scope.deployment.native!;
-  if (controller === 'v0.8.7') {
+  if (official) {
+    assert(supportsNativeBindings(controller));
+    const profile = releaseProfiles[controller];
+    Object.assign(native, {
+      revision: profile.revision,
+      controllerSHA256: profile.controllerSHA256,
+      runnerSHA256: profile.runners.opentofu,
+      crdsSHA256: profile.crdsSHA256,
+    });
+    c.scope.deployment.image =
+      'ghcr.io/iacstack/iacstack-controller@sha256:' + profile.controllerSHA256;
+    dest.nativeRuntime.sourceRevision = profile.revision;
+  } else if (controller === 'v0.8.7') {
     const r = JSON.parse(
       readFileSync('conformance/controller/0.8.7/aac4e1b/contract.json', 'utf8'),
     );
@@ -202,6 +216,13 @@ async function fixture(
   const posts: string[] = [];
   c.allowed = (v) => actions.includes(v);
   c.call = async (path, method = 'GET', data) => {
+    if (official && path.includes('/deployments/')) {
+      const deployment = (await original(path)) as {
+        spec: { template: { spec: { containers: { image: string }[] } } };
+      };
+      deployment.spec.template.spec.containers[0].image = c.scope.deployment.image!;
+      return deployment;
+    }
     if (path.endsWith('selfsubjectaccessreviews')) {
       const r = (data as { spec: { resourceAttributes: { resource: string; verb: string } } }).spec
         .resourceAttributes;
@@ -252,8 +273,10 @@ async function fixture(
     }
     return original(path, method, data);
   };
-  const send = (refresh = async () => p) =>
-    receive(
+  const register = () => registerRequest(store, p, repo, task.spec.parameters);
+  const send = async (refresh = async () => p) => {
+    await register();
+    return receive(
       store,
       refresh,
       repo,
@@ -261,7 +284,9 @@ async function fixture(
       async () => task,
       async () => c,
     );
+  };
   return {
+    register,
     p,
     config,
     who,
@@ -293,7 +318,7 @@ test('K01 K02 L02 L04 persisted receipts, one creator, private list and timeline
   const store = await f.restart();
   assert.equal((await store.list(f.p, {})).total, 1);
   assert.equal((await store.lookup(f.p, a.id)).row.status, 'accepted');
-  assert.equal((await store.timeline(f.p, a.id)).length, 9);
+  assert.equal((await store.timeline(f.p, a.id)).length, 10);
   const peer = f.who(user),
     other: Session = { ...peer, user: 'user:default/member' };
   assert.equal((await store.list(other, {})).total, 0);
@@ -339,7 +364,10 @@ test('L01 L02 untrusted task, altered origin, invalid mode and revoked identity 
   assert.equal(libraries.safeParse([f.config]).success, false);
   writeFileSync(f.file, '{}');
   await assert.rejects(f.send());
-  assert.equal((await f.store.list(f.p, {})).total, 0);
+  // The confirmed registration remains visible even if the worker refuses the task.
+  const page = await f.store.list(f.p, {});
+  assert.equal(page.total, 1);
+  assert.equal(page.items[0].status, 'registered');
   assert.deepEqual(f.posts, []);
 });
 test('K03 K04 L05 plan is observed separately from acceptance, stale generation is unknown', async (t) => {
@@ -568,7 +596,7 @@ for (const mode of ['git', 'kubernetesIntent'])
           .where({ request: id })
           .count({ n: 'seq' })
           .first();
-        assert.equal(Number(count?.n), mode === 'git' ? 2 : individual ? 5 : 9);
+        assert.equal(Number(count?.n), mode === 'git' ? 3 : individual ? 6 : 10);
         let current = f.who(user, [group], ['requests.readOwn', 'requests.readGroup', 'consume']);
         const app = express().use(
           '/api/iacstack',
@@ -649,31 +677,52 @@ for (const mode of ['git', 'kubernetesIntent'])
       },
     );
   }
-for (const version of ['v0.8.5', 'v0.8.7'])
-  for (const engine of ['argo', 'tekton'])
-    for (const mode of ['git', 'kubernetesIntent'])
-      for (const individual of [false, true]) {
-        test(
-          ['INT-087', version, engine, mode, individual ? 'individual' : 'composite'].join(' '),
-          async (t) => {
-            const f = await fixture(t, mode, '', individual, version, engine);
-            const count = individual ? 1 : 3;
-            assert.equal(f.preview.files.length, count);
-            for (const file of f.preview.files) {
-              const doc = parse(file.content);
-              assert.equal(doc.apiVersion, 'iacstack.io/v1alpha1');
-              assert.ok(doc.spec.workflowRef.name);
-              assert.ok(!('pipelineRef' in doc.spec));
-            }
-            const { id } = await f.send();
-            assert.equal(f.posts.length, mode === 'git' ? 0 : count);
-            assert.equal(
-              (await f.store.lookup(f.p, id)).row.status,
-              mode === 'git' ? 'uncertain' : 'accepted',
-            );
-          },
-        );
-      }
+for (const official of [false, true])
+  for (const version of ['v0.8.5', 'v0.8.7'])
+    for (const engine of ['argo', 'tekton'])
+      for (const mode of ['git', 'kubernetesIntent'])
+        for (const individual of [false, true]) {
+          test(
+            [
+              'INT-087',
+              official ? 'release' : 'development',
+              version,
+              engine,
+              mode,
+              individual ? 'individual' : 'composite',
+            ].join(' '),
+            async (t) => {
+              const f = await fixture(t, mode, '', individual, version, engine, official);
+              const count = individual ? 1 : 3;
+              assert.equal(f.preview.files.length, count);
+              for (const file of f.preview.files) {
+                const doc = parse(file.content);
+                assert.equal(doc.apiVersion, 'iacstack.io/v1alpha1');
+                assert.ok(doc.spec.workflowRef.name);
+                assert.ok(!('pipelineRef' in doc.spec));
+                assert.ok(doc.spec.sourceRef.path && doc.spec.sourceRef.path !== '.');
+              }
+              const { id } = await f.send();
+              assert.equal(f.posts.length, mode === 'git' ? 0 : count);
+              assert.equal(
+                (await f.store.lookup(f.p, id)).row.status,
+                mode === 'git' ? 'uncertain' : 'accepted',
+              );
+            },
+          );
+        }
+test('official destinations require the released source independently of the attestation', async (t) => {
+  for (const version of Object.keys(releaseProfiles))
+    for (const mode of ['git', 'kubernetesIntent']) {
+      const f = await fixture(t, mode, '', false, version, 'argo', true);
+      const profile = f.p.libraries![0].config.destinations[0].nativeRuntime!;
+      assert.equal(profile.revision.length, 64);
+      assert.equal(profile.sourceRevision!.length, 40);
+      delete profile.sourceRevision;
+      await assert.rejects(confirm(f.store, f.p, f.raw, f.repo));
+      assert.deepEqual(f.posts, []);
+    }
+});
 test('INT-087 refuses a stale CRD pin on Git and direct before submitting', async (t) => {
   for (const mode of ['git', 'kubernetesIntent']) {
     const f = await fixture(t, mode, '', false, 'v0.8.7');
@@ -705,4 +754,141 @@ test('INT-087 binds direct settings to the same version and stops before POST wi
   assert.ok(attempts > 0);
   assert.equal(result.stopped, true);
   assert.deepEqual(f.posts, []);
+});
+
+test('register once before dispatch, verify task under the initiating user, refresh a single child', async (t) => {
+  const f = await fixture(t, 'git');
+  let p = f.p;
+  const app = express().use(
+    router(
+      async () => p,
+      f.repo,
+      undefined,
+      undefined,
+      f.store,
+      async () => f.task,
+    ),
+  );
+  const server = app.listen(0, '127.0.0.1');
+  t.after(() => {
+    server.close();
+  });
+  await once(server, 'listening');
+  const addr = server.address();
+  assert.ok(addr && typeof addr === 'object');
+  const req = (suffix: string, body?: unknown, header = true) =>
+    fetch(
+      'http://127.0.0.1:' + addr.port + '/v1/requests' + suffix,
+      body
+        ? {
+            method: 'POST',
+            headers: {
+              'content-type': 'application/json',
+              ...(header ? { 'x-iacstack-action': 'confirm' } : {}),
+            },
+            body: JSON.stringify(body),
+          }
+        : {},
+    );
+  const input = f.task.spec.parameters;
+  await assert.rejects(
+    receive(
+      f.store,
+      async () => p,
+      f.repo,
+      f.b,
+      async () => f.task,
+    ),
+  );
+  assert.equal((await req('', input, false)).status, 400);
+  const first = await req('', input);
+  assert.equal(first.status, 201);
+  const id = input.confirmation;
+  assert.deepEqual(await first.json(), { id, state: 'registered', dispatchAllowed: true });
+  assert.deepEqual(await (await req('', input)).json(), {
+    id,
+    state: 'registered',
+    dispatchAllowed: false,
+  });
+  const path = '/' + id;
+  assert.equal((await req(path + '/task', { task: 'fake' })).status, 400);
+  assert.equal((await req(path + '/task', { task: f.task.id })).status, 200);
+  const r = await (await req(path)).json();
+  assert.equal(r.task, f.task.id);
+  assert.equal(r.status, 'queued');
+  const child = r.items[0].handle;
+  assert.deepEqual((await (await req(path + '/progress?child=' + child)).json()).items, [
+    r.items[0],
+  ]);
+  assert.equal((await req(path + '/progress?child=other')).status, 404);
+  p = { ...f.p, user: 'user:default/peer' };
+  assert.equal((await (await req(path)).json()).task, undefined);
+  assert.equal((await req(path + '/task', { task: f.task.id })).status, 403);
+  p = f.who(user, []);
+  assert.equal((await req(path + '/progress?child=' + child)).status, 404);
+  assert.equal(f.posts.length, 0);
+});
+test('maintenance is tenant-bound and preserves uncertain or recent orders across both windows', async (t) => {
+  const f = await fixture(t, 'kubernetesIntent', 'occupied');
+  const { id } = await f.send();
+  const db = f.database();
+  const orders = () => db('iacstack_orders').where({ id });
+  const stamp = (days: number) => new Date(Date.now() - days * 86400000).toISOString();
+  f.store.config.retentionDays = 10;
+  await orders().update({ closed: stamp(20) });
+  assert.equal((await f.store.purge()).closed, 0);
+  await orders().update({ closed: stamp(100), status: 'uncertain' });
+  assert.equal((await f.store.purge()).closed, 0);
+  await orders().update({ status: 'refused' });
+  const other = await openStore(
+    { getClient: async () => db, migrations: { skip: true } },
+    { ...f.store.config, tenant: 'other' },
+  );
+  await assert.rejects(other.lookup(f.p, id));
+  assert.equal((await other.purge()).closed, 0);
+  assert.equal((await f.store.purge()).closed, 1);
+  assert.equal((await f.store.list(f.p, {})).total, 0);
+  assert.equal((await db('iacstack_events').where({ request: id })).length, 0);
+  assert.equal((await db('iacstack_children').where({ request: id })).length, 0);
+});
+test('lost publisher response uses the original base, files and task without writing', async (t) => {
+  const f = await fixture(t, 'git');
+  const { id } = await f.send();
+  let calls = 0;
+  const files = f.preview.files.map((file) => ({ path: file.path, digest: sha256(file.content) }));
+  const proof = {
+    number: 1,
+    branch: 'iacstack/' + hash(files.map((i) => i.path).sort()).slice(0, 32),
+    head: 'a'.repeat(40),
+    createdAt: new Date().toISOString(),
+    files,
+    receipt: {
+      version: 'v1' as const,
+      binding: 'b'.repeat(64),
+      repository: 'https://example.org/team/infra',
+      target: 'main',
+      base: 'd'.repeat(40),
+      task: f.task.id,
+      request: id,
+      url: 'https://example.org/team/infra/pull/1',
+    },
+  };
+  const repo = async (scope: Parameters<typeof f.repo>[0]) => ({
+    ...(await f.repo(scope)),
+    find: async () => {
+      calls++;
+      return proof;
+    },
+    observe: async () => ({
+      proof,
+      observation: { state: 'open' as const, url: proof.receipt.url },
+    }),
+  });
+  const before = await f.store.timeline(f.p, id);
+  const read = () => requestDetail(f.store, f.p, id, repo);
+  assert.equal((await read()).git, 'open');
+  proof.receipt.task = 'another';
+  assert.equal((await read()).git, 'unknown');
+  assert.equal(calls, 2);
+  assert.deepEqual(await f.store.timeline(f.p, id), before);
 });

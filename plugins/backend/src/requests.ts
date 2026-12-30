@@ -1,8 +1,8 @@
-import { experimental, isComposition } from './versions';
+import { supportsNativeBindings } from './versions';
 import { z } from 'zod';
 import { parse } from 'yaml';
 import { isDeepStrictEqual as equal } from 'node:util';
-import { apiVersion, digest, dns, Failure, hash, metadata, requireThat } from './contract';
+import { summary, apiVersion, digest, dns, Failure, hash, metadata, requireThat } from './contract';
 import { can, authorized, client, permit, resources, runtime, type Client } from './access';
 import { libraryPreview } from './catalog';
 import { checkedJson, ref, slug } from './offering';
@@ -31,7 +31,10 @@ async function prepare(p: Session, raw: unknown, repo: Repository) {
   const preview = await libraryPreview(p, raw, repo);
   permit('stamp' in preview);
   const identity = p.access.find(
-    (x) => x.scope.cluster === target.scope.cluster && x.scope.namespace === target.scope.namespace,
+    (x) =>
+      (!x.group || x.group === a.grant.subject) &&
+      x.scope.cluster === target.scope.cluster &&
+      x.scope.namespace === target.scope.namespace,
   );
   const entry = envelope(
     a,
@@ -59,6 +62,68 @@ export async function confirm(store: RequestStore, p: Session, raw: unknown, rep
     owner: entry.owner,
   };
 }
+const registration = z
+  .object({
+    confirmation: z.uuid(),
+    payload: z.string().max(49152),
+    stamp: digest,
+  })
+  .strict();
+export async function registerRequest(
+  store: RequestStore,
+  p: Session,
+  repo: Repository,
+  input: unknown,
+) {
+  const { confirmation: id, stamp, payload } = registration.parse(input);
+  const { entry, preview, target } = await prepare(p, checkedJson(payload), repo);
+  requireThat(entry.stamp === stamp);
+  const { cluster, namespace, catalog } = target.scope;
+  const dispatchAllowed = await store.register(
+    entry,
+    id,
+    preview.files,
+    hash([cluster, namespace]),
+    catalog ? hash([catalog.host, catalog.owner, catalog.repository, catalog.branch]) : undefined,
+    preview.revision,
+  );
+  const { row } = await store.lookup(p, id);
+  return { id, state: row.status, dispatchAllowed };
+}
+
+const taskId = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/);
+export async function associateTask(
+  store: RequestStore,
+  p: Session,
+  repo: Repository,
+  id: string,
+  input: unknown,
+  read: (task: string) => Promise<unknown>,
+) {
+  const { task } = z.object({ task: taskId }).strict().parse(input);
+  const { row } = await store.lookup(p, id);
+  permit(p.user === row.actor);
+  const action = row.mode === 'git' ? 'golden' : 'intent';
+  const { spec } = z
+    .object({
+      id: z.literal(task),
+      spec: z.object({
+        user: z.object({ ref: z.literal(p.user) }),
+        templateInfo: z.object({ entityRef: z.literal('template:default/iacstack-' + action) }),
+        steps: z.tuple([
+          z.object({ id: z.literal('propose'), action: z.literal('iacstack:' + action) }),
+        ]),
+        parameters: registration,
+      }),
+    })
+    .parse(await read(task));
+  permit(spec.parameters.confirmation === id && spec.parameters.stamp === row.stamp);
+  const { entry } = await prepare(p, checkedJson(spec.parameters.payload), repo);
+  requireThat(entry.stamp === row.stamp);
+  await store.bind(entry, id, task, false);
+  return { id };
+}
+
 const body = z
   .object({
     task: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/),
@@ -85,7 +150,7 @@ async function creator({ target, identity }: Prepared, connect: typeof client) {
   );
   const c = await connect(identity);
   permit(
-    isComposition(t.version) &&
+    supportsNativeBindings(t.version) &&
       (await runtime(c)) === t.version &&
       (await authorized(c, 'create', resources.stack)),
   );
@@ -100,10 +165,10 @@ async function creator({ target, identity }: Prepared, connect: typeof client) {
   permit(denied.every((r) => !r.allowed && !r.evaluationError));
   return c;
 }
-// The 0.8.5 and pinned experimental CRDs default both flags on CREATE. Keep every other field exact.
+// The 0.8.5 and 0.8.7 CRDs default both flags on CREATE. Keep every other field exact.
 function admittedSpec(expected: Record<string, unknown>, actual: unknown, version?: string) {
   if (equal(expected, actual)) return true;
-  if (version !== 'v0.8.5' && version !== experimental.version) return false;
+  if (!supportsNativeBindings(version)) return false;
   const flags = z
     .object({
       suspend: z.literal(false).optional(),
@@ -221,20 +286,30 @@ export async function receive(
           proof.files.some((f) => f.path === paths[i] && f.digest === n.digest),
         ),
     );
+    if (proof.receipt)
+      permit(
+        proof.receipt.task === row.task &&
+          proof.receipt.request === id &&
+          proof.receipt.base === row.base,
+      );
     const api = await repo(t.scope);
-    permit(api.observe);
-    const result = await api.observe(proof.number, proof.branch, proof.files, proof.head);
+    permit(api.observe && (!api.find || proof.receipt));
+    const result = await api.observe(
+      proof.number,
+      proof.branch,
+      proof.files,
+      proof.head,
+      proof.receipt,
+    );
     requireThat(result.proof.createdAt === proof.createdAt);
     await store.record(id, 'proposed', { expected: 'uncertain', proof });
     return { id };
   }
   const q = await prepare(p, raw, repo),
-    { entry, target, preview } = q;
+    { entry } = q;
   requireThat(entry.stamp === b.stamp && direct === (entry.mode === 'kubernetesIntent'));
   const docs = direct ? ordered(q) : [];
-  const physical = hash([target.scope.cluster, target.scope.namespace]);
-  if (!(await store.reserve(entry, id, b.task, preview.files, physical)))
-    return { id, replay: true };
+  if (!(await store.bind(entry, id, b.task, true))) return { id, replay: true };
   // A crash after this fence must never permit a second submission.
   await store.record(id, 'uncertain', { expected: 'received' });
   if (!direct) return { id, replay: false };
@@ -304,8 +379,12 @@ export async function requestDetail(
   id: string,
   repo: Repository,
   connect = client,
+  child?: string,
+  readTask?: (task: string) => Promise<unknown>,
 ) {
-  const { row, nodes } = await store.lookup(p, id);
+  const { row, nodes: all } = await store.lookup(p, id);
+  const nodes = all.filter((n) => !child || n.name === child);
+  requireThat(nodes.length, 404, 'NotFound');
   const a = (p.historyLibraries ?? p.libraries)?.find(
     (g) =>
       g.config.id === row.catalog &&
@@ -316,61 +395,147 @@ export async function requestDetail(
   const { scope, runtime: profile } = targetOf(a, row.destination);
   const items = nodes.map((n) => ({
     name: n.name,
+    handle: n.name,
     dependencies: JSON.parse(n.dependencies),
     status: row.mode === 'git' ? row.status : n.status,
     state: 'unknown',
+    reason: undefined as string | undefined,
+    observedAt: undefined as string | undefined,
   }));
-  let git: string | undefined, createdAt: string | undefined;
-  if (row.mode === 'git' && row.proof) {
-    const proof = evidence.parse(JSON.parse(row.proof));
-    createdAt = proof.createdAt;
+  let git: string | undefined,
+    createdAt: string | undefined,
+    task: string | undefined,
+    url: string | undefined,
+    reason: string | undefined,
+    gitObservedAt: string | undefined;
+  if (row.actor === p.user && readTask && taskId.safeParse(row.task).success) {
+    try {
+      const data = z
+        .object({
+          id: z.literal(row.task),
+          status: z.string(),
+          spec: z.object({
+            user: z.object({ ref: z.literal(p.user) }),
+            parameters: z.object({ confirmation: z.literal(id), stamp: z.literal(row.stamp) }),
+          }),
+        })
+        .parse(await readTask(row.task));
+      task = row.task;
+      if (['failed', 'cancelled'].includes(data.status)) reason = 'taskFailed';
+    } catch {
+      /* A journal grant does not confer task access. */
+    }
+  }
+  if (row.mode === 'git' && (row.proof || (row.base && row.status === 'uncertain'))) {
     try {
       const api = await repo(scope);
       permit(api.observe);
-      const result = await api.observe(proof.number, proof.branch, proof.files, proof.head);
-      requireThat(result.proof.createdAt === createdAt);
+      const files = all
+        .map((n) => ({
+          path: [scope.root, scope.cluster, scope.namespace, n.name + '.yaml'].join('/'),
+          digest: n.digest,
+        }))
+        .sort((x, y) => x.path.localeCompare(y.path));
+      const branch = 'iacstack/' + hash(files.map((f) => f.path).sort()).slice(0, 32);
+      // Recovery is observation-only. A lost response never triggers publication.
+      const proof = evidence.parse(
+        row.proof
+          ? JSON.parse(row.proof)
+          : row.base &&
+              api.find &&
+              (await api.find({ files, branch, base: row.base, task: row.task, request: id })),
+      );
+      permit(
+        proof.branch === branch &&
+          proof.files.length === files.length &&
+          files.every((f) => proof.files.some((v) => v.path === f.path && v.digest === f.digest)),
+      );
+      if (!row.proof || proof.receipt)
+        permit(
+          proof.receipt &&
+            proof.receipt.task === row.task &&
+            proof.receipt.request === id &&
+            proof.receipt.base === row.base,
+        );
+      const result = await api.observe(
+        proof.number,
+        proof.branch,
+        proof.files,
+        proof.head,
+        proof.receipt,
+      );
+      requireThat(result.proof.createdAt === proof.createdAt);
       const o = result.observation;
+      createdAt = proof.createdAt;
       git = o.state;
+      url = o.url;
+      gitObservedAt = new Date().toISOString();
       if (o.state === 'merged' && o.commit) {
-        const targets = await delivery(p, row.task, scope, proof, o.commit, o.url, repo);
-        for (const item of items)
-          Object.assign(
-            item,
-            targets.find((t) => t.name === item.name),
-          );
+        const targets = await delivery(p, row.task, scope, proof, o.commit, o.url, repo, {
+          owner: row.owner,
+          names: nodes.map((n) => n.name),
+          connect,
+        });
+        for (const item of items) {
+          const target = targets.find((t) => t.name === item.name);
+          if (target) Object.assign(item, target);
+          else item.reason = 'awaitingSync';
+        }
       }
-    } catch {
+    } catch (e) {
       git = 'unknown';
+      reason =
+        e instanceof Failure && e.status === 403
+          ? 'scmDenied'
+          : row.proof
+            ? 'unavailable'
+            : 'awaitingReceipt';
     }
   }
-  if (row.mode === 'kubernetesIntent') {
+  if (row.mode === 'kubernetesIntent' && nodes.some((n) => n.uid)) {
     const access = p.access.find(
       (v) =>
+        (!v.group || v.group === row.owner) &&
         v.scope.cluster === scope.cluster &&
         v.scope.namespace === scope.namespace &&
         v.allowed('observeIntent'),
     );
-    if (access)
+    if (!access) reason = 'clusterDenied';
+    else
       try {
         const c = await connect(access);
-        permit(isComposition(profile?.version) && (await runtime(c)) === profile.version);
-        for (const [i, n] of nodes.entries())
-          if (n.uid)
-            try {
-              permit(await authorized(c, 'get', resources.stack, n.name));
-              const { stack, rawSpec } = await readStack(c, n.name);
-              requireThat(
-                stack.metadata.uid === n.uid && stack.metadata.generation === n.generation,
-              );
-              Object.assign(items[i], projection(c, stack, rawSpec));
-            } catch {
-              /* preserve the receipt only */
-            }
+        permit(supportsNativeBindings(profile?.version) && (await runtime(c)) === profile.version);
+        for (let start = 0; start < nodes.length; start += 4) {
+          await Promise.all(
+            nodes.slice(start, start + 4).map(async (n, i) => {
+              if (!n.uid) return;
+              const item = items[start + i];
+              try {
+                permit(await authorized(c, 'get', resources.stack, n.name));
+                const { stack, rawSpec } = await readStack(c, n.name);
+                requireThat(
+                  stack.metadata.uid === n.uid && stack.metadata.generation === n.generation,
+                );
+                const row = summary(stack);
+                Object.assign(item, projection(c, stack, rawSpec), {
+                  drift: row.current === true ? row.drift : 'Unknown',
+                  observedAt: new Date().toISOString(),
+                });
+              } catch (e) {
+                item.reason =
+                  e instanceof Failure && e.status === 403 ? 'clusterDenied' : 'unknown';
+              }
+            }),
+          );
+        }
       } catch {
-        /* no inference from a missing reader */
+        reason = 'unavailable';
       }
   }
-  const { item, version, owner, destination, mode, status, created } = row;
+  const { item, version, owner, destination, mode, status, created, changed } = row;
+  if (!reason && !git && ['received', 'uncertain', 'partial'].includes(status))
+    reason = 'uncertain';
+  const times = items.flatMap((i) => (i.observedAt ? [i.observedAt] : []));
   return {
     id,
     item,
@@ -380,9 +545,14 @@ export async function requestDetail(
     mode,
     status,
     created,
+    changed,
     git,
     createdAt,
+    task,
+    url,
+    reason,
     items,
-    observedAt: new Date().toISOString(),
+    gitObservedAt,
+    observedAt: times.length === items.length ? times.sort()[0] : (gitObservedAt ?? changed),
   };
 }

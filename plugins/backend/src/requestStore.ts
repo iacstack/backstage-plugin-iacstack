@@ -13,6 +13,9 @@ const records = 'iacstack_orders',
   children = 'iacstack_children',
   events = 'iacstack_events',
   tickets = 'iacstack_confirmations';
+const pending = 'iacstack_dispatch';
+const paths = 'iacstack_path_claims';
+const dispatchMigration = '002_order_dispatch';
 const now = () => new Date().toISOString();
 const migration = '001_request_receipts';
 export const journalSettings = z
@@ -21,6 +24,14 @@ export const journalSettings = z
     retentionDays: z.number().int().min(1).max(3650).default(90),
     replayDays: z.number().int().min(1).max(3650),
     writesEnabled: z.boolean(),
+    maintenance: z
+      .object({
+        enabled: z.boolean(),
+        intervalHours: z.number().int().min(1).max(168).default(24),
+        batchSize: z.number().int().min(1).max(100).default(100),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 export type JournalConfig = z.infer<typeof journalSettings>;
@@ -30,72 +41,101 @@ export async function openStore(service: DatabaseService, config: JournalConfig)
     await db.migrate.latest({
       tableName: 'iacstack_migrations',
       migrationSource: {
-        getMigrations: async () => [migration],
-        getMigrationName: () => migration,
-        getMigration: async () => ({
-          up: async (tx: DB) => {
-            await tx.schema.createTable(tickets, (t) => {
-              t.string('id').primary();
-              t.string('binding').notNullable();
-              t.string('expires').notNullable();
-            });
-            await tx.schema.createTable(records, (t) => {
-              t.string('id').primary();
-              for (const k of [
-                'tenant',
-                'actor',
-                'owner',
-                'boundary',
-                'destination',
-                'mode',
-                'catalog',
-                'item',
-                'version',
-                'digest',
-                'created',
-                'changed',
-                'status',
-                'stamp',
-                'task',
-                'source',
-              ])
-                t.string(k).notNullable();
-              t.string('closed');
-              t.text('proof');
-              t.unique(['tenant', 'task']);
-              t.index(['tenant', 'boundary', 'created', 'id']);
-            });
-            await tx.schema.createTable(children, (t) => {
-              t.string('request').notNullable();
-              t.string('name').notNullable();
-              t.text('dependencies').notNullable();
-              t.string('reservation').unique().notNullable();
-              t.string('digest').notNullable();
-              t.string('status').notNullable();
-              t.string('uid');
-              t.integer('generation');
-              t.primary(['request', 'name']);
-            });
-            await tx.schema.createTable(events, (t) => {
-              t.increments('seq');
-              t.string('request').index();
-              t.string('name');
-              t.string('status');
-              t.string('at');
-              t.string('evidence');
-            });
-          },
-          down: async () => {
-            throw Error('Preserve request history');
-          },
-        }),
+        getMigrations: async () => [migration, dispatchMigration],
+        getMigrationName: (name: string) => name,
+        getMigration: async (name: string) =>
+          name === dispatchMigration
+            ? {
+                up: async (tx: DB) => {
+                  await tx.schema.alterTable(tickets, (t) => t.string('tenant'));
+                  await tx.schema.alterTable(records, (t) => t.string('base'));
+                  await tx.schema.createTable(pending, (t) => {
+                    t.string('request').primary();
+                    t.string('tenant').notNullable();
+                    t.string('task');
+                    t.unique(['tenant', 'task']);
+                  });
+                  await tx.schema.createTable(paths, (t) => {
+                    t.string('key').primary();
+                    t.string('request').notNullable().index();
+                  });
+                  // 001 already reserves physical cluster/namespace/name globally.
+                  // Keep those exact keys and child rows across the upgrade.
+                },
+                down: async () => {
+                  throw Error('Preserve dispatch and replay history');
+                },
+              }
+            : {
+                up: async (tx: DB) => {
+                  await tx.schema.createTable(tickets, (t) => {
+                    t.string('id').primary();
+                    t.string('binding').notNullable();
+                    t.string('expires').notNullable();
+                  });
+                  await tx.schema.createTable(records, (t) => {
+                    t.string('id').primary();
+                    for (const k of [
+                      'tenant',
+                      'actor',
+                      'owner',
+                      'boundary',
+                      'destination',
+                      'mode',
+                      'catalog',
+                      'item',
+                      'version',
+                      'digest',
+                      'created',
+                      'changed',
+                      'status',
+                      'stamp',
+                      'task',
+                      'source',
+                    ])
+                      t.string(k).notNullable();
+                    t.string('closed');
+                    t.text('proof');
+                    t.unique(['tenant', 'task']);
+                    t.index(['tenant', 'boundary', 'created', 'id']);
+                  });
+                  await tx.schema.createTable(children, (t) => {
+                    t.string('request').notNullable();
+                    t.string('name').notNullable();
+                    t.text('dependencies').notNullable();
+                    t.string('reservation').unique().notNullable();
+                    t.string('digest').notNullable();
+                    t.string('status').notNullable();
+                    t.string('uid');
+                    t.integer('generation');
+                    t.primary(['request', 'name']);
+                  });
+                  await tx.schema.createTable(events, (t) => {
+                    t.increments('seq');
+                    t.string('request').index();
+                    t.string('name');
+                    t.string('status');
+                    t.string('at');
+                    t.string('evidence');
+                  });
+                },
+                down: async () => {
+                  throw Error('Preserve request history');
+                },
+              },
       },
     });
-  for (const table of [tickets, records, children, events])
+  for (const table of [tickets, records, children, events, pending, paths])
     requireThat(await db.schema.hasTable(table), 503, 'MigrationRequired');
   requireThat(
     (await db.schema.hasTable('iacstack_migrations')) &&
-      (await db('iacstack_migrations').where({ name: migration }).first()),
+      (await db('iacstack_migrations').whereIn('name', [migration, dispatchMigration])).length ===
+        2,
+    503,
+    'MigrationRequired',
+  );
+  requireThat(
+    (await db.schema.hasColumn(tickets, 'tenant')) && (await db.schema.hasColumn(records, 'base')),
     503,
     'MigrationRequired',
   );
@@ -122,6 +162,7 @@ type Row = Envelope & {
   created: string;
   changed: string;
   proof?: string;
+  base?: string;
 };
 type Child = {
   dependencies: string;
@@ -224,22 +265,27 @@ export class RequestStore {
     const id = randomUUID();
     await this.db(tickets).insert({
       id,
+      tenant: this.config.tenant,
       binding: hash([this.config.tenant, entry]),
       expires: new Date(Date.now() + 900000).toISOString(),
     });
     return id;
   }
-  async reserve(
+  // The task column stays non-null for 001 readers. This sentinel can never
+  // be a real task identifier. Only the dispatch table can claim a new order.
+  async register(
     entry: Envelope,
     id: string,
-    task: string,
-    files: { name: string; content: string }[],
+    files: { name: string; content: string; path: string }[],
     physical: string,
+    repository?: string,
+    base?: string,
   ) {
-    permit(this.config.writesEnabled && /^[a-zA-Z0-9_-]{1,128}$/.test(task));
+    permit(this.config.writesEnabled);
+    const task = 'pending:' + id;
     const tenant = this.config.tenant,
       created = now();
-    const ticket = await this.db(tickets).where({ id }).first();
+    const ticket = await this.db(tickets).where({ id, tenant }).first();
     requireThat(ticket && ticket.binding === hash([tenant, entry]) && ticket.expires > created);
     const existing = () =>
       this.db(records)
@@ -247,12 +293,23 @@ export class RequestStore {
         .first();
     try {
       await this.db.transaction(async (tx) => {
+        const validTicket = await tx(tickets)
+          .where({ id, tenant, binding: hash([tenant, entry]) })
+          .where('expires', '>', now())
+          .first();
+        requireThat(validTicket);
+        await tx(pending).insert({ tenant, request: id });
+        if (repository)
+          await tx(paths).insert(
+            files.map((f) => ({ request: id, key: hash([repository, f.path]) })),
+          );
         await tx(records).insert({
           ...entry,
+          base: base ?? null,
           tenant,
           id,
           task,
-          status: 'received',
+          status: 'registered',
           created,
           changed: created,
         });
@@ -268,7 +325,7 @@ export class RequestStore {
             reservation: hash([physical, f.name]),
           })),
         );
-        await tx(events).insert({ request: id, status: 'received', at: created });
+        await tx(events).insert({ request: id, status: 'registered', at: created });
       });
     } catch (e) {
       if (await existing()) return false;
@@ -284,6 +341,52 @@ export class RequestStore {
       throw e;
     }
     return true;
+  }
+  async bind(entry: Envelope, id: string, task: string, worker: boolean) {
+    permit(this.config.writesEnabled && /^[a-zA-Z0-9_-]{1,128}$/.test(task));
+    const tenant = this.config.tenant;
+    return this.db.transaction(async (tx) => {
+      const target = {
+        tenant,
+        id,
+        actor: entry.actor,
+        stamp: entry.stamp,
+        boundary: entry.boundary,
+        source: entry.source,
+      };
+      const claimed = await tx(pending)
+        .where({ tenant, request: id })
+        .where(function () {
+          this.whereNull('task').orWhere({ task });
+        })
+        .update({ task });
+      if (!claimed) {
+        // A duplicate task delivery can only read a matching completed claim.
+        const prior = await tx(records)
+          .where({ ...target, task })
+          .first();
+        requireThat(prior);
+        return false;
+      }
+      requireThat(
+        await tx(tickets)
+          .where({ tenant, id, binding: hash([tenant, entry]) })
+          .where('expires', '>', now())
+          .first(),
+      );
+      const at = now();
+      const status = worker ? 'received' : 'queued';
+      const changed = await tx(records)
+        .where(target)
+        .whereIn('status', ['registered', 'queued'])
+        .whereIn('task', ['pending:' + id, task])
+        .update({ task, status, changed: at });
+      requireThat(changed === 1);
+      if (worker) await tx(pending).where({ tenant, request: id, task }).delete();
+      if (worker || !(await tx(events).where({ request: id, status }).first()))
+        await tx(events).insert({ request: id, status, at });
+      return true;
+    });
   }
   async record(
     id: string,
@@ -397,15 +500,19 @@ export class RequestStore {
     };
   }
   async lookup(p: Session, id: string) {
-    const row: Row = await this.db(records).where({ tenant: this.config.tenant, id }).first();
-    requireThat(
-      row &&
-        grants(p).some(
-          (g) => g.id === row.boundary && ((g.own && row.actor === p.user) || g.group),
-        ),
-      404,
-      'NotFound',
-    );
+    const rights = grants(p);
+    const shared = rights.filter((g) => g.group).map((g) => g.id);
+    const own = rights.filter((g) => g.own).map((g) => g.id);
+    requireThat(shared.length || own.length, 404, 'NotFound');
+    const row: Row = await this.db(records)
+      .where({ tenant: this.config.tenant, id })
+      .where(function () {
+        this.whereIn('boundary', shared).orWhere(function () {
+          this.where({ actor: p.user }).whereIn('boundary', own);
+        });
+      })
+      .first();
+    requireThat(row, 404, 'NotFound');
     const nodes: Child[] = await this.db(children)
       .where({ request: id })
       .select('name', 'status', 'uid', 'generation', 'digest', 'dependencies');
@@ -424,17 +531,33 @@ export class RequestStore {
     const cutoff = new Date(
       Date.now() - 86400000 * Math.max(this.config.retentionDays, this.config.replayDays),
     ).toISOString();
-    await this.db.transaction(async (tx) => {
+    return this.db.transaction(async (tx) => {
       const ids = (
         await tx(records)
           .where({ tenant: this.config.tenant })
           .where('closed', '<', cutoff)
-          .limit(100)
+          .where('status', 'refused')
+          .limit(this.config.maintenance?.batchSize ?? 100)
           .select('id')
       ).map((r) => r.id);
-      for (const t of [events, children]) await tx(t).whereIn('request', ids).delete();
-      await tx(records).whereIn('id', ids).delete();
-      await tx(tickets).where('expires', '<', cutoff).delete();
+      for (const t of [events, children, paths, pending])
+        await tx(t).whereIn('request', ids).delete();
+      const tenant = this.config.tenant;
+      await tx(records).where({ tenant, status: 'refused' }).whereIn('id', ids).delete();
+      const expired = await tx(tickets)
+        .where({ tenant })
+        .where('expires', '<', cutoff)
+        .whereNotIn('id', tx(records).select('id'))
+        .select('id')
+        .limit(this.config.maintenance?.batchSize ?? 100);
+      await tx(tickets)
+        .where({ tenant })
+        .whereIn(
+          'id',
+          expired.map((x) => x.id),
+        )
+        .delete();
+      return { closed: ids.length, tickets: expired.length };
     });
   }
 }
