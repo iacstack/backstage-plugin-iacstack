@@ -12,7 +12,7 @@ import {
   validChoices,
 } from './CatalogFields.js';
 import type { Library } from './model.js';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import {
   ArrowRight,
   CircleCheck,
@@ -155,36 +155,78 @@ function outputChoices(
 ) {
   const consumer = modules[moduleKey(node.offering)],
     prop = consumer.schema.properties[key];
-  if (
-    !consumer.wireProfile ||
-    consumer.contexts?.[key] ||
-    consumer.allowedOverrides?.[key] ||
-    !publicKey(key) ||
-    prop.enum ||
-    prop.pattern ||
-    prop.minimum !== undefined ||
-    prop.maximum !== undefined
-  )
-    return [];
-  return stacks
-    .slice(0, stacks.indexOf(node))
-    .flatMap((n) => {
-      const producer = modules[moduleKey(n.offering)];
-      if (
-        !node.dependsOn.includes(n.name) ||
-        !producer.wireProfile ||
-        producer.reconciliation?.mode !== 'Continuous'
-      )
-        return [];
-      return Object.entries(producer.outputs ?? {})
-        .filter(([, o]) => o.type === prop.type)
-        .map(([name]) => ({ stack: n.name, name }));
-    })
-    .sort(
-      (a, b) =>
-        Number(b.name === key) - Number(a.name === key) ||
-        outputID(a).localeCompare(outputID(b), 'en'),
-    );
+  const choices: Output[] = [];
+  const exclusions: { source: string; reason: string }[] = [];
+  function exclude(source: string, reason: string) {
+    exclusions.push({ source, reason });
+  }
+  // Mirror validateGraph for feedback. Preview and submission revalidate the graph.
+  const field = node.name + '.' + key;
+  if (!consumer.wireProfile)
+    exclude(field, 'Create a native version of the consumer to bind outputs.');
+  if (consumer.contexts?.[key]) exclude(field, 'The platform supplies this field through context.');
+  if (consumer.allowedOverrides?.[key])
+    exclude(field, 'An override rule requires an explicit value.');
+  if (!publicKey(key))
+    exclude(field, 'This input is reserved. Only public fields can receive outputs.');
+  if (prop.enum) exclude(field, 'Select an allowed value instead of a dynamic output.');
+  if (prop.pattern !== undefined)
+    exclude(field, 'A pattern requires a value that can be validated before execution.');
+  if (prop.minimum !== undefined || prop.maximum !== undefined)
+    exclude(field, 'Bounds require a value that can be validated before execution.');
+  if (exclusions.length) return { choices, exclusions };
+  for (const [i, n] of stacks.entries()) {
+    if (n === node) continue;
+    const producer = modules[moduleKey(n.offering)];
+    if (i >= stacks.indexOf(node)) exclude(n.name, 'Add the producer before the consumer.');
+    else if (!producer.wireProfile) exclude(n.name, 'Use a native producer with public outputs.');
+    else if (producer.reconciliation?.mode !== 'Continuous')
+      exclude(n.name, 'Use a Continuous producer.');
+    else if (!node.dependsOn.includes(n.name))
+      exclude(n.name, 'Select this stack as a direct dependency.');
+    else if (!Object.keys(producer.outputs ?? {}).length)
+      exclude(n.name, 'Publish a typed public output in a new producer version.');
+    else
+      for (const [name, o] of Object.entries(producer.outputs ?? {})) {
+        if (o.type === prop.type) choices.push({ stack: n.name, name });
+        else
+          exclude(
+            n.name + '.' + name + ' (' + o.type + ')',
+            'Output type must match the input type.',
+          );
+      }
+  }
+  if (stacks.length === 1) exclude(field, 'Add the producer before the consumer.');
+  choices.sort(
+    (a, b) =>
+      Number(b.name === key) - Number(a.name === key) ||
+      outputID(a).localeCompare(outputID(b), 'en'),
+  );
+  return { choices, exclusions };
+}
+function compatible(from: Property, to: Property) {
+  if (from.type !== to.type) return false;
+  if (from.enum) return from.enum.every((v) => fits(to, v));
+  return (
+    !to.enum &&
+    (!to.pattern || from.pattern === to.pattern) &&
+    (from.minimum ?? -Infinity) >= (to.minimum ?? -Infinity) &&
+    (from.maximum ?? Infinity) <= (to.maximum ?? Infinity)
+  );
+}
+function sharing(shared: Schema, field: string, consumer: Schema, input: string) {
+  const from = shared.properties[field],
+    to = consumer.properties[input];
+  return (
+    !!from &&
+    !outputOnly(to) &&
+    !field.endsWith('_ref') &&
+    !input.endsWith('_ref') &&
+    compatible(from, to) &&
+    (!consumer.required.includes(input) ||
+      shared.required.includes(field) ||
+      from.default !== undefined)
+  );
 }
 function wouldCycle(stacks: Stack[], node: Stack, dependency: string) {
   const seen = new Set<string>();
@@ -207,6 +249,7 @@ function PublicationsEditor({
   const [name, setName] = useState(''),
     [type, setType] = useState<Property['type']>('string');
   const outputs = offering.outputs ?? {};
+  const outputHelp = useId();
   return (
     <section className="of-section of-schema">
       <h4>
@@ -269,6 +312,7 @@ function PublicationsEditor({
           </select>
         </label>
         <button
+          aria-describedby={outputHelp}
           disabled={
             Object.keys(outputs).length >= 32 ||
             !/^[a-z][a-z0-9_]{0,31}$/.test(name) ||
@@ -284,9 +328,15 @@ function PublicationsEditor({
           {t('Add output')}
         </button>
       </div>
-      {name && !publicKey(name) && (
-        <small role="alert">{t('Choose a public, non-sensitive output name.')}</small>
-      )}
+      <small id={outputHelp}>
+        {t(
+          name && !publicKey(name)
+            ? 'Choose a public, non-sensitive output name.'
+            : Object.keys(outputs).length >= 32
+              ? 'A producer can publish up to 32 outputs.'
+              : 'Use a unique lowercase name starting with a letter. Digits and underscores are allowed.',
+        )}
+      </small>
       <details>
         <summary>{t('Public execution metadata · Optional')}</summary>
         <label>
@@ -335,7 +385,9 @@ function OrderForm({
   base,
   selected,
   entry,
+  onSimulated,
 }: {
+  onSimulated?: () => void;
   entry?: Entry;
   form: Form;
   call: Call;
@@ -349,6 +401,7 @@ function OrderForm({
   const [service, setService] = useState(''),
     [values, setValues] = useState<Record<string, Value>>({});
   const sample = !!definition;
+  const simulationHelp = useId();
   const destinations = library?.destinations ?? [];
   const [chosen, choose] = useState('');
   const destination =
@@ -550,7 +603,13 @@ function OrderForm({
       {sample ? (
         <>
           {inputs}
+          {(!complete || busy) && (
+            <small id={simulationHelp}>
+              {t(busy ? 'Generating preview…' : 'Complete the required fields to continue.')}
+            </small>
+          )}
           <button
+            aria-describedby={!complete || busy ? simulationHelp : undefined}
             disabled={!complete || busy}
             onClick={async () => {
               wait(true);
@@ -559,6 +618,7 @@ function OrderForm({
                   files: { path: string; content: string }[];
                 };
                 show({ key, files: res.files });
+                if (res.files.length) onSimulated?.();
               } catch {
                 show({ key, error: 'Simulation unavailable. Check bindings and inputs.' });
               } finally {
@@ -645,6 +705,9 @@ function Designer({
     [preview, simulate] = useState(false);
   const [identifying, identityForm] = useState(!base || d.kind === 'Offering');
   const [edited, text] = useState<string>();
+  const [legacyBase] = useState(() => !!base && d.kind === 'Offering' && !d.wireProfile);
+  const [simulated, record] = useState<string>();
+  const migration = legacyBase && d.kind === 'Offering' && !!d.wireProfile;
   const simulationRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (preview) simulationRef.current?.scrollIntoView({ block: 'start' });
@@ -713,32 +776,76 @@ function Designer({
             .filter(([key, b]) => {
               const o = modules[moduleKey(n.offering)];
               if ('output' in b)
-                return !outputChoices(d.stacks, modules, n, key).some(
+                return !outputChoices(d.stacks, modules, n, key).choices.some(
                   (v) => outputID(v) === outputID(b.output),
                 );
               return (
                 outputOnly(o.schema.properties[key]) &&
-                !('useDefault' in b && !o.schema.required.includes(key))
+                !(
+                  'useDefault' in b &&
+                  (!o.schema.required.includes(key) ||
+                    o.schema.properties[key].default !== undefined)
+                )
               );
             })
             .map(([key]) => n.name + '.' + key),
         );
   const missingOutput = missingOutputs.length > 0;
-  const invalidOverride =
-    d.kind === 'Offering' &&
-    Object.entries(d.allowedOverrides ?? {}).some(([key, rule]) => {
-      const p = d.schema.properties[key];
-      return (
-        !!d.contexts?.[key] ||
-        !p ||
-        !rule.enum.every((v) => fits(p, v)) ||
-        (p.default !== undefined && !rule.enum.some((v) => printable(v) === printable(p.default!)))
-      );
-    });
-  const invalidSchema = Object.values(
+  const diagnostics = useId();
+  const invalidBindings =
+    d.kind === 'Offering'
+      ? []
+      : d.stacks.flatMap((n) => {
+          const schema = modules[moduleKey(n.offering)].schema;
+          return Object.entries(n.parameters)
+            .filter(
+              ([k, b]) =>
+                ('fixed' in b && !fits(schema.properties[k], b.fixed)) ||
+                ('shared' in b && !sharing(d.shared, b.shared, schema, k)),
+            )
+            .map(([k]) => n.name + '.' + k);
+        });
+  const unused =
+    d.kind === 'Offering'
+      ? []
+      : Object.keys(d.shared.properties).filter(
+          (k) =>
+            !d.stacks.some((n) =>
+              Object.values(n.parameters).some((b) => 'shared' in b && b.shared === k),
+            ),
+        );
+  const invalidRules =
+    d.kind !== 'Offering'
+      ? []
+      : Object.entries(d.allowedOverrides ?? {})
+          .filter(([key, rule]) => {
+            const p = d.schema.properties[key];
+            return (
+              !!d.contexts?.[key] ||
+              !p ||
+              !rule.enum.every((v) => fits(p, v)) ||
+              (p.default !== undefined &&
+                !rule.enum.some((v) => printable(v) === printable(p.default!)))
+            );
+          })
+          .map(([k]) => k);
+  const invalidOverride = invalidRules.length > 0;
+  const invalidDefaults = Object.entries(
     d.kind === 'Offering' ? d.schema.properties : d.shared.properties,
-  ).some((p) => !validChoices(p));
+  )
+    .filter(([, p]) => !validChoices(p))
+    .map(([k]) => k);
+  const invalidSchema = invalidDefaults.length > 0;
+  const invalidGraph = !!(invalidBindings.length || unused.length);
+  const sourceMismatch =
+    d.kind === 'Offering' &&
+    !!d.wireProfile &&
+    (!d.source.release || !['argo', 'tekton'].includes(d.source.engine ?? ''));
+  const needsSimulation = migration && simulated !== JSON.stringify(payload);
   const enabled =
+    !needsSimulation &&
+    !sourceMismatch &&
+    !invalidGraph &&
     !invalidSchema &&
     !invalidOverride &&
     !missingOutput &&
@@ -748,21 +855,16 @@ function Designer({
     (d.kind === 'Offering'
       ? !!d.source.path
       : d.stacks.length > 0 &&
-        d.stacks.every(
-          (n) =>
-            n.dependsOn.every((v) => names.includes(v)) &&
-            Object.entries(n.parameters).every(
-              ([key, b]) =>
-                !('fixed' in b) ||
-                fits(modules[moduleKey(n.offering)].schema.properties[key], b.fixed),
-            ),
-        )) &&
+        d.stacks.every((n) => n.dependsOn.every((v) => names.includes(v)))) &&
     (!base || Number(d.version.slice(1)) > Number(base.version.slice(1)));
   return (
     <section className={'of-designer ' + (d.kind === 'Offering' ? 'of-offering' : 'of-path')}>
       <div className="ia-line of-heading">
         <button
-          disabled={(!d.id || missingOutput || invalidSchema || invalidOverride) && !preview}
+          disabled={
+            (!d.id || missingOutput || invalidSchema || invalidOverride || invalidGraph) && !preview
+          }
+          aria-describedby={diagnostics}
           onClick={() => simulate(!preview)}
         >
           <Eye />
@@ -779,6 +881,9 @@ function Designer({
         )}
         {base && (
           <small>
+            <span id={diagnostics + '-identity'}>
+              {t('Keep the published ID when creating a version.')}
+            </span>{' '}
             {t('New version from')} {moduleKey(base)} · {base.digest.slice(0, 12)}
           </small>
         )}
@@ -800,6 +905,7 @@ function Designer({
                 ) : (
                   <input
                     disabled={k === 'id' && !!base}
+                    aria-describedby={k === 'id' && base ? diagnostics + '-identity' : undefined}
                     maxLength={k === 'title' ? 64 : 26}
                     value={d[k]}
                     onChange={(e) => set({ ...d, [k]: e.target.value })}
@@ -874,6 +980,39 @@ function Designer({
           {d.kind === 'Offering' ? (
             <>
               <h4>{t('Execution binding')}</h4>
+              {legacyBase && !d.wireProfile && (
+                <>
+                  <p>
+                    {t(
+                      'Start with OnDemand, review the native binding, simulate the new version and compare it with the original.',
+                    )}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      set({
+                        ...d,
+                        apiVersion: 'portal.iacstack.io/v1alpha3',
+                        wireProfile: 'native-json-v1',
+                        lifecycle: { deletionPolicy: 'Retain' },
+                        reconciliation: { mode: 'OnDemand' },
+                      })
+                    }
+                  >
+                    {t('Create a new native version')}
+                  </button>
+                </>
+              )}
+              {base && (
+                <>
+                  <button type="button" disabled aria-describedby={diagnostics + '-controller'}>
+                    {t('Migrate to Controller catalog')}
+                  </button>
+                  <small id={diagnostics + '-controller'}>
+                    {t('Unavailable until a compatible Controller release has been qualified.')}
+                  </small>
+                </>
+              )}
               <label>
                 {t('First sync and drift policy')}
                 <select
@@ -1053,6 +1192,11 @@ function Designer({
                             <input
                               type="checkbox"
                               checked={!!d.allowedOverrides?.[k]}
+                              aria-describedby={
+                                !validChoices(p) || (p.enum?.length ?? 0) > 16
+                                  ? diagnostics + '-choice-' + k
+                                  : undefined
+                              }
                               disabled={
                                 !d.allowedOverrides?.[k] &&
                                 (!validChoices(p) || (p.enum?.length ?? 0) > 16)
@@ -1068,12 +1212,18 @@ function Designer({
                               }}
                             />
                             {k} {t('· requires independent destination authorization')}
-                            {(p.enum?.length ?? 0) > 16 && (
-                              <small>
-                                {t(
-                                  'Only lists with at most 16 choices support operational overrides.',
-                                )}
+                            {!validChoices(p) ? (
+                              <small id={diagnostics + '-choice-' + k}>
+                                {t('Check the allowed values and defaults before preview.')}
                               </small>
+                            ) : (
+                              (p.enum?.length ?? 0) > 16 && (
+                                <small id={diagnostics + '-choice-' + k}>
+                                  {t(
+                                    'Only lists with at most 16 choices support operational overrides.',
+                                  )}
+                                </small>
+                              )
                             )}
                             {d.allowedOverrides?.[k] && (
                               <code>{d.allowedOverrides[k].enum.map(printable).join(', ')}</code>
@@ -1127,10 +1277,15 @@ function Designer({
           ) : (
             <>
               <div className="ia-line of-toolbar">
-                <button className="primary" disabled={d.stacks.length >= 12} onClick={add}>
+                <button
+                  className="primary"
+                  aria-describedby={diagnostics + '-limit'}
+                  disabled={d.stacks.length >= 12}
+                  onClick={add}
+                >
                   <Plus /> {t('Add offerings')}
                 </button>
-                <span>{d.stacks.length} / 12 stacks</span>
+                <span id={diagnostics + '-limit'}>{d.stacks.length} / 12 stacks</span>
               </div>
               {d.stacks.length ? (
                 <Flow
@@ -1145,7 +1300,18 @@ function Designer({
                         key,
                         ...('output' in b
                           ? { from: outputID(b.output), source: b.output.stack }
-                          : {}),
+                          : {
+                              binding:
+                                'expose' in b
+                                  ? t('Exposed')
+                                  : 'fixed' in b
+                                    ? t('Fixed')
+                                    : 'shared' in b
+                                      ? t('Shared ·') + ' ' + b.shared
+                                      : 'context' in b
+                                        ? t('Context ·') + ' ' + b.context
+                                        : t('Default or omit'),
+                            }),
                       })),
                       outputs: Object.keys(o.outputs ?? {}),
                     };
@@ -1194,7 +1360,8 @@ function Designer({
                       <input value={rename} onChange={(e) => text(e.target.value)} maxLength={26} />
                     </label>
                     <button
-                      disabled={!valid(rename) || names.includes(rename)}
+                      disabled={!valid(rename) || rename === 'shared' || names.includes(rename)}
+                      aria-describedby={diagnostics + '-rename'}
                       onClick={() => {
                         set({
                           ...d,
@@ -1219,6 +1386,11 @@ function Designer({
                     </button>
                     <button
                       disabled={d.stacks.some((n) => references(n, node.name))}
+                      aria-describedby={
+                        d.stacks.some((n) => references(n, node.name))
+                          ? diagnostics + '-remove'
+                          : undefined
+                      }
                       onClick={() => {
                         set({ ...d, stacks: d.stacks.filter((n) => n !== node) });
                         select(0);
@@ -1229,8 +1401,17 @@ function Designer({
                     </button>
                   </div>
 
+                  <small id={diagnostics + '-rename'}>
+                    {t(
+                      !valid(rename) || rename === 'shared' || names.includes(rename)
+                        ? 'Enter a new, unique lowercase stack name.'
+                        : 'Click Rename to update the graph and references.',
+                    )}
+                  </small>
                   {d.stacks.some((n) => references(n, node.name)) && (
-                    <small>{t('Disconnect downstream inputs before removing this stack.')}</small>
+                    <small id={diagnostics + '-remove'}>
+                      {t('Disconnect downstream inputs before removing this stack.')}
+                    </small>
                   )}
                   <h4>{t('Depends on')}</h4>
                   {module.wireProfile && (
@@ -1243,34 +1424,44 @@ function Designer({
                   <div className="ia-line">
                     {Array.from(new Set([...names, ...node.dependsOn]))
                       .filter((k) => k !== node.name)
-                      .map((k) => (
-                        <label key={k}>
-                          <input
-                            type="checkbox"
-                            disabled={
-                              references(node, k) ||
-                              (!node.dependsOn.includes(k) &&
-                                (wouldCycle(d.stacks, node, k) ||
-                                  d.stacks.some(
+                      .map((k) => {
+                        const reason = references(node, k)
+                          ? 'Disconnect the linked input before removing this dependency.'
+                          : node.dependsOn.includes(k)
+                            ? undefined
+                            : wouldCycle(d.stacks, node, k)
+                              ? 'This dependency would create a cycle.'
+                              : d.stacks.some(
                                     (v) =>
                                       v.name === k &&
                                       modules[moduleKey(v.offering)]?.reconciliation?.mode ===
                                         'OnDemand',
-                                  )))
-                            }
-                            checked={node.dependsOn.includes(k)}
-                            onChange={(e) =>
-                              change({
-                                dependsOn: e.target.checked
-                                  ? [...node.dependsOn, k]
-                                  : node.dependsOn.filter((n) => n !== k),
-                              })
-                            }
-                          />
-                          {k}
-                          {!names.includes(k) && ' ' + t('· missing')}
-                        </label>
-                      ))}
+                                  )
+                                ? 'Use a Continuous producer.'
+                                : undefined;
+                        return (
+                          <div key={k}>
+                            <label>
+                              <input
+                                type="checkbox"
+                                disabled={!!reason}
+                                aria-describedby={reason ? diagnostics + '-dep-' + k : undefined}
+                                checked={node.dependsOn.includes(k)}
+                                onChange={(e) =>
+                                  change({
+                                    dependsOn: e.target.checked
+                                      ? [...node.dependsOn, k]
+                                      : node.dependsOn.filter((n) => n !== k),
+                                  })
+                                }
+                              />
+                              {k}
+                              {!names.includes(k) && ' ' + t('· missing')}
+                            </label>
+                            {reason && <small id={diagnostics + '-dep-' + k}>{t(reason)}</small>}
+                          </div>
+                        );
+                      })}
                   </div>
                   {d.stacks.some((n) => n.dependsOn.some((k) => !names.includes(k))) && (
                     <p role="alert">{t('Remove or replace missing dependencies.')}</p>
@@ -1284,7 +1475,11 @@ function Designer({
                   </div>
                   {Object.entries(module.schema.properties).map(([k, p]) => {
                     const b = node.parameters[k];
-                    const choices = outputChoices(d.stacks, modules, node, k);
+                    const { choices, exclusions } = outputChoices(d.stacks, modules, node, k);
+                    const field = node.name + '.' + k;
+                    const fieldId = diagnostics + '-' + k;
+                    const invalid =
+                      missingOutputs.includes(field) || invalidBindings.includes(field);
                     const onlyOutput = outputOnly(p);
                     const write = (value: Binding) =>
                       change({ parameters: { ...node.parameters, [k]: value } });
@@ -1299,6 +1494,8 @@ function Designer({
 
                         <select
                           disabled={!!module.contexts?.[k]}
+                          aria-invalid={invalid}
+                          aria-describedby={fieldId}
                           aria-label={t('Binding for') + ' ' + k}
                           value={
                             'output' in b
@@ -1342,6 +1539,16 @@ function Designer({
                             );
                           }}
                         >
+                          {invalid && 'output' in b && (
+                            <option disabled value={'output:' + outputID(b.output)}>
+                              {outputID(b.output)} · {t('Unavailable')}
+                            </option>
+                          )}
+                          {invalid && 'shared' in b && (
+                            <option disabled value={'shared:' + b.shared}>
+                              {b.shared} · {t('Unavailable')}
+                            </option>
+                          )}
                           {choices.length > 0 && (
                             <optgroup label={t('Dependency outputs')}>
                               {choices.map((o) => (
@@ -1372,7 +1579,7 @@ function Designer({
                               </option>
                             ))}
                           {Object.entries(d.shared.properties)
-                            .filter(([, f]) => f.type === p.type && !k.endsWith('_ref'))
+                            .filter(([s]) => sharing(d.shared, s, module.schema, k))
                             .map(([s]) => (
                               <option key={s} value={'shared:' + s}>
                                 {t('Shared ·')} {s}
@@ -1399,9 +1606,14 @@ function Designer({
                                     : printable(p.default)}
                           </code>
                         )}
-                        {missingOutputs.includes(node.name + '.' + k) ? (
+                        {invalid ? (
                           <small className="of-invalid">
-                            <CircleAlert /> {t('Connect an output…')}
+                            <CircleAlert />{' '}
+                            {t(
+                              missingOutputs.includes(field)
+                                ? 'Connect an output…'
+                                : 'Correct the binding or choose another source.',
+                            )}
                           </small>
                         ) : (
                           <small className="of-linked">
@@ -1417,12 +1629,38 @@ function Designer({
                                     : t('Bound')}
                           </small>
                         )}
-                        {onlyOutput && choices.length === 0 && (
-                          <small className="of-wide">
-                            {t('Choose an earlier dependency with a public')} {p.type}{' '}
-                            {t('output.')}
-                          </small>
-                        )}
+                        <div id={fieldId} className="of-wide">
+                          {onlyOutput && (
+                            <small>
+                              {t(
+                                'This field requires a public output. Omit it only when optional.',
+                              )}
+                            </small>
+                          )}
+                          {exclusions.length > 0 && (
+                            <details
+                              className="of-exclusions"
+                              open={invalid && choices.length === 0}
+                            >
+                              <summary>
+                                {t('Why are outputs unavailable?')} · {field} ({p.type})
+                              </summary>
+                              <ul>
+                                {exclusions.map(({ source, reason }) => (
+                                  <li key={source + reason}>
+                                    <code>{source}</code> · {t(reason)}
+                                  </li>
+                                ))}
+                              </ul>
+                            </details>
+                          )}
+                          {onlyOutput && choices.length === 0 && (
+                            <small className="of-wide">
+                              {t('Choose an earlier dependency with a public')} {p.type}{' '}
+                              {t('output.')}
+                            </small>
+                          )}
+                        </div>
                       </div>
                     );
                   })}
@@ -1438,9 +1676,52 @@ function Designer({
           )}
         </div>
       </div>
-      <div className="ia-line of-actions">
+      <div className="ia-line of-actions" id={diagnostics}>
+        {needsSimulation && (
+          <small>{t('Run a successful simulation of this version before previewing files.')}</small>
+        )}
+        {sourceMismatch && (
+          <small>{t('Choose an approved Argo or Tekton binding with a pinned release.')}</small>
+        )}
+        {!valid(d.id) && (
+          <small>
+            ID ·{' '}
+            {t(
+              'Use up to 26 lowercase letters, numbers and hyphens. Start and end with a letter or number.',
+            )}
+          </small>
+        )}
+        {!d.title.trim() && (
+          <small>
+            {t('Title')} · {t('A value is required.')}
+          </small>
+        )}
+        {(!/^v[1-9]\d{0,5}$/.test(d.version) ||
+          (base && Number(d.version.slice(1)) <= Number(base.version.slice(1)))) && (
+          <small>{t('Use a new version from v1 to v999999, higher than the original.')}</small>
+        )}
+        {d.kind === 'Offering' && !d.source.path && <small>{t('Choose a binding…')}</small>}
+        {!!invalidBindings.length && (
+          <p role="alert">
+            {invalidBindings.join(', ')} · {t('Correct the binding or choose another source.')}
+          </p>
+        )}
+        {!!unused.length && (
+          <p role="alert">
+            {unused.join(', ')} · {t('Bind these shared fields to an input or remove them.')}
+          </p>
+        )}
+        {invalidOverride && (
+          <p role="alert">
+            {invalidRules.join(', ')} ·{' '}
+            {t('Align the override with allowed values and defaults. Remove any context conflict.')}
+          </p>
+        )}
         {invalidSchema && (
-          <p role="alert">{t('Check the allowed values and defaults before preview.')}</p>
+          <p role="alert">
+            {invalidDefaults.join(', ')} ·{' '}
+            {t('Check the allowed values and defaults before preview.')}
+          </p>
         )}
         {missingOutput && (
           <p role="alert">
@@ -1457,12 +1738,19 @@ function Designer({
             form={form}
             target={target}
             definition={d}
+            onSimulated={() => record(JSON.stringify(payload))}
             base={base}
             call={call}
           />
         </div>
       ) : (
-        <Review payload={payload} enabled={enabled} call={call} />
+        <Review
+          payload={payload}
+          compare={migration}
+          diagnostics={diagnostics}
+          enabled={enabled}
+          call={call}
+        />
       )}
     </section>
   );
