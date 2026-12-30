@@ -1,11 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useCallback } from 'react';
 import { useLanguage } from './language.js';
 import type { Call } from './model.js';
+import { Drift, Guidance, RefreshStatus, StatusBadge, stale, useProgress } from './Progress.js';
 
 type Result = {
   state: 'submitted' | 'unknown' | 'unavailable' | 'closed' | 'merged' | 'open';
   targets?: { name: string; sync: string; state: string; drift: string; observedAt: string }[];
   url?: string;
+  reason?: string;
   observedAt?: string;
   createdAt?: string;
   mergedAt?: string;
@@ -19,95 +21,92 @@ const labels = {
   merged: 'Merged',
   open: 'Open for review',
 };
+// A merged review with missing targets is still waiting for delivery evidence.
+const terminal = (result: Result) =>
+  result.state === 'closed' ||
+  (result.state === 'merged' &&
+    !!result.targets?.length &&
+    result.targets.every(
+      (n) =>
+        n.sync === 'Synced' && ['Verified', 'No changes'].includes(n.state) && !stale(n.observedAt),
+    ));
 export function ProposalStatus({ id, call }: { id: string; call: Call }) {
   const { t } = useLanguage();
-  const [tick, refresh] = useState(0),
-    [data, set] = useState<Result>(),
-    [stale, age] = useState(false);
-  useEffect(() => {
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    set(undefined);
-    age(false);
-    call('proposals/' + encodeURIComponent(id), undefined, controller.signal)
-      .then((raw) => {
-        if (controller.signal.aborted) return;
-        const r = raw as Result;
-        if (!r || !Object.hasOwn(labels, r.state)) throw Error();
-        set(r);
-        if (r.observedAt)
-          timer = setTimeout(
-            () => age(true),
-            Math.max(0, Date.parse(r.observedAt) + 300000 - Date.now()),
-          );
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) set({ state: 'unavailable' });
-      });
-    return () => {
-      controller.abort();
-      clearTimeout(timer);
-    };
-  }, [id, call, tick]);
+  const read = useCallback(
+    async (signal: AbortSignal) => {
+      const data = (await call('proposals/' + encodeURIComponent(id), undefined, signal)) as Result;
+      if (!data || !Object.hasOwn(labels, data.state)) throw Error();
+      return data;
+    },
+    [id, call],
+  );
+  const progress = useProgress(id, read, terminal);
+  const { data, error } = progress;
+  const old = stale(data?.observedAt);
   return (
     <div className="ia-proposal">
-      <div role="status">
-        {data && (
-          <>
-            {data.createdAt && (
-              <p>
-                {t('PR created')} · {data.createdAt}
-              </p>
-            )}
-            <strong>{t(labels[data.state])}</strong>
-            {data.observedAt && (
-              <p>
-                {t('Observed at')} · {data.observedAt} {stale && t('Stale')}
-              </p>
-            )}
-            {data.commit && (
-              <p>
-                {data.mergedAt} · <code>{data.commit}</code>
-              </p>
-            )}
-            {!stale && data.url && /^https:\/\//.test(data.url) && (
-              <a href={data.url} target="_blank" rel="noreferrer">
-                {t('Review proposal')}
-              </a>
-            )}
-            {data.targets?.map((row) => (
-              <p key={row.name}>
-                <strong>{row.name}</strong>
-                <br />
-                {t('Synchronization')} · {t(row.sync)}
-                <br />
-                {t('Execution')} · {t(row.state)}
-                <br />
-                {t('Drift')} · {t(row.drift)}
-                <br />
-                {row.observedAt}
-              </p>
-            ))}
-            {data.state === 'merged' && !data.targets?.length && (
-              <p>
-                {t(
-                  'Sync and execution unconfirmed here. Ask the platform team to verify the revision in Operations.',
-                )}
-              </p>
-            )}
-          </>
-        )}
-      </div>
-      <button
-        disabled={!data}
-        type="button"
-        onClick={() => {
-          set(undefined);
-          refresh((n) => n + 1);
-        }}
-      >
-        {t('Refresh Git status')}
-      </button>
+      <RefreshStatus {...progress} label="Refresh Git status" />
+      {error && <p role="alert">{t(error)}</p>}
+      {data && (
+        <>
+          <div role="status">
+            <StatusBadge
+              value={old ? 'Stale' : data.state}
+              label={old ? 'Stale' : labels[data.state]}
+            />
+            <Guidance
+              reason={
+                old
+                  ? 'unavailable'
+                  : (data.reason ?? (data.state === 'submitted' ? 'awaitingReceipt' : data.state))
+              }
+            />
+          </div>
+          {data.createdAt && (
+            <p>
+              {t('PR or MR created')} · {data.createdAt}
+            </p>
+          )}
+          {data.observedAt && (
+            <p>
+              {t('Observed at')} · {data.observedAt}
+            </p>
+          )}
+          {data.commit && (
+            <p>
+              {data.mergedAt} · <code>{data.commit}</code>
+            </p>
+          )}
+          {!old && data.url && /^https:\/\//.test(data.url) && (
+            <a href={data.url} target="_blank" rel="noreferrer">
+              {t('Review proposal')}
+            </a>
+          )}
+          {data.targets?.map((row) => (
+            <section key={row.name}>
+              <strong>{row.name}</strong>
+              {old || stale(row.observedAt) ? (
+                <StatusBadge value="Stale" />
+              ) : (
+                <>
+                  <p>
+                    {t('Synchronization')} · <StatusBadge value={row.sync} />
+                  </p>
+                  <p>
+                    {t('Execution')} · <StatusBadge value={row.state} />
+                  </p>
+                  <div>
+                    {t('Drift')} · <Drift value={row.drift} />
+                  </div>
+                  {row.sync !== 'Synced' && <Guidance reason="awaitingSync" />}
+                </>
+              )}
+              <small>{row.observedAt}</small>
+            </section>
+          ))}
+          {data.state === 'merged' && !data.targets?.length && <Guidance reason="awaitingSync" />}
+        </>
+      )}
     </div>
   );
 }

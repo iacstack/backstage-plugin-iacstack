@@ -61,9 +61,21 @@ export function Infrastructure({ entity }: { entity?: string }) {
           422: 'Capability unavailable for this definition.',
           429: 'Rate limit reached. Wait before refreshing.',
         };
-        throw new Error(
-          errors[res.status] ??
-            'Service unavailable. Check existing records before submitting again.',
+        const header = res.headers.get('Retry-After');
+        const delay = header
+          ? /^\d+$/.test(header)
+            ? Number(header) * 1000
+            : Date.parse(header) - Date.now()
+          : 0;
+        throw Object.assign(
+          new Error(
+            errors[res.status] ??
+              'Service unavailable. Check existing records before submitting again.',
+          ),
+          {
+            status: res.status,
+            retryAfter: Number.isFinite(delay) ? Math.max(0, Math.min(delay, 2147483647)) : 0,
+          },
         );
       }
       return res.json();
