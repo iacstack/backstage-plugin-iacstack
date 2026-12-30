@@ -1,5 +1,7 @@
 # Install in an existing Backstage app
 
+**Developing v0.5.0** · Use the [local quickstart, migration and peer checks](backstage-050.md). The release download examples below remain pinned to 0.4.0.
+
 **Plugin v0.4.0.** Read the [release notes](release-0.4.0.md) and [request journal setup](requests.md). Verify host peer compatibility and audit the resolved router before installation. Backstage frontend-defaults 0.5.9 requires React Router DOM 6, while [GHSA-x8j4-g9rr-8j87](https://github.com/advisories/GHSA-x8j4-g9rr-8j87) requires React Router 7.18.3 or later. Do not override peer checks or ship a vulnerable host.
 
 **Plugin v0.3.0.** Start with a matching package pair in an isolated host. The frontend uses Backstage navigation hooks. Audit the host router separately. Review the [release scope](release-0.3.0.md) and [central catalog migration](central-catalog.md#migration). For native composition use [Controller v0.8.5 and verified pins](golden-path-085.md) with the [native runtime matrix](design/catalog-v1alpha3.md). The v0.6.0 image below is only for the legacy lane.

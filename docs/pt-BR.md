@@ -1,5 +1,40 @@
 # IaC Stack no Backstage
 
+## v0.5.0 em desenvolvimento
+
+### Experimentar localmente
+
+Use Node 24 a partir da 24.15, npm e Chromium instalado. Na raiz do projeto, ajuste o caminho do navegador e execute os comandos em uma cópia isolada.
+
+```sh
+npm ci --ignore-scripts
+npm run build
+CHROME=/usr/bin/chromium node lab/requests-browser.mjs
+CHROME=/usr/bin/chromium node lab/composition.mjs
+UX_LAB=1 CAPTURE=/tmp/iacstack-ux CHROME=/usr/bin/chromium node --import tsx demo/server.ts
+```
+
+Os testes usam dados locais. O último abre o aplicativo Backstage na rota `/iacstack`, salva capturas e encerra o servidor. Esse ensaio não demonstra login, publicação Git, admissão ou execução em cluster reais.
+
+### Pedir e acompanhar
+
+1. Quem tem permissão de consumo e histórico entra em **Minhas solicitações**. Abra o catálogo, escolha um único grupo e destino, preencha os parâmetros e confira a versão, o responsável, os arquivos e o modo de entrega. A entrega direta pode iniciar reconciliação imediatamente.
+2. Confirme uma vez e guarde o link. Se a resposta demorar, abra o pedido e atualize a leitura. Peça à plataforma que confira a fila antes de qualquer reenvio. Outros membros autorizados podem ler o pedido sem acesso à tarefa do autor.
+3. Em Git, acompanhe revisão, merge e sincronização. Na entrega direta, confira a admissão de cada recurso. A tela consulta pedidos ativos a cada 12 segundos em condições normais. Ela aumenta o intervalo após falhas e pausa quando está oculta ou o resultado é final. Uma observação com cinco minutos fica desatualizada. Atualizar uma etapa só repete a leitura.
+4. Encaminhe o plano pendente a um revisor independente em **Revisão de mudanças**. Cada plano tem sua própria evidência, prazo e decisão. A aceitação da decisão ainda pode aguardar entrega. Verifique todas as etapas no Controller.
+5. No Studio, confira a saída do produtor, a entrada do consumidor e a dependência direta. Preserve a versão publicada, compare a nova versão nativa, simule os parâmetros da squad e peça revisão do Git. A migração para o catálogo do Controller 0.9 permanece indisponível.
+
+### Preparar a atualização do host
+
+Use apenas o par com digests conferidos de uma compilação autorizada. O [guia de desenvolvimento](backstage-050.md) inclui os comandos de instalação local e a matriz de dependências. A versão 0.5.0 ainda não foi lançada.
+
+- Instale os [peers do provedor escolhido](scm.md) e registre uma vez a interface, o backend e o módulo do Scaffolder. Se usar a fábrica da organização, siga o exemplo de registro do host. Separe o leitor das credenciais de escrita.
+- Congele envios e esvazie a fila. Teste o backup e a restauração. Aplique as [migrações 001 e 002](requests.md) com escrita e manutenção desligadas. Mantenha um tenant estável. Confira o UID de cada grupo, o vínculo de membro e o teto de ações do usuário em cada [escopo](../examples/app-config.yaml). Os direitos de grupo não se somam.
+- Preserve Git como padrão. Use o [template protegido](../examples/golden.yaml). Restrinja o [modo direto](../examples/intent.yaml) a destinos exclusivos aprovados. Valide o [perfil exato](controller-profiles.md), os controles de admissão e a identidade de cada usuário. Os adaptadores 0.9 usam exemplos de contrato, sem ativação no host.
+- Se for necessário reverter, interrompa os envios e reconcilie pedidos em aberto e gravações posteriores ao backup. Preserve o histórico e o acesso de leitura. Restaure o par, os templates e as configurações compatíveis. Não reaplique pedidos nem apague recursos para compensar uma falha.
+
+A instalação continua bloqueada até resolver os peers do React Router em um host compatível e corrigido. Consulte os [alertas de dependências](backstage-050.md#dependency-and-acceptance-limits). O resultado da auditoria local não autoriza exceções no host.
+
 ## v0.4.0
 
 Acompanhe a entrega e a aprovação de cada etapa em Minhas solicitações. Consulte as [notas da versão](release-0.4.0.md), a [instalação](install.md) e a [migração do histórico](requests.md).
