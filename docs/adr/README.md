@@ -31,3 +31,13 @@ For new architecture-affecting work, read relevant records and contracts during 
 - [ADR 0020 · Separate request ownership from current permissions](0020-request-ownership.md) · Accepted
 - [ADR 0021 · Restrict initial intent creation to exclusive destinations](0021-intent-destinations.md) · Accepted
 - [ADR 0022 · Verify preloaded catalog artifacts independently of delivery](0022-preloaded-catalog.md) · Accepted
+
+- [ADR 0023 — Request-scoped access without fleet privileges](0023-request-scope.md) · Accepted
+
+- [ADR 0024 — Durable registration and bounded delivery evidence](0024-delivery-journal.md) · Accepted
+
+- [ADR 0025 — Host-bound publishers with independent review readback](0025-host-publishers.md) · Accepted
+
+- [ADR 0026 — Versioned Controller capabilities and singular platform intent](0026-controller-capabilities.md) · Accepted
+
+- [ADR 0027 — Exclusive parent creation and individual plan authority](0027-governed-intent-and-review.md) · Accepted

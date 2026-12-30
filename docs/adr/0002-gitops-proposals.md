@@ -32,3 +32,5 @@ Verify preview/action byte parity, stale and conflicting proposal denial, exact 
 [ADR 0003](0003-identity-operations.md), [ADR 0005](0005-versioned-offerings.md).
 
 See [ADR 0021](0021-intent-destinations.md) for the limited 0.4.0 extension. Existing installations retain this contract.
+
+Partially superseded by [ADR 0025](0025-host-publishers.md). All other guarantees remain in effect.

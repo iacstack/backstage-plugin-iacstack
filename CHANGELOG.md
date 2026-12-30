@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased · 0.4.0
+## Unreleased · 0.5.0
+
+- Development follows ADRs 0023–0027. Runtime qualification remains pending.
+
+## v0.4.0
 
 - Add [My Requests](docs/requests.md) for opted-in central catalogs, current group authorization, durable delivery receipts and an exclusive create-only intent destination for isolated evaluation.
 
