@@ -70,6 +70,7 @@ export function createIacstackBackend(bindings?: Pick<HostPublishing, 'readers'>
           const cfg = journalSettings.optional().parse(config.getOptional('iacstack.requests'));
           const store = cfg ? await openStore(database, cfg) : undefined;
           permit(store || !configAccess.catalogs.some((c) => c.grants.some((g) => g.history)));
+          permit(store || !configAccess.scopes.some((s) => s.platformLab));
           if (store && cfg?.maintenance?.enabled) {
             const journal = store;
             await scheduler.scheduleTask({

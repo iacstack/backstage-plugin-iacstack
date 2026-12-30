@@ -1,3 +1,5 @@
+import { isComposition, labAccess, labDestination, prepareLab, receiveLab } from './platformLab';
+import { compositionProgress } from './platformRead';
 import { supportsNativeBindings } from './versions';
 import { z } from 'zod';
 import { parse } from 'yaml';
@@ -20,6 +22,11 @@ const selection = z.object({
   ref,
 });
 export function tracked(p: Session, raw: unknown) {
+  if (isComposition(raw)) {
+    const x = z.object({ cluster: z.string(), namespace: z.string() }).parse(raw);
+    labAccess(p, x.cluster, x.namespace);
+    return true;
+  }
   const x = selection.safeParse(raw);
   return x.success && !!selectLibrary(p, x.data.catalog).grant.history;
 }
@@ -53,8 +60,11 @@ async function prepare(p: Session, raw: unknown, repo: Repository) {
   );
   return { entry, preview, target, identity };
 }
+function prepared(store: RequestStore, p: Session, raw: unknown, repo: Repository) {
+  return isComposition(raw) ? prepareLab(p, raw, repo, store.config.tenant) : prepare(p, raw, repo);
+}
 export async function confirm(store: RequestStore, p: Session, raw: unknown, repo: Repository) {
-  const { entry, preview } = await prepare(p, raw, repo);
+  const { entry, preview } = await prepared(store, p, raw, repo);
   return {
     ...preview,
     confirmation: await store.issue(entry),
@@ -76,14 +86,16 @@ export async function registerRequest(
   input: unknown,
 ) {
   const { confirmation: id, stamp, payload } = registration.parse(input);
-  const { entry, preview, target } = await prepare(p, checkedJson(payload), repo);
+  const { entry, preview, target } = await prepared(store, p, checkedJson(payload), repo);
   requireThat(entry.stamp === stamp);
   const { cluster, namespace, catalog } = target.scope;
   const dispatchAllowed = await store.register(
     entry,
     id,
     preview.files,
-    hash([cluster, namespace]),
+    entry.catalog.startsWith('controller:')
+      ? hash([cluster, namespace, 'IaCStackComposition'])
+      : hash([cluster, namespace]),
     catalog ? hash([catalog.host, catalog.owner, catalog.repository, catalog.branch]) : undefined,
     preview.revision,
   );
@@ -118,7 +130,7 @@ export async function associateTask(
     })
     .parse(await read(task));
   permit(spec.parameters.confirmation === id && spec.parameters.stamp === row.stamp);
-  const { entry } = await prepare(p, checkedJson(spec.parameters.payload), repo);
+  const { entry } = await prepared(store, p, checkedJson(spec.parameters.payload), repo);
   requireThat(entry.stamp === row.stamp);
   await store.bind(entry, id, task, false);
   return { id };
@@ -261,23 +273,30 @@ export async function receive(
   };
   const p = await current(),
     raw = checkedJson(b.payload);
+  if (isComposition(raw) && b.op !== 'finish')
+    return receiveLab(store, current, raw, repo, b, connect);
   if (b.op === 'finish') {
     const { row, nodes } = await store.lookup(p, id);
-    const r = selection.parse(raw),
-      a = selectLibrary(p, r.catalog),
-      t = targetOf(a, r.destination);
     permit(
-      row.actor === p.user &&
-        row.task === b.task &&
-        row.stamp === b.stamp &&
-        row.mode === 'git' &&
-        boundary(a, t.key) === row.boundary,
+      row.actor === p.user && row.task === b.task && row.stamp === b.stamp && row.mode === 'git',
     );
+    const resolveScope = () => {
+      if (row.catalog.startsWith('controller:')) {
+        permit(isComposition(raw));
+        return labDestination(p, row.boundary);
+      }
+      const r = selection.parse(raw),
+        a = selectLibrary(p, r.catalog),
+        t = targetOf(a, r.destination);
+      permit(boundary(a, t.key) === row.boundary);
+      return t.scope;
+    };
+    const scope = resolveScope();
     const proof = evidence.parse(
       z.object({ proof: z.unknown() }).parse(checkedJson(b.receipt ?? '')).proof,
     );
     const paths = nodes.map((n) =>
-      [t.scope.root, t.scope.cluster, t.scope.namespace, n.name + '.yaml'].join('/'),
+      [scope.root, scope.cluster, scope.namespace, n.name + '.yaml'].join('/'),
     );
     permit(
       proof.branch === 'iacstack/' + hash([...paths].sort()).slice(0, 32) &&
@@ -292,7 +311,7 @@ export async function receive(
           proof.receipt.request === id &&
           proof.receipt.base === row.base,
       );
-    const api = await repo(t.scope);
+    const api = await repo(scope);
     permit(api.observe && (!api.find || proof.receipt));
     const result = await api.observe(
       proof.number,
@@ -386,14 +405,45 @@ export async function requestDetail(
   const handle = (name: string) => hash([store.config.tenant, p.user, id, row.boundary, name]);
   const nodes = all.filter((n) => !child || handle(n.name) === child);
   requireThat(nodes.length, 404, 'NotFound');
-  const a = (p.historyLibraries ?? p.libraries)?.find(
-    (g) =>
-      g.config.id === row.catalog &&
-      g.grant.destinations.includes(row.destination) &&
-      boundary(g, row.destination) === row.boundary,
-  );
-  permit(a);
-  const { scope, runtime: profile } = targetOf(a, row.destination);
+  const lab = row.catalog.startsWith('controller:');
+  const resolveScope = () => {
+    if (lab) return { scope: labDestination(p, row.boundary), runtime: undefined };
+    const a = (p.historyLibraries ?? p.libraries)?.find(
+      (g) =>
+        g.config.id === row.catalog &&
+        g.grant.destinations.includes(row.destination) &&
+        boundary(g, row.destination) === row.boundary,
+    );
+    permit(a);
+    return targetOf(a, row.destination);
+  };
+  const { scope, runtime: profile } = resolveScope();
+  let composition: Awaited<ReturnType<typeof compositionProgress>> | undefined;
+  async function readParent(proof?: ReturnType<typeof evidence.parse>, revision?: string) {
+    try {
+      composition = await compositionProgress(
+        p,
+        store.config.tenant,
+        row,
+        nodes[0],
+        repo,
+        connect,
+        proof,
+        revision,
+      );
+      Object.assign(items[0], {
+        state: composition.complete ? 'Verified' : 'unknown',
+        observedAt: composition.observedAt,
+        ...(proof
+          ? { sync: 'Synced' }
+          : 'templateCommit' in composition
+            ? { status: 'accepted' }
+            : {}),
+      });
+    } catch (e) {
+      reason = e instanceof Failure && e.status === 403 ? 'clusterDenied' : 'unavailable';
+    }
+  }
   const items = nodes.map((n) => ({
     name: n.name,
     handle: handle(n.name),
@@ -475,7 +525,8 @@ export async function requestDetail(
       commit = o.commit;
       url = o.url;
       gitObservedAt = new Date().toISOString();
-      if (o.state === 'merged' && o.commit) {
+      if (lab && o.state === 'merged' && o.commit) await readParent(proof, o.commit);
+      else if (o.state === 'merged' && o.commit) {
         const targets = await delivery(p, row.task, scope, proof, o.commit, o.url, repo, {
           owner: row.owner,
           names: nodes.map((n) => n.name),
@@ -497,7 +548,8 @@ export async function requestDetail(
             : 'awaitingReceipt';
     }
   }
-  if (row.mode === 'kubernetesIntent' && nodes.some((n) => n.uid)) {
+  if (lab && row.mode === 'kubernetesIntent' && nodes[0].uid) await readParent();
+  if (!lab && row.mode === 'kubernetesIntent' && nodes.some((n) => n.uid)) {
     const access = p.access.find(
       (v) =>
         (!v.group || v.group === row.owner) &&
@@ -548,7 +600,10 @@ export async function requestDetail(
     owner,
     destination,
     mode,
-    status,
+    status:
+      composition && 'templateCommit' in composition && mode === 'kubernetesIntent'
+        ? 'accepted'
+        : status,
     created,
     changed,
     git,
@@ -557,6 +612,7 @@ export async function requestDetail(
     url,
     reason,
     items,
+    ...(composition ? { composition } : {}),
     gitObservedAt,
     mergedAt,
     commit,

@@ -3,7 +3,7 @@ import { parse } from 'yaml';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { hash, requireThat } from './contract';
-import { permit, valid } from './access';
+import { permit, valid, labActive, type Access } from './access';
 import type { Session, LibraryAccess } from './libraries';
 import { sha256, type Reference } from './offering';
 import type { Evidence } from './proposals';
@@ -214,6 +214,37 @@ export function envelope(
     source,
   };
 }
+export function labGrant(a: Access) {
+  const { scope: s, grant, group } = a,
+    lab = s.platformLab;
+  permit(lab);
+  const rule = s.groupGrants?.find(
+    (g) => g.subject === group && (!grant.groupGrant || grant.groupGrant === g.id),
+  );
+  permit(!group || rule);
+  const owner = group ?? grant.user;
+  return {
+    id: hash([
+      'IaCStackComposition',
+      s.api,
+      s.cluster,
+      s.namespace,
+      s.deployment.namespace,
+      lab.capabilitiesUID,
+      lab.audience,
+      rule?.id,
+      owner,
+      rule?.uid,
+      lab.direct,
+      s.catalog,
+    ]),
+    owner,
+    grant: rule?.id ?? 'individual',
+    groupUid: rule?.uid,
+    own: a.allowed('requests.readOwn'),
+    group: !!group && a.allowed('requests.readGroup'),
+  };
+}
 function grants(p: Session) {
   return (p.historyLibraries ?? p.libraries ?? [])
     .flatMap((a) =>
@@ -230,6 +261,7 @@ function grants(p: Session) {
           }))
         : [],
     )
+    .concat(p.access.filter((a) => labActive(a) && a.allowed('observeIntent')).map(labGrant))
     .filter((g) => g.own || g.group);
 }
 export const hasHistory = (p: Session) => grants(p).length > 0;

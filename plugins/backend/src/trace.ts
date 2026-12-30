@@ -8,7 +8,7 @@ import { reviewLinks, unavailable, type Repository } from './scm';
 import { ref, checkKeys } from './offering';
 import { lifecycle, reopen } from './catalog';
 
-const application = z.object({
+export const application = z.object({
   metadata: z.object({ namespace: label, name: label, deletionTimestamp: z.never().optional() }),
   spec: z.object({
     source: z.object({ repoURL: z.string(), path: z.string() }),

@@ -245,6 +245,11 @@ export function readSettings(config: Config) {
         );
   for (const catalog of catalogs)
     for (const d of catalog.destinations) {
+      permit(
+        !scopes.some(
+          (s) => s.platformLab && s.cluster === d.cluster && s.namespace === d.namespace,
+        ),
+      );
       if (d.delivery === 'kubernetesIntent') {
         const matching = scopes.filter(
           (s) => s.cluster === d.cluster && s.namespace === d.namespace,
@@ -344,6 +349,7 @@ export function authorizationKey(principal: Session | Access[]) {
     p.access.map((a) => [
       a.scope.cluster,
       a.scope.namespace,
+      ...(a.scope.platformLab ? [a.scope.platformLab, a.scope.groupGrants] : []),
       a.group,
       a.grant,
       a.grant.actions?.filter((v) => a.allowed(v)),

@@ -269,7 +269,7 @@ const assessment = z.object({
 export function selectiveImpact(
   a: Authority,
   raw: unknown,
-  source: { ref: ObjectRef; sequence: number; revision: string; eventDigest?: string },
+  source: { ref: ObjectRef; sequence?: number; revision?: string; eventDigest?: string },
   now = Date.now(),
 ) {
   permit(source.ref.namespace === a.ref.namespace && a.allows('requests.readImpact', source.ref));
@@ -287,7 +287,7 @@ export function selectiveImpact(
   if (rows.length !== 1) return { assessment: 'Unknown', partial: parsed.partial };
   const i = rows[0];
   // Unsubscribed edges and unavailable publications may have no event at all.
-  if (!i.sourceRevision || !i.sourceSequence) {
+  if (!i.sourceRevision && !i.sourceSequence && !i.eventDigest) {
     return {
       assessment: ['NotSubscribed', 'Stale'].includes(i.assessment) ? i.assessment : 'Unknown',
       reason: i.reason,
@@ -295,6 +295,8 @@ export function selectiveImpact(
     };
   }
   if (
+    !source.sequence ||
+    !source.revision ||
     i.sourceRevision !== source.revision ||
     i.sourceSequence !== source.sequence ||
     i.eventDigest !== source.eventDigest

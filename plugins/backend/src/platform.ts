@@ -1,5 +1,4 @@
-// RFC 013, Controller 763baf9. Development wire adapter. The public router
-// cannot select this profile before the installed release passes runtime checks.
+// RFC 013 at 763baf9. The wire contract is separate from the lab-only runtime gate.
 import { isDeepStrictEqual as equal } from 'node:util';
 import { RE2JS } from 're2js';
 import { z } from 'zod';
@@ -43,7 +42,13 @@ export function platformCapabilities(raw: unknown, expected: string, now = Date.
 // The installation and audience names come only from the protected profile.
 // An unavailable projection never results in LIST, a different audience or Git.
 export async function platformDiscovery(
-  trusted: { namespace: string; audience: string; configRevision: string; pins: Pin[] },
+  trusted: {
+    namespace: string;
+    audience: string;
+    configRevision: string;
+    pins: Pin[];
+    capabilitiesUID?: string;
+  },
   reader: {
     allowed: (namespace: string, name: string) => Promise<boolean>;
     get: (path: string) => Promise<unknown>;
@@ -59,6 +64,10 @@ export async function platformDiscovery(
         kind: z.literal('ConfigMap'),
         metadata: z.object({
           name: z.literal(name),
+          uid:
+            name === 'iacstack-capabilities' && trusted.capabilitiesUID
+              ? z.literal(trusted.capabilitiesUID)
+              : z.string().optional(),
           namespace: z.literal(ns),
           deletionTimestamp: z.never().optional(),
         }),
@@ -69,9 +78,9 @@ export async function platformDiscovery(
   }
   const caps = await config('iacstack-capabilities', 'capabilities.json');
   const enabled = platformCapabilities(caps, trusted.configRevision, now);
-  if (!enabled.catalog || !trusted.pins.length) return { enabled, entries: [] };
+  if (!enabled.catalog || !trusted.pins.length) return { enabled, caps, entries: [] };
   const raw = await config(label.parse(trusted.audience), 'catalog.json');
-  return { enabled, entries: platformCatalog(raw, trusted.configRevision, trusted.pins) };
+  return { enabled, caps, entries: platformCatalog(raw, trusted.configRevision, trusted.pins) };
 }
 
 const field = z
@@ -275,7 +284,7 @@ const scope = z
   })
   .strict();
 type Scope = z.infer<typeof scope>;
-const order = z
+export const compositionOrder = z
   .object({
     model: z.literal('composition'),
     name: label,
@@ -294,7 +303,7 @@ export function previewComposition(
   supported(platformCapabilities(capabilities, s.configRevision, now).composition);
   if (s.delivery.mode === 'kubernetesIntent') permit(Date.parse(s.delivery.expires) > now);
   checkKeys(raw);
-  const input = order.parse(raw);
+  const input = compositionOrder.parse(raw);
   const [entry] = platformCatalog(view, s.configRevision, [s.pin]);
   permit(
     entry &&

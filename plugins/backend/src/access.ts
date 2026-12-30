@@ -147,12 +147,52 @@ const grant = z
       !!g.reviewerGroup === !!g.reviewerGroupUid &&
       (!g.reviewerGroup || g.actions.includes('review')),
   );
+// An explicit, temporary loopback attestation. This is never a release profile.
+export const labRevision = '763baf977a9776784f60452cab6b154c12511663';
+const labProfile = z
+  .object({
+    profile: z.literal('lab'),
+    hostVerified: z.literal(true),
+    revision: z.literal(labRevision),
+    expires: z.iso.datetime(),
+    managerPID: z.number().int().positive().safe(),
+    managerSHA256: z.string().regex(/^[a-f0-9]{64}$/),
+    capabilitiesUID: z.uuid(),
+    audience: label,
+    configRevision: z.string().min(1).max(128),
+    pins: z
+      .array(
+        z
+          .object({
+            name: label,
+            version: z
+              .string()
+              .max(64)
+              .regex(/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/),
+            digest: z.string().regex(/^sha256:[a-f0-9]{64}$/),
+            commit: z.string().regex(/^[a-f0-9]{40}$/),
+          })
+          .strict(),
+      )
+      .min(1)
+      .max(64),
+    direct: z
+      .object({
+        kind: z.literal('IaCStackComposition'),
+        exclusive: z.literal(true),
+        admissionVerified: z.literal(true),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict();
 const scope = z
   .object({
     cluster: label,
     namespace: label,
     environment: label,
     team: label,
+    platformLab: labProfile.optional(),
     sharedNamespace: z.literal(true).optional(),
     groupGrants: z
       .array(
@@ -296,6 +336,39 @@ export const settings = z
       const duplicate = () =>
         ctx.addIssue({ code: 'custom', message: 'Ambiguous scope or identity' });
       if (scopes.has(key)) duplicate();
+      const lab = s.platformLab;
+      if (
+        lab &&
+        (!/^https:\/\/127\.0\.0\.1:[0-9]+$/.test(s.api) ||
+          !s.caFile ||
+          s.sharedNamespace ||
+          s.deployment.version !== 'v0.9.0' ||
+          s.deployment.native ||
+          s.deployment.image ||
+          !!s.catalog === !!lab.direct ||
+          s.catalog?.templates.length ||
+          s.catalog?.registry ||
+          s.catalog?.golden ||
+          new Set(lab.pins.map((p) => p.name + '/' + p.version)).size !== lab.pins.length ||
+          items.some((t) => t !== s && t.api === s.api && t.namespace === s.namespace) ||
+          s.grants.some(
+            (g) =>
+              g.targets.length ||
+              g.actions.some(
+                (v) =>
+                  ![
+                    'consume',
+                    'requests.readOwn',
+                    'requests.readGroup',
+                    'observeIntent',
+                    'requests.readAttempts',
+                    'requests.readImpact',
+                    ...(lab.direct ? ['submitIntent'] : []),
+                  ].includes(v),
+              ),
+          ))
+      )
+        ctx.addIssue({ code: 'custom', message: 'Invalid isolated Controller laboratory scope' });
       const rules = s.groupGrants ?? [];
       if (
         new Set(rules.map((r) => r.id)).size !== rules.length ||
@@ -377,6 +450,12 @@ export type Access = {
   group?: string;
   allowed: (v: Verb) => boolean;
 };
+export function labActive(a: Access) {
+  const lab = a.scope.platformLab;
+  if (!lab) return false;
+  const remaining = Date.parse(lab.expires) - Date.now();
+  return remaining > 0 && remaining <= 3600000;
+}
 export function access(
   scopes: Scope[],
   user: string,

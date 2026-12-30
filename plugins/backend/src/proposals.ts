@@ -69,7 +69,11 @@ async function context(p: Session, raw: unknown, id: string, repo: Repository, p
               a.allowed(legacy.mode) &&
               a.scope.cluster === legacy.cluster &&
               a.scope.namespace === legacy.namespace &&
-              (a.scope.catalog?.golden || a.scope.catalog?.registry),
+              (a.scope.catalog?.golden ||
+                a.scope.catalog?.registry ||
+                (a.scope.platformLab &&
+                  !a.scope.platformLab.direct &&
+                  z.object({ model: z.literal('composition') }).safeParse(raw).success)),
           );
     permit(matches.length === 1);
     const { scope, grant } = matches[0];

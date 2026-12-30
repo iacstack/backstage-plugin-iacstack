@@ -1,3 +1,4 @@
+import { isComposition, proposeLab } from './platformLab';
 import { tracked } from './requests';
 type Send = (
   c: BackstageCredentials,
@@ -34,6 +35,7 @@ export function goldenAction(
   repo: Repository,
   baseUrl = 'http://localhost',
   send?: Send,
+  tenant?: string,
 ) {
   return createTemplateAction({
     id: 'iacstack:golden',
@@ -93,20 +95,22 @@ export function goldenAction(
         );
         const bound: Repository = (s) => tracking.bound(s, ctx);
         const result =
-          !Array.isArray(principal) &&
-          payload &&
-          typeof payload === 'object' &&
-          Object.hasOwn(payload, 'catalog')
-            ? await libraryPreview(principal, payload, bound, false, {
-                task: ctx.task.id,
-                stamp: ctx.input.stamp,
-              })
-            : await proposeGolden(
-                Array.isArray(principal) ? principal : principal.access,
-                { payload, stamp: ctx.input.stamp },
-                ctx.task.id,
-                bound,
-              );
+          !Array.isArray(principal) && tenant && isComposition(payload)
+            ? await proposeLab(principal, payload, ctx.input.stamp, ctx.task.id, bound, tenant)
+            : !Array.isArray(principal) &&
+                payload &&
+                typeof payload === 'object' &&
+                Object.hasOwn(payload, 'catalog')
+              ? await libraryPreview(principal, payload, bound, false, {
+                  task: ctx.task.id,
+                  stamp: ctx.input.stamp,
+                })
+              : await proposeGolden(
+                  Array.isArray(principal) ? principal : principal.access,
+                  { payload, stamp: ctx.input.stamp },
+                  ctx.task.id,
+                  bound,
+                );
         permit('url' in result);
         const receipt = tracking.receipt();
         if (journal && receipt && send)
@@ -188,6 +192,7 @@ export function createScaffolderModule(bindings?: HostPublishing) {
             return response.json();
           };
           if (
+            configAccess.scopes.some((s) => s.platformLab?.direct) ||
             configAccess.catalogs.some((c) =>
               c.destinations.some((d) => d.delivery === 'kubernetesIntent'),
             )
@@ -237,7 +242,13 @@ export function createScaffolderModule(bindings?: HostPublishing) {
               }),
             );
           actions.addActions(
-            goldenAction(resolve, repo, baseUrl, send),
+            goldenAction(
+              resolve,
+              repo,
+              baseUrl,
+              send,
+              config.getOptionalString('iacstack.requests.tenant'),
+            ),
             createTemplateAction({
               id: 'iacstack:propose',
               description: 'Open a governed IaC Stack pull request',

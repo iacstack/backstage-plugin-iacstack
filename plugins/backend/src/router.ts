@@ -1,3 +1,4 @@
+import { labCatalog } from './platformLab';
 import { controllerCapability, supportsNativeBindings } from './versions';
 import { hasHistory, type RequestStore } from './requestStore';
 import {
@@ -20,6 +21,7 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import {
   Access,
+  labActive,
   controllerVersion,
   isNative,
   Client,
@@ -252,8 +254,22 @@ async function fleet(p: Session, requested: unknown) {
   const scopes = p.access,
     catalogs = (p.libraries ?? []).map(describe);
   const keyOf = (mode: string) => (mode === 'design' ? 'studio' : 'catalog');
+  const platforms = scopes
+    .filter(
+      (a) =>
+        a.scope.platformLab &&
+        labActive(a) &&
+        a.allowed('consume') &&
+        a.allowed('observeIntent') &&
+        a.allowed('requests.readOwn') &&
+        (!a.scope.platformLab.direct || a.allowed('submitIntent')),
+    )
+    .map((a) => ({ cluster: a.scope.cluster, namespace: a.scope.namespace }));
   const allowedAreas = areas.filter(
-    (key) => scopes.some((a) => permitsArea(a, key)) || catalogs.some((c) => keyOf(c.mode) === key),
+    (key) =>
+      (key === 'catalog' && platforms.length > 0) ||
+      scopes.some((a) => !a.scope.platformLab && permitsArea(a, key)) ||
+      catalogs.some((c) => keyOf(c.mode) === key),
   );
   const available = hasHistory(p) ? [...allowedAreas, 'myRequests'] : allowedAreas;
   if (
@@ -273,7 +289,9 @@ async function fleet(p: Session, requested: unknown) {
   permit(area && allowedAreas.includes(area));
   const selected = catalogs.filter((c) => keyOf(c.mode) === area);
   // Central browsing needs no cluster list or token. Keep older destinations separate.
-  const visible = selected.length ? [] : scopes.filter((a) => permitsArea(a, area));
+  const visible = selected.length
+    ? []
+    : scopes.filter((a) => !a.scope.platformLab && permitsArea(a, area));
   const groups = [];
   for (let i = 0; i < visible.length; i += 4)
     groups.push(...(await Promise.all(visible.slice(i, i + 4).map((a) => inventory(a, area)))));
@@ -283,6 +301,7 @@ async function fleet(p: Session, requested: unknown) {
     areas: available,
     area,
     catalogs: selected,
+    ...(platforms.length && area === 'catalog' ? { platforms } : {}),
   };
 }
 export async function retryView(
@@ -733,6 +752,10 @@ export function router(
     }),
   );
   r.get(
+    '/v1/platform/:cluster/:namespace',
+    route((p, req) => labCatalog(p, String(req.params.cluster), String(req.params.namespace))),
+  );
+  r.get(
     '/v1/fleet',
     route((p, req) => fleet(p, req.query.area)),
   );
@@ -774,7 +797,11 @@ export function router(
     route(async (p, req) => {
       valid(req.is('application/json') && req.get('x-iacstack-action') === 'confirm');
       // The new authoring model must never fall through to the legacy renderer.
-      if (req.body?.model === 'composition') throw new Failure(422, 'CompositionUnavailable');
+      if (req.body?.model === 'composition') {
+        if (!store || req.params.action !== 'preview' || !p.access.some((a) => a.scope.platformLab))
+          throw new Failure(422, 'CompositionUnavailable');
+        return confirm(store, p, req.body, repo);
+      }
       if (req.body && Object.hasOwn(req.body, 'catalog')) {
         valid(['preview', 'simulate'].includes(req.params.action));
         if (req.params.action === 'preview' && tracked(p, req.body)) {

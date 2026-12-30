@@ -308,6 +308,9 @@ test('18f993b projections handle incomplete edges, opaque source digests and exp
   assert.equal(selectiveImpact(auth, target, source, now).assessment, 'Unknown');
   Object.assign(edge, { sourceUID: 'net-1', assessment: 'NotSubscribed' });
   assert.equal(selectiveImpact(auth, target, source, now).assessment, 'NotSubscribed');
+  assert.equal(selectiveImpact(auth, target, { ref: source.ref }, now).assessment, 'NotSubscribed');
+  Object.assign(edge, { assessment: 'Affected', sourceSequence: 2, sourceRevision: 'abc' });
+  assert.equal(selectiveImpact(auth, target, { ref: source.ref }, now).assessment, 'Stale');
 });
 
 test('discovery performs only named ConfigMap reads in the trusted namespace', async () => {
