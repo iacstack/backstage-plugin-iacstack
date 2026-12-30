@@ -114,6 +114,17 @@ for (const provider of ['github', 'gitlab'] as const)
         root + (provider === 'github' ? '/pull/12' : '/-/merge_requests/12'),
       );
       assert.doesNotMatch(JSON.stringify(v), /outside/);
+      const requester = { ...c, allowed: (verb: string) => verb === 'observeIntent' };
+      await assert.rejects(trace(requester, s, s.spec, async () => r));
+      const narrow = await trace(requester, s, s.spec, async () => r, 'infra', true);
+      assert.equal(narrow.application, v.application);
+      assert.equal(narrow.proposal, v.proposal);
+      assert.equal(narrow.workflow, undefined);
+      assert.equal(narrow.lifecycle, undefined);
+      await assert.rejects(
+        trace({ ...requester, allowed: () => false }, s, s.spec, async () => r, 'infra', true),
+      );
+
       assert.equal(
         (await trace(c, s, { ...s.spec, suspend: true }, async () => r)).commit,
         undefined,

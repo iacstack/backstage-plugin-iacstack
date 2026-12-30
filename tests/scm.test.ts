@@ -543,3 +543,82 @@ test('A02 installed GitHub client requires a protected branch and independent cu
   reviews[0].commit_id = head;
   await assert.rejects(api.snapshot!(pin, { reviewers: ['reviewer'], owners: ['another'] }));
 });
+
+for (const provider of ['github', 'gitlab'] as const) {
+  test(
+    provider +
+      ' recovers one lost response by independently checking the task, parent, diff, head and merge',
+    async (t) => {
+      const { net, repo } = await setup(t, provider);
+      const request = '667c7684-e350-4898-a977-06a27235ebc4';
+      const description = 'Backstage. Task fixture. Review target. Request ' + request + '.';
+      net.faults.disconnect = true;
+      await assert.rejects((await repo()).publish({ ...change, base: pin, description }));
+      assert.equal(net.receipts.length, 1);
+      const writes = net.writes.length;
+      const head = net.heads.get(change.head)!;
+      const url = net.receipts[0].url;
+      const project = { full_name: 'example/infra' };
+      const created_at = '2026-12-29T00:00:00Z';
+      const opened =
+        provider === 'github'
+          ? {
+              number: 1,
+              html_url: url,
+              state: 'open',
+              merged: false,
+              changed_files: 1,
+              commits: 1,
+              base: { ref: 'review', repo: project },
+              head: { ref: change.head, repo: project, sha: head },
+              body: description,
+            }
+          : {
+              iid: 1,
+              state: 'opened',
+              web_url: url,
+              source_project_id: 1,
+              target_project_id: 1,
+              sha: head,
+              source_branch: change.head,
+              target_branch: 'review',
+              description,
+              changes_count: '1',
+            };
+      Object.assign(net.merged, opened, { created_at });
+      const api = await repo();
+      const files = change.files.map((f) => ({ path: f.path, digest: sha256(f.content) }));
+      const expected = { task: 'fixture', branch: change.head, base: pin, files, request };
+      const proof = await api.find!(expected);
+      assert.equal(proof.head, head);
+      assert.equal(proof.receipt?.url, url);
+      assert.equal(proof.receipt?.request, request);
+      const observe = () => api.observe!(1, change.head, files, head, proof.receipt);
+      assert.equal((await observe()).observation.state, 'open');
+      for (const mismatch of [
+        { task: 'other' },
+        { base: 'f'.repeat(40) },
+        { request: '447c7684-e350-4898-a977-06a27235ebc4' },
+      ])
+        await assert.rejects(api.find!({ ...expected, ...mismatch }));
+      net.faults.wrongDiff = true;
+      await assert.rejects(observe());
+      net.faults.wrongDiff = false;
+      net.faults.tampered = true;
+      await assert.rejects(observe());
+      net.faults.tampered = false;
+      net.merged.state = 'closed';
+      assert.equal((await observe()).observation.state, 'closed');
+      Object.assign(net.merged, {
+        state: provider === 'github' ? 'closed' : 'merged',
+        merged: true,
+        merged_at: '2026-12-29T00:02:00Z',
+        merge_commit_sha: head,
+      });
+      assert.equal((await observe()).observation.commit, head);
+      net.merged.merge_commit_sha = 'f'.repeat(40);
+      await assert.rejects(observe());
+      assert.equal(net.writes.length, writes);
+    },
+  );
+}

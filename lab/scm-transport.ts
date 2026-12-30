@@ -121,6 +121,7 @@ export function transport(
         receipts.map(({ head, url }, i) =>
           gh
             ? {
+                number: i + 1,
                 state: 'open',
                 title: proposals[i].title,
                 body: proposals[i].description,
@@ -131,6 +132,7 @@ export function transport(
               }
             : {
                 ...proposals[i],
+                iid: i + 1,
                 state: 'opened',
                 source_project_id: 1,
                 target_project_id: 1,
@@ -152,8 +154,14 @@ export function transport(
         );
       if (get && suffix.startsWith('/git/ref/heads/'))
         return branch(suffix.slice('/git/ref/heads/'.length));
-      if (get && suffix === '/git/trees/' + revision) {
-        const tree = Array.from(files, ([path, content]) => {
+      if (get && suffix.startsWith('/git/trees/')) {
+        const commit = suffix.slice('/git/trees/'.length);
+        assert.ok(commit === revision || [...heads.values()].includes(commit));
+        const source =
+          commit === revision
+            ? files
+            : new Map(pending.map((f) => [f.path, faults.tampered ? 'modified' : f.content]));
+        const tree = Array.from(source, ([path, content]) => {
           const sha = oid();
           blobs.set(sha, content);
           return { path, mode: '100644', type: 'blob', sha, size: Buffer.byteLength(content) };
@@ -239,6 +247,7 @@ export function transport(
         return content
           ? Response.json({
               file_path: path,
+              execute_filemode: false,
               commit_id: commit,
               encoding: 'base64',
               size: Buffer.byteLength(content),
@@ -292,6 +301,7 @@ export function transport(
   return {
     config,
     merged,
+    heads,
     receipts,
     refs,
     files,
