@@ -21,7 +21,7 @@ if [[ "$mode" == --host ]]; then
   node "$host/int087.cjs"
 fi
 # Use the same assertions, replacing only the module paths in a temporary copy.
-for file in requests.test compatibility.test controller-interfaces.test controller-vectors.test platform.test argo-inline-fixture evidence-fixture; do
+for file in requests.test compatibility.test controller-interfaces.test controller-vectors.test platform.test argo-inline-fixture evidence-fixture localSqlite; do
   sed -E "s|\.\./plugins/backend/src/([a-zA-Z]+)'|./node_modules/@iacstack/backstage-plugin-iacstack-backend/dist/\1.js'|g" "tests/$file.ts" >"$host/$file.ts"
 done
 if grep -q 'plugins/backend/src/' "$host"/*.ts; then exit 1; fi
