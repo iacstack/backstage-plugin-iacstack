@@ -1,7 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { access, settings, type Client, type Verb } from '../plugins/backend/src/access';
-import { areas, pendingTarget, permitsArea, router } from '../plugins/backend/src/router';
+import {
+  areas,
+  reviewContext,
+  pendingTarget,
+  permitsArea,
+  router,
+} from '../plugins/backend/src/router';
 import express from 'express';
 import { once } from 'node:events';
 import { stack } from './evidence-fixture';
@@ -166,4 +172,56 @@ test('engine is part of a reviewed tuple and existing v0.2.0 pins still open', (
   for (const engine of [undefined, 'terraform', 'ansible'])
     assert.throws(() => checkBinding({ ...def, source: { ...pinned, engine } }, policy));
   assert.throws(() => binding.parse({ ...pinned, engine: 'run arbitrary code' }));
+});
+
+test('membership narrows one mapped identity and never combines two group grants', () => {
+  const s = structuredClone(scope),
+    user = 'user:default/operator',
+    decisions = new Set<Verb>(['fleet', 'detail', 'decide']);
+  const groups = ['group:default/payment', 'group:default/infra'];
+  s.groups = groups;
+  s.groupGrants = groups.map((subject, i) => ({
+    id: 'group-' + i,
+    subject,
+    uid: 'uid-' + i,
+    actions: i ? ['detail'] : ['fleet', 'decide'],
+  }));
+  const login = (members: string[]) => access([s], user, decisions, new Set(members));
+  assert.equal(login([]).length, 0);
+  assert.equal(login(groups).length, 0);
+  assert.equal(login([groups[1]])[0].allowed('detail'), true);
+  const mapped = s.grants.find((g) => g.user === user)!;
+  mapped.groupGrant = 'group-0';
+  const [a] = login(groups);
+  assert.equal(a.grant.identity, mapped.identity);
+  assert.equal(a.allowed('fleet'), true);
+  assert.equal(a.allowed('detail'), false);
+  assert.equal(a.allowed('decide'), false);
+  assert.equal(login([groups[1]]).length, 0);
+  assert.throws(() => settings.parse([{ ...s, sharedNamespace: true }]));
+  assert.equal(access([s], 'user:default/unknown', decisions, new Set(groups)).length, 0);
+});
+test('review filters are bounded by a trusted report for the live plan only', () => {
+  const a = structuredClone(scope),
+    s = structuredClone(stack);
+  const grant = a.grants.find((g) => g.user === 'user:default/reviewer')!;
+  const x = s.status.execution!,
+    g = x.approval!;
+  const view = { scope: a, grant, allowed: () => true };
+  const squad = 'group:default/payment';
+  s.metadata.labels = { 'iacstack.io/squad': squad, risk: 'low' };
+  assert.equal(reviewContext(view, s), undefined);
+  grant.targets[0].reviewContext = {
+    uid: s.metadata.uid,
+    generation: s.metadata.generation,
+    workflowUID: x.workflowUID!,
+    planID: g.planID,
+    nodeID: g.nodeID,
+    reviewDigest: g.preview?.sha256,
+    risk: 'high',
+    squad,
+  };
+  assert.equal(reviewContext(view, s)?.risk, 'high');
+  g.planID = 'other';
+  assert.equal(reviewContext(view, s), undefined);
 });

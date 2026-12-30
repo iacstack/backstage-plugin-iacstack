@@ -1,6 +1,13 @@
-import { isComposition } from './versions';
+import { supportsNativeBindings } from './versions';
 import { hasHistory, type RequestStore } from './requestStore';
-import { confirm, tracked, receive, requestDetail } from './requests';
+import {
+  confirm,
+  tracked,
+  receive,
+  requestDetail,
+  registerRequest,
+  associateTask,
+} from './requests';
 import { eligible as allowedOperation, nativeOptions } from './commands';
 import { publications } from './publications';
 import { checkedJson } from './offering';
@@ -123,6 +130,27 @@ export function pendingTarget(c: Client, s: Stack, version = controllerVersion) 
     return false;
   }
 }
+// Only platform-pinned attributes of the exact live gate enter review filters.
+export function reviewContext(a: Access, s: Stack) {
+  if (!a.allowed('review') || !a.allowed('decide')) return;
+  const m = s.metadata,
+    x = s.status.execution,
+    g = x?.approval;
+  const pin = a.grant.targets.find((t) => t.name === m.name)?.reviewContext;
+  if (
+    !pin ||
+    !g ||
+    pin.uid !== m.uid ||
+    pin.generation !== m.generation ||
+    pin.workflowUID !== x?.workflowUID ||
+    pin.planID !== g.planID ||
+    pin.nodeID !== g.nodeID ||
+    pin.reviewDigest !== g.preview?.sha256
+  )
+    return;
+  const { requestId, risk, squad } = pin;
+  return { requestId, risk, squad };
+}
 export async function inventory(a: Access, area: Area = 'operations') {
   permit(permitsArea(a, area));
   const { cluster, namespace, team, entities, environment } = a.scope;
@@ -182,6 +210,7 @@ export async function inventory(a: Access, area: Area = 'operations') {
         {
           ...summary(s),
           ...scope,
+          ...(area === 'review' ? reviewContext(a, s) : {}),
           service: code(s.metadata.labels?.['iacstack.io/service']),
           detail: c.allowed('detail'),
           ...(c.allowed('topology') ? { deps: s.spec.dependsOn.map((d) => d.name) } : {}),
@@ -227,7 +256,10 @@ async function fleet(p: Session, requested: unknown) {
     (key) => scopes.some((a) => permitsArea(a, key)) || catalogs.some((c) => keyOf(c.mode) === key),
   );
   const available = hasHistory(p) ? [...allowedAreas, 'myRequests'] : allowedAreas;
-  if (requested === 'myRequests' || (!requested && !allowedAreas.length && hasHistory(p))) {
+  if (
+    requested === 'myRequests' ||
+    (!requested && hasHistory(p) && (!allowedAreas.length || allowedAreas.includes('catalog')))
+  ) {
     permit(hasHistory(p));
     return {
       observedAt: new Date().toISOString(),
@@ -397,7 +429,7 @@ export async function detail(c: Client, s: Stack, execution: unknown, rawSpec: u
     snapshot: snapshot(s),
     runtime,
     publications:
-      isComposition(version) &&
+      supportsNativeBindings(version) &&
       c.allowed('execution') &&
       allowedOperation(c, s, version, 'publications')
         ? publications(s, rawSpec)
@@ -562,7 +594,14 @@ export function router(
           limits.set(key, bucket);
         }
         requireThat(++bucket.count <= (req.method === 'POST' ? 12 : 120), 429, 'RateLimited');
-        res.json(await fn(p, req));
+        const result = await fn(p, req);
+        if (
+          req.method === 'POST' &&
+          req.route?.path === '/v1/requests' &&
+          (result as { dispatchAllowed?: boolean })?.dispatchAllowed
+        )
+          res.status(201);
+        res.json(result);
       } catch (e) {
         const failure =
           e instanceof Failure
@@ -581,13 +620,57 @@ export function router(
     };
   }
   if (store) {
+    function confirmed(req: Request) {
+      valid(req.is('application/json') && req.get('x-iacstack-action') === 'confirm');
+    }
+    r.post(
+      '/v1/requests',
+      route(async (p, req) => {
+        confirmed(req);
+        return registerRequest(store, p, repo, req.body);
+      }),
+    );
+    r.post(
+      '/v1/requests/:id/task',
+      route(async (p, req) => {
+        confirmed(req);
+        permit(task);
+        return associateTask(store, p, repo, z.uuid().parse(req.params.id), req.body, (id) =>
+          task(req, id),
+        );
+      }),
+    );
+    r.get(
+      '/v1/requests/:id/progress',
+      route((p, req) =>
+        requestDetail(
+          store,
+          p,
+          z.uuid().parse(req.params.id),
+          repo,
+          client,
+          z.object({ child: dns.optional() }).strict().parse(req.query).child,
+          task ? (id) => task(req, id) : undefined,
+        ),
+      ),
+    );
     r.get(
       '/v1/requests',
       route((p, req) => store.list(p, req.query)),
     );
     r.get(
       '/v1/requests/:id',
-      route((p, req) => requestDetail(store, p, z.uuid().parse(req.params.id), repo)),
+      route((p, req) =>
+        requestDetail(
+          store,
+          p,
+          z.uuid().parse(req.params.id),
+          repo,
+          client,
+          undefined,
+          task ? (id) => task(req, id) : undefined,
+        ),
+      ),
     );
     r.get(
       '/v1/requests/:id/timeline',
