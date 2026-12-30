@@ -1,7 +1,7 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback, useId } from 'react';
 import { useLanguage } from './language.js';
-import { useRead } from './Portal.js';
-import type { Call } from './model.js';
+import { Drift, Guidance, RefreshStatus, StatusBadge, stale, useProgress } from './Progress.js';
+import { taskLink, type Call } from './model.js';
 type Item = {
   changed?: string;
   children?: { name: string; status: string }[];
@@ -17,12 +17,22 @@ type Item = {
 type Page = { items: Item[]; groups: string[]; total: number; cursor?: string };
 type Detail = Item & {
   git?: string;
+  gitObservedAt?: string;
+  reason?: string;
+  task?: string;
+  url?: string;
+  mergedAt?: string;
+  commit?: string;
   createdAt?: string;
-  observedAt: string;
+  observedAt?: string;
   items: {
     name: string;
     status: string;
     sync?: string;
+    handle?: string;
+    reason?: string;
+    drift?: string;
+    observedAt?: string;
     dependencies?: string[];
     state: string;
     attempt?: number;
@@ -34,13 +44,15 @@ type Detail = Item & {
 };
 type Event = { name?: string; at: string; status: string; seq: number };
 const labels: Record<string, string> = {
+  registered: 'Registered',
+  queued: 'Queued',
   received: 'Received',
   uncertain: 'Delivery unconfirmed',
   partial: 'Partial delivery',
   accepted: 'Intent accepted',
   unsent: 'Not sent',
   refused: 'Refused',
-  proposed: 'PR created',
+  proposed: 'PR or MR created',
   git: 'Git review',
   kubernetesIntent: 'Kubernetes intent',
   unknown: 'Status unknown or stale',
@@ -49,27 +61,112 @@ const labels: Record<string, string> = {
   closed: 'Closed',
   merged: 'Merged',
 };
-export function MyRequests({ call, tick }: { call: Call; tick: number }) {
+function terminal(result: View) {
+  const d = result.detail;
+  if (!d) return false;
+  if (
+    d.status === 'refused' ||
+    d.git === 'closed' ||
+    (d.reason === 'taskFailed' && ['registered', 'queued'].includes(d.status))
+  )
+    return true;
+  if (
+    d.reason ||
+    (d.mode === 'git' && (d.git !== 'merged' || stale(d.gitObservedAt ?? d.observedAt)))
+  )
+    return false;
+  return (
+    d.items.length > 0 &&
+    d.items.every(
+      (n) =>
+        !n.reason &&
+        !stale(n.observedAt ?? d.observedAt) &&
+        (d.mode === 'git' ? n.sync === 'Synced' : n.status === 'accepted') &&
+        (['Verified', 'No changes', 'failed'].includes(n.state) || n.approval === 'Rejected'),
+    )
+  );
+}
+type View = { list?: Page; detail?: Detail; log?: Event[] };
+function nextStep(n: Detail['items'][number], git: boolean) {
+  if (n.reason) return n.reason;
+  if (n.status === 'refused' || n.status === 'uncertain') return n.status;
+  if (git && n.sync !== 'Synced') return 'awaitingSync';
+  if (n.approval === 'Pending' || n.approval === 'Rejected') return;
+  if (n.state === 'Waiting for dependency' || n.state === 'Dependency cycle') return 'blocked';
+  return n.state === 'unknown'
+    ? n.status === 'accepted' || n.sync === 'Synced'
+      ? 'unavailable'
+      : 'awaitingReceipt'
+    : n.state;
+}
+
+export function MyRequests({ call, catalog }: { call: Call; catalog?: () => void }) {
   const { t, language } = useLanguage();
   const [id, select] = useState(
     () => new URLSearchParams(window.location.search).get('request') ?? '',
   );
+  const refreshDescription = useId();
   const [filters, change] = useState<Record<string, string>>({});
   const [cursor, page] = useState(''),
     [before, older] = useState('');
   const params = new URLSearchParams(Object.entries({ ...filters, cursor }).filter(([, v]) => !!v));
-  const list = useRead<Page>(call, !id ? 'requests?' + params : '', tick);
-  const path = id && /^[0-9a-f-]{36}$/.test(id) ? 'requests/' + id : '';
-  const detail = useRead<Detail>(call, path, tick);
-  const log = useRead<Event[]>(
-    call,
-    path ? path + '/timeline' + (before ? '?before=' + before : '') : '',
-    tick,
+  const path = id ? (/^[0-9a-f-]{36}$/.test(id) ? 'requests/' + id : '') : 'requests?' + params;
+  const read = useCallback(
+    async (signal: AbortSignal, previous?: View, child?: string): Promise<View> => {
+      if (!id) return { list: (await call(path, undefined, signal)) as Page };
+      if (child && previous?.detail) {
+        const part = (await call(
+          path + '/progress?child=' + encodeURIComponent(child),
+          undefined,
+          signal,
+        )) as Detail;
+        if (part.id !== id || part.items.length !== 1 || part.items[0].handle !== child)
+          throw Error();
+        // Re-evaluate shared evidence too. A lost grant or changed Git status
+        // must not leave sibling evidence from the previous context on screen.
+        if (
+          !part.reason &&
+          part.git === previous.detail.git &&
+          part.status === previous.detail.status
+        ) {
+          return {
+            ...previous,
+            detail: {
+              ...part,
+              observedAt: previous.detail.observedAt,
+              items: previous.detail.items.map((n) => (n.handle === child ? part.items[0] : n)),
+            },
+          };
+        }
+        if (signal.aborted) throw Error();
+      }
+      const detail = (await call(path, undefined, signal)) as Detail;
+      if (detail.id !== id || !Array.isArray(detail.items)) throw Error();
+      if (signal.aborted) throw Error();
+      const log =
+        before && previous?.log
+          ? previous.log
+          : ((await call(
+              path + '/timeline' + (before ? '?before=' + before : ''),
+              undefined,
+              signal,
+            )) as Event[]);
+      return { detail, log };
+    },
+    [call, path, id, before],
   );
-  const [, clock] = useState(0);
+  const progress = useProgress(path ? path + '#' + before : '', read, terminal);
+  const d = progress.data?.detail,
+    list = progress.data?.list,
+    log = progress.data?.log;
+  const error = progress.error || (!path ? 'Record or evidence unavailable.' : '');
   useEffect(() => {
-    const timer = setInterval(() => clock((n) => n + 1), 15000);
-    return () => clearInterval(timer);
+    const back = () => {
+      select(new URLSearchParams(window.location.search).get('request') ?? '');
+      older('');
+    };
+    window.addEventListener('popstate', back);
+    return () => window.removeEventListener('popstate', back);
   }, []);
   function open(key: string) {
     select(key);
@@ -79,16 +176,17 @@ export function MyRequests({ call, tick }: { call: Call; tick: number }) {
     url.searchParams.delete('proposal');
     if (key) url.searchParams.set('request', key);
     else url.searchParams.delete('request');
-    window.history.replaceState(window.history.state, '', url);
+    window.history.pushState(window.history.state, '', url);
   }
   const date = (s: string) => new Date(s).toLocaleString(language);
   const text = (s: string) => t(labels[s] ?? s);
+  const badge = (s: string) => <StatusBadge value={s} label={labels[s] ?? s} />;
   const title = (r: Item) => (
     <>
       <strong>
         #{r.id.slice(0, 8)} · {r.item} · {r.version}
       </strong>{' '}
-      · {r.owner} · {r.destination} · {text(r.mode)} · {date(r.created)} · {text(r.status)}
+      · {r.owner} · {r.destination} · {text(r.mode)} · {date(r.created)} · {badge(r.status)}
       {r.changed && (
         <>
           {' '}
@@ -103,17 +201,17 @@ export function MyRequests({ call, tick }: { call: Call; tick: number }) {
       ))}
     </>
   );
-  const d = detail.data;
-  const stale = d && Date.now() - Date.parse(d.observedAt) > 300000;
-  const error =
-    list.error ||
-    detail.error ||
-    log.error ||
-    (id && !path ? 'Record or evidence unavailable.' : '');
+  const gitOld = stale(d?.gitObservedAt ?? d?.observedAt);
   if (id)
     return (
       <section className="ia-card ia-requests">
         <button onClick={() => open('')}>{t('My Requests')}</button>
+        {path && (
+          <RefreshStatus
+            {...progress}
+            label={d && d.items.length > 1 ? 'Refresh all' : 'Refresh'}
+          />
+        )}
         {error ? (
           <p role="alert">{t(error)}</p>
         ) : !d ? (
@@ -121,80 +219,190 @@ export function MyRequests({ call, tick }: { call: Call; tick: number }) {
         ) : (
           <>
             <h3>{title(d)}</h3>
-            <p>
-              {t('Last observation')} · {date(d.observedAt)}
-            </p>
-            {['uncertain', 'partial', 'refused', 'received'].includes(d.status) && (
-              <p role="alert">
-                {t(
-                  'Check with the platform team before resubmitting. Confirmed resources are retained.',
-                )}
+            <code>{d.id}</code>
+            <div role="status">
+              {d.status === 'partial' && <Guidance reason="partial" />}
+              <Guidance
+                reason={
+                  d.reason ??
+                  (d.git === 'open' || d.git === 'closed'
+                    ? d.git
+                    : d.status === 'partial'
+                      ? undefined
+                      : d.status)
+                }
+              />
+              {stale(d.observedAt) && badge('Stale')}
+              {d.items.length > 0 && (
+                <p>
+                  {t('Verified resources')} ·{' '}
+                  {
+                    d.items.filter(
+                      (n) =>
+                        !n.reason &&
+                        !(d.mode === 'git' && gitOld) &&
+                        !stale(n.observedAt ?? d.observedAt) &&
+                        n.state === 'Verified' &&
+                        (d.mode === 'git'
+                          ? n.sync === 'Synced' && d.git === 'merged'
+                          : n.status === 'accepted'),
+                    ).length
+                  }
+                  /{d.items.length}
+                </p>
+              )}
+            </div>
+            {d.observedAt && (
+              <p>
+                {t('Last observation')} · {date(d.observedAt)}
               </p>
             )}
-            {stale ? (
-              <p role="alert">{t('Status unknown or stale')}</p>
-            ) : (
-              <>
-                {d.mode === 'git' && (
-                  <p>
-                    Git · {text(d.git ?? 'unknown')} {d.createdAt && date(d.createdAt)}
-                  </p>
+            <ol className="ia-timeline">
+              <li>
+                {t('Registration')} · {date(d.created)}
+              </li>
+              <li>
+                Scaffolder ·{' '}
+                {d.task && /^[a-zA-Z0-9_-]{1,128}$/.test(d.task) ? (
+                  <a href={taskLink(d.task)}>
+                    {t('Track task')} · {d.task}
+                  </a>
+                ) : (
+                  t('Task not confirmed')
                 )}
-                <p>
-                  {t('Observed resources')} · {d.items.filter((n) => n.state !== 'unknown').length}/
-                  {d.items.length}
-                </p>
-                {d.items.map((n) => (
-                  <article className="ia-card ia-requests" key={n.name}>
+              </li>
+              {d.mode === 'git' && (
+                <>
+                  <li>
+                    {t('Git review')} · {badge(gitOld ? 'Stale' : (d.git ?? 'unknown'))}{' '}
+                    {d.createdAt && date(d.createdAt)}
+                    {d.gitObservedAt && (
+                      <small>
+                        {t('Observed at')} · {date(d.gitObservedAt)}
+                      </small>
+                    )}
+                    {!gitOld && d.url && /^https:\/\//.test(d.url) && (
+                      <>
+                        {' '}
+                        ·{' '}
+                        <a href={d.url} target="_blank" rel="noreferrer">
+                          {t('Review proposal')}
+                        </a>
+                      </>
+                    )}
+                  </li>
+                  {d.git === 'merged' && (
+                    <li>
+                      {t('Merged')} {d.mergedAt && date(d.mergedAt)}{' '}
+                      {d.commit && <code>{d.commit}</code>}
+                    </li>
+                  )}
+                </>
+              )}
+            </ol>
+            {progress.busy && <small id={refreshDescription}>{t('Refreshing…')}</small>}
+            {d.items.map((n) => {
+              const old = stale(n.observedAt ?? d.observedAt) || (d.mode === 'git' && gitOld);
+              const git = d.mode === 'git';
+              return (
+                <article className="ia-card ia-requests" key={n.name}>
+                  <div className="ia-line">
                     <h4>{n.name}</h4>
-                    {!!n.dependencies?.length && (
-                      <p>
-                        {t('Depends on')} · {n.dependencies.join(', ')}
-                      </p>
+                    {n.handle && (
+                      <button
+                        type="button"
+                        disabled={progress.busy}
+                        aria-describedby={progress.busy ? refreshDescription : undefined}
+                        onClick={() => progress.refresh(n.handle)}
+                      >
+                        {t('Refresh')} · {n.name}
+                      </button>
                     )}
+                  </div>
+                  {!!n.dependencies?.length && (
                     <p>
-                      {d.mode === 'git'
-                        ? t('Synchronization') + ' · ' + text(n.sync ?? 'unknown')
-                        : text(n.status)}
+                      {t('Depends on')} · {n.dependencies.join(', ')}
                     </p>
+                  )}
+                  {n.observedAt && (
+                    <small>
+                      {t('Observed at')} · {date(n.observedAt)}
+                    </small>
+                  )}
+                  {!git && (
                     <p>
-                      Controller · {text(n.state)}{' '}
-                      {n.attempt && (
-                        <>
-                          {' '}
-                          · {t('Attempt')} {n.attempt}
-                        </>
-                      )}{' '}
-                      {n.since && date(n.since)}
+                      {t('Delivery')} · {badge(n.status)}
                     </p>
-                    {n.approval === 'Pending' && (
-                      <p>{t('An independent reviewer must check this plan in Change Review.')}</p>
-                    )}
-                    {n.policy && (
-                      <p>
-                        {t('Policy')} · {text(n.policy)}
-                      </p>
-                    )}
-                    {n.approval && (
-                      <p>
-                        {t('Plan decision')} · {text(n.approval)}
-                      </p>
-                    )}
-                    {!!n.outputs && <pre>{JSON.stringify(n.outputs, null, 2)}</pre>}
-                  </article>
-                ))}
-              </>
-            )}
+                  )}
+                  {old ? (
+                    <>
+                      {badge('Stale')}
+                      <Guidance reason={n.reason ?? d.reason ?? 'unavailable'} />
+                    </>
+                  ) : (
+                    <>
+                      <ol className="ia-timeline">
+                        {git && (
+                          <li>
+                            {t('Synchronization')} · {badge(n.sync ?? 'Unknown')}
+                          </li>
+                        )}
+                        {n.policy && (
+                          <li>
+                            {t('Policy')} · {text(n.policy)}
+                          </li>
+                        )}
+                        {n.approval && (
+                          <li>
+                            {t('Plan decision')} · {badge(n.approval)}
+                          </li>
+                        )}
+                        <li>
+                          Controller · {badge(n.state)}
+                          {n.attempt !== undefined && (
+                            <>
+                              {' '}
+                              · {t('Attempt')} {n.attempt}
+                            </>
+                          )}
+                          {n.since && <> · {date(n.since)}</>}
+                        </li>
+                        {n.drift && (
+                          <li>
+                            {t('Drift')} · <Drift value={n.drift} />
+                          </li>
+                        )}
+                      </ol>
+                      {n.approval === 'Pending' && (
+                        <p>{t('An independent reviewer must check this plan in Change Review.')}</p>
+                      )}
+                      {n.approval === 'Rejected' && (
+                        <p>
+                          {t(
+                            'Ask the platform team to review the rejection before submitting another request.',
+                          )}
+                        </p>
+                      )}
+                      {(!git || d.git === 'merged') &&
+                        (!d.reason || n.reason || d.status === 'partial') && (
+                          <Guidance reason={nextStep(n, git)} />
+                        )}
+                      {!!n.outputs && <pre>{JSON.stringify(n.outputs, null, 2)}</pre>}
+                    </>
+                  )}
+                </article>
+              );
+            })}
             <h3>{t('Delivery history')}</h3>
-            <ol>
-              {log.data?.map((e) => (
+            <ol className="ia-timeline">
+              {log?.map((e) => (
                 <li key={e.seq}>
                   {date(e.at)} · {e.name} {text(e.status)}
                 </li>
               ))}
             </ol>
-            {log.data?.length === 50 && (
-              <button onClick={() => older(String(log.data?.at(-1)?.seq))}>{t('Next page')}</button>
+            {log?.length === 50 && (
+              <button onClick={() => older(String(log.at(-1)?.seq))}>{t('Next page')}</button>
             )}
             {before && <button onClick={() => older('')}>{t('Latest events')}</button>}
           </>
@@ -215,7 +423,7 @@ export function MyRequests({ call, tick }: { call: Call; tick: number }) {
           {t('Owner')}
           <select {...field('group')}>
             <option value="">{t('My Requests')}</option>
-            {(list.data?.groups ?? [filters.group].filter(Boolean)).map((g) => (
+            {(list?.groups ?? [filters.group].filter(Boolean)).map((g) => (
               <option key={g}>{g}</option>
             ))}
           </select>
@@ -228,7 +436,16 @@ export function MyRequests({ call, tick }: { call: Call; tick: number }) {
         ))}
         {Object.entries({
           mode: ['git', 'kubernetesIntent'],
-          status: ['received', 'proposed', 'accepted', 'partial', 'refused', 'uncertain'],
+          status: [
+            'registered',
+            'queued',
+            'received',
+            'proposed',
+            'accepted',
+            'partial',
+            'refused',
+            'uncertain',
+          ],
         }).map(([k, values]) => (
           <label key={k}>
             {t(k === 'mode' ? 'Delivery' : 'Status')}
@@ -269,21 +486,23 @@ export function MyRequests({ call, tick }: { call: Call; tick: number }) {
           {t('Reset filters')}
         </button>
       </div>
+      <RefreshStatus {...progress} />
       {error ? (
         <p role="alert">{t(error)}</p>
-      ) : !list.data ? (
+      ) : !list ? (
         <p role="status">{t('Loading…')}</p>
       ) : (
         <>
-          <p role="status">{list.data.total || t('No requests observed.')}</p>
-          {list.data.items.map((r) => (
+          <p role="status">{list.total || t('No requests observed.')}</p>
+          {!list.total && catalog && (
+            <button onClick={catalog}>{t('Infrastructure Catalog')}</button>
+          )}
+          {list.items.map((r) => (
             <p key={r.id}>
               <button onClick={() => open(r.id)}>{title(r)}</button>
             </p>
           ))}
-          {list.data.cursor && (
-            <button onClick={() => page(list.data!.cursor!)}>{t('Next page')}</button>
-          )}
+          {list.cursor && <button onClick={() => page(list!.cursor!)}>{t('Next page')}</button>}
         </>
       )}
     </section>

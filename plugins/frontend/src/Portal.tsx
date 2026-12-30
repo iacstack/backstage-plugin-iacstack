@@ -1,3 +1,4 @@
+import { Drift } from './Progress.js';
 import { MyRequests } from './MyRequests.js';
 import { ProposalStatus } from './ProposalStatus.js';
 import type { Presentation } from './language.js';
@@ -236,9 +237,16 @@ const filters = [
   'state',
   'drift',
   'approval',
+  'requestId',
+  'squad',
+  'risk',
 ] as const;
 const filterValue = (r: Row, field: (typeof filters)[number]) =>
-  field === 'drift' ? driftLabel(r) : r[field];
+  field === 'drift'
+    ? driftLabel(r)
+    : field === 'risk' || field === 'squad'
+      ? (r[field] ?? 'Unknown')
+      : r[field];
 type PortalProps = {
   settings?: Presentation;
   explicit?: boolean;
@@ -322,13 +330,13 @@ function Workspace({
     [catalog, show] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (auto) {
+    if (auto && area !== 'myRequests') {
       const id = setInterval(() => {
         if (!document.hidden) setTick((n) => n + 1);
       }, 20000);
       return () => clearInterval(id);
     }
-  }, [auto]);
+  }, [auto, area]);
   const { data, error } = useRead<Fleet>(
     call,
     area === 'operations' && !explicit ? 'fleet' : 'fleet?area=' + area,
@@ -346,10 +354,15 @@ function Workspace({
   const permitted = data?.areas ?? ['operations'];
   const partial = groups.some((g) => g.status !== 'Connected');
   const rows = groups.flatMap((g) => g.rows ?? []);
+  const availableFilters = filters.filter(
+    (f) =>
+      !['squad', 'risk', 'requestId'].includes(f) ||
+      (review && (values[f] || rows.some((r) => !!r[f]))),
+  );
   const visible = rows.filter(
     (r) =>
       [r.name, r.workflow, r.service].join(' ').toLowerCase().includes(search.toLowerCase()) &&
-      filters.every((f) => !values[f] || filterValue(r, f) === values[f]),
+      availableFilters.every((f) => !values[f] || filterValue(r, f) === values[f]),
   );
   const subset = visible
     .filter(metrics[metric][2])
@@ -448,20 +461,22 @@ function Workspace({
           </h1>
           {entity && <small>{entity}</small>}
         </div>
-        <div className="ia-line ia-tools">
-          <label>
-            <input type="checkbox" checked={auto} onChange={() => automatic(!auto)} />{' '}
-            {t('Live · 20s')}
-          </label>
-          <button onClick={refresh}>
-            <RefreshCw /> {t('Refresh')}
-          </button>
-          {area === 'catalog' && offers.length > 0 && (
-            <button className="primary" onClick={() => show(!catalog)}>
-              <Plus /> {t('Request infrastructure')}
+        {area !== 'myRequests' && (
+          <div className="ia-line ia-tools">
+            <label>
+              <input type="checkbox" checked={auto} onChange={() => automatic(!auto)} />{' '}
+              {t('Live · 20s')}
+            </label>
+            <button onClick={refresh}>
+              <RefreshCw /> {t('Refresh')}
             </button>
-          )}
-        </div>
+            {area === 'catalog' && offers.length > 0 && (
+              <button className="primary" onClick={() => show(!catalog)}>
+                <Plus /> {t('Request infrastructure')}
+              </button>
+            )}
+          </div>
+        )}
       </div>
       {catalog && (
         <div className="ia-card">
@@ -485,7 +500,10 @@ function Workspace({
       {!data ? (
         <p role="status">{t('Reading configured clusters…')}</p>
       ) : area === 'myRequests' ? (
-        <MyRequests call={call} tick={tick} />
+        <MyRequests
+          call={call}
+          catalog={permitted.includes('catalog') ? () => navigate('catalog') : undefined}
+        />
       ) : builder ? (
         <>
           <p className="ia-intro">
@@ -652,20 +670,24 @@ function Workspace({
                       }}
                     />
                   </label>
-                  {filters.map((f) => (
+                  {availableFilters.map((f) => (
                     <select
                       key={f}
-                      aria-label={t(f)}
+                      aria-label={t(f === 'requestId' ? 'Request ID' : f)}
                       value={values[f] ?? ''}
                       onChange={(e) => {
                         filter({ ...values, [f]: e.target.value });
                         change(0);
                       }}
                     >
-                      <option value="">{t(f[0].toUpperCase() + f.slice(1))}</option>
+                      <option value="">
+                        {t(f === 'requestId' ? 'Request ID' : f[0].toUpperCase() + f.slice(1))}
+                      </option>
                       {[...new Set(rows.map((r) => filterValue(r, f)))].filter(Boolean).map((v) => (
                         <option key={v} value={v}>
-                          {['drift', 'state', 'approval'].includes(f) ? t(v ?? '') : v}
+                          {['drift', 'state', 'approval', 'risk'].includes(f) || v === 'Unknown'
+                            ? t(v ?? '')
+                            : v}
                         </option>
                       ))}
                     </select>
@@ -721,6 +743,24 @@ function Workspace({
                                 {r.name}
                               </button>
                               <small>{r.workflow ?? t('Default alias')}</small>
+                              {review && r.requestId && (
+                                <button
+                                  type="button"
+                                  className="ia-sibling"
+                                  onClick={() => {
+                                    filter({ requestId: r.requestId! });
+                                    find('');
+                                    change(0);
+                                  }}
+                                >
+                                  {t('Request ID')} · {r.requestId}
+                                </button>
+                              )}
+                              {review && (r.squad || r.risk) && (
+                                <small>
+                                  {[r.squad, r.risk && t(r.risk)].filter(Boolean).join(' · ')}
+                                </small>
+                              )}
                             </td>
                             <td>
                               {r.cluster}
@@ -738,7 +778,9 @@ function Workspace({
                                 {r.reason}
                               </small>
                             </td>
-                            <td data-label={t('Drift')}>{t(driftLabel(r))}</td>
+                            <td data-label={t('Drift')}>
+                              <Drift value={driftLabel(r)} />
+                            </td>
                             <td data-label={t('Approval')}>
                               {t(r.approval ?? '—')}
                               {r.state === 'approval' && (
