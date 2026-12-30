@@ -817,6 +817,8 @@ test('register once before dispatch, verify task under the initiating user, refr
   assert.equal(r.task, f.task.id);
   assert.equal(r.status, 'queued');
   const child = r.items[0].handle;
+  assert.notEqual(child, r.items[0].name);
+  assert.equal((await req(path + '/progress?child=' + r.items[0].name)).status, 404);
   assert.deepEqual((await (await req(path + '/progress?child=' + child)).json()).items, [
     r.items[0],
   ]);
@@ -891,4 +893,51 @@ test('lost publisher response uses the original base, files and task without wri
   assert.equal((await read()).git, 'unknown');
   assert.equal(calls, 2);
   assert.deepEqual(await f.store.timeline(f.p, id), before);
+});
+
+test('host closure fences delayed dispatches and can never release a worker claim', async (t) => {
+  const f = await fixture(t, 'git');
+  const { id } = await f.register();
+  await f.store.closeUndispatched(id, 'f'.repeat(64));
+  assert.equal((await f.store.lookup(f.p, id)).row.status, 'refused');
+  await assert.rejects(
+    receive(
+      f.store,
+      async () => f.p,
+      f.repo,
+      f.b,
+      async () => f.task,
+    ),
+  );
+  assert.equal((await f.register()).dispatchAllowed, false);
+  const next = await confirm(f.store, f.p, f.raw, f.repo);
+  f.task.spec.parameters.confirmation = f.b.confirmation = next.confirmation;
+  const second = await f.send();
+  assert.equal(second.replay, false);
+  await assert.rejects(f.store.closeUndispatched(second.id, 'd'.repeat(64)));
+  assert.equal((await f.store.lookup(f.p, second.id)).row.status, 'uncertain');
+});
+test('migration 002 retains 001 identity and events, skip requires the complete schema', async (t) => {
+  const f = await fixture(t);
+  const { id } = await f.send();
+  const old = await f.store.lookup(f.p, id);
+  const db = f.database();
+  // Reproduce the 001 shape in this isolated test database with an existing order.
+  await db.schema.dropTable('iacstack_dispatch');
+  await db.schema.dropTable('iacstack_path_claims');
+  await db.schema.alterTable('iacstack_confirmations', (t) => t.dropColumn('tenant'));
+  await db.schema.alterTable('iacstack_orders', (t) => t.dropColumn('base'));
+  await db('iacstack_migrations').where({ name: '002_order_dispatch' }).delete();
+  const before = await f.store.timeline(f.p, id);
+  await assert.rejects(
+    openStore({ getClient: async () => db, migrations: { skip: true } }, f.store.config),
+    /MigrationRequired/,
+  );
+  const migrated = await f.restart();
+  const { row, nodes } = await migrated.lookup(f.p, id);
+  assert.equal(row.actor, old.row.actor);
+  assert.equal(row.task, old.row.task);
+  assert.deepEqual(nodes, old.nodes);
+  assert.deepEqual(await migrated.timeline(f.p, id), before);
+  await assert.rejects(migrated.independent(user, 'lab', 'web', nodes[0].name));
 });

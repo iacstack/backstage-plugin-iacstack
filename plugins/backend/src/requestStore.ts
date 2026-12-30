@@ -526,6 +526,40 @@ export class RequestStore {
     if (before !== undefined) query.where('seq', '<', this.db.raw('cast(? as bigint)', [before]));
     return query.select('seq', 'at', 'name', 'status').orderBy('seq', 'desc').limit(50);
   }
+  // Host recovery only. A trusted operator must first verify the queue and
+  // external audit trail. Never close a worker claim on a timeout or a GET.
+  async closeUndispatched(id: string, proofDigest: string) {
+    permit(this.config.writesEnabled && /^[a-f0-9]{64}$/.test(proofDigest));
+    const tenant = this.config.tenant,
+      at = now();
+    await this.db.transaction(async (tx) => {
+      // Same lock order as bind. Deleting the pending fence first is atomic
+      // with the closure, outstanding workers can no longer acquire it.
+      requireThat((await tx(pending).where({ tenant, request: id }).delete()) === 1);
+      requireThat(
+        (await tx(records)
+          .where({ id, tenant })
+          .whereIn('status', ['registered', 'queued'])
+          .whereNull('closed')
+          .update({ status: 'refused', changed: at, closed: at })) === 1,
+      );
+      requireThat(
+        !(await tx(children).where({ request: id }).whereNot('status', 'unsent').first()),
+      );
+      await tx(events).insert({ request: id, status: 'refused', at, evidence: proofDigest });
+      // Retain replay protection, attribution and timeline. Release only the
+      // unused physical claims so a new preview can target the same resources.
+      const names = await tx(children).where({ request: id }).select('name');
+      for (const { name } of names)
+        await tx(children)
+          .where({ request: id, name })
+          .update({
+            status: 'refused',
+            reservation: hash(['unused', id, name]),
+          });
+      await tx(paths).where({ request: id }).delete();
+    });
+  }
   // Call only from host maintenance, never a public mutation.
   async purge() {
     const cutoff = new Date(
