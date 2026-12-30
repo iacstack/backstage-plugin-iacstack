@@ -69,7 +69,69 @@ try {
         })
       : r.abort(),
   );
+  const platform = (file) =>
+    JSON.parse(readFileSync('conformance/controller/0.9.0/763baf9/' + file + '.json', 'utf8'));
+  const vector = platform('request');
   await page.exposeFunction('api', async (path, body) => {
+    if (path === 'fleet?area=catalog')
+      return {
+        groups: [],
+        areas: ['catalog'],
+        platforms: [{ cluster: 'isolated', namespace: 'payments' }],
+      };
+    if (path === 'platform/isolated/payments')
+      return { ...platform('catalog'), delivery: row.mode };
+    if (scenario === 'platform' && path === 'catalog/preview') {
+      assert.equal(body.model, 'composition');
+      assert.deepEqual(body.templateRef, vector.spec.templateRef);
+      assert.deepEqual(body.parameters, vector.spec.parameters);
+      assert.equal(body.name, vector.metadata.name);
+      return {
+        delivery: row.mode,
+        owner: row.owner,
+        confirmation: id,
+        destination: 'isolated/payments',
+        specDigest: platform('preview').specDigest,
+        templateCommit: 'c'.repeat(40),
+        files: [{ name: body.name, path: body.name + '.yaml', content: JSON.stringify(vector) }],
+        stamp: 'a'.repeat(64),
+      };
+    }
+    if (scenario === 'platform' && path === 'requests/' + id)
+      return {
+        ...row,
+        status: 'awaitingReadback',
+        items: [{ name: vector.metadata.name, state: 'unknown' }],
+        composition: {
+          phase: 'Failed',
+          complete: false,
+          specDigest: platform('preview').specDigest,
+          children: [
+            {
+              id: 'database',
+              name: 'child',
+              phase: 'Failed',
+              observedAt: new Date().toISOString(),
+              impacts: [{ source: 'network', assessment: 'NotSubscribed' }],
+              attempts: {
+                availability: 'Available',
+                items: [
+                  {
+                    handle: 'a',
+                    ordinal: 1,
+                    closure: 'Confirmed',
+                    outcome: 'Failed',
+                    reason: 'ExecutionFailed',
+                    recordedAt: row.created,
+                    expiresAt: row.created,
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      };
+
     if (path === 'catalog/preview')
       return {
         delivery: row.mode,
@@ -341,6 +403,31 @@ try {
   assert.equal(registrations, 5);
   assert.equal(tasks, 3);
   assert.equal(links, 2);
+  scenario = 'platform';
+  await page.goto('https://portal.invalid/iacstack?area=catalog');
+  await mount();
+  await page
+    .getByRole('combobox', { name: 'Version', exact: true })
+    .selectOption(vector.spec.templateRef.digest);
+  await page.getByLabel('Composition name').fill(vector.metadata.name);
+  for (const [key, value] of Object.entries(vector.spec.parameters))
+    await page.getByLabel(key, { exact: true }).selectOption({ label: value });
+  await button('Preview files').click();
+  await page.getByText('Public schema validation only').waitFor();
+  await page.getByText(platform('preview').specDigest).waitFor();
+  await button('Create intent').click();
+  await page
+    .getByRole('dialog')
+    .getByText(/payments-db/)
+    .first()
+    .waitFor();
+  await button('Cancel').click();
+  assert.equal(registrations, 5);
+  await page.goto('https://portal.invalid/iacstack?area=myRequests&request=' + id);
+  await mount();
+  await page.getByText(/NotSubscribed/).waitFor();
+  await page.getByText(/Retained attempts/).click();
+  await page.getByText(/ExecutionFailed/).waitFor();
   assert.deepEqual(errors, []);
   console.log(
     'PASS tracked dispatch and recovery, partial receipts, approval filters, refresh, 429, EN/PT-BR × four themes, mobile, keyboard and revocation',

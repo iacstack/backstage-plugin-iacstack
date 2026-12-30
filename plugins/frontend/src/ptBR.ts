@@ -1,5 +1,15 @@
 // English UI messages are the source keys and the fallback for unsupported languages.
 export const ptBR: Readonly<Record<string, string>> = {
+  'Controller catalog · lab only': 'Catálogo do Controller · apenas laboratório',
+  'Composition name': 'Nome da composição',
+  'Controller creates the child resources.': 'O Controller cria os recursos filhos.',
+  'Awaiting readback': 'Aguardando leitura de confirmação',
+  'Retained attempts': 'Tentativas retidas',
+  'Output impact': 'Impacto das saídas',
+  'Template commit': 'Commit do template',
+  'Public schema validation only': 'Somente validação do esquema público',
+  PinUnavailable: 'Revisão fixada indisponível',
+  Expires: 'Expira em',
   'No changes': 'Sem alterações',
   'Waiting for dependency': 'Aguardando dependência',
   'Dependency cycle': 'Ciclo de dependências',

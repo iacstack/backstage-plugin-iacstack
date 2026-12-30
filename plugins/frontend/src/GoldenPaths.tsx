@@ -38,6 +38,8 @@ type Type = { type: Kind; fields: Field[] };
 type Form = { stacks: Part[]; fields: Field[] };
 type Preview = {
   delivery?: string;
+  specDigest?: string;
+  templateCommit?: string;
   confirmation?: string;
   owner?: string;
   digest?: string;
@@ -228,6 +230,7 @@ export function Review({
               ['portal.iacstack.io/v1alpha2', 'portal.iacstack.io/v1alpha3'].includes(
                 (payload.definition as { apiVersion: string }).apiVersion,
               )) ||
+              payload.model === 'composition' ||
               'ref' in payload
               ? 'catalog/preview'
               : 'golden/preview',
@@ -476,6 +479,17 @@ export function Review({
                   )}
                 </h3>
                 {preview.owner && <p>{preview.owner}</p>}
+                {preview.specDigest && (
+                  <>
+                    <p>{t('Public schema validation only')}</p>
+                    <p>
+                      SHA-256 · <code>{preview.specDigest}</code>
+                    </p>
+                    <p>
+                      {t('Template commit')} · <code>{preview.templateCommit}</code>
+                    </p>
+                  </>
+                )}
                 {guided.target ?? <p>{preview.destination}</p>}
                 <p>
                   {t(

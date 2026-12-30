@@ -16,6 +16,41 @@ type Item = {
 };
 type Page = { items: Item[]; groups: string[]; total: number; cursor?: string };
 type Detail = Item & {
+  composition?: {
+    phase: string;
+    complete: boolean;
+    partial?: boolean;
+    reason?: string;
+    templateCommit?: string;
+    specDigest: string;
+    children: {
+      id: string;
+      name: string;
+      phase: string;
+      observedAt?: string;
+      impacts?: {
+        source: string;
+        assessment: string;
+        checkState?: string;
+        stale?: boolean;
+        partial?: boolean;
+        changedKeys?: string[];
+      }[];
+      attempts?: {
+        availability: string;
+        partial?: boolean;
+        items: {
+          handle: string;
+          ordinal: number;
+          outcome?: string;
+          closure?: string;
+          reason?: string;
+          recordedAt: string;
+          expiresAt: string;
+        }[];
+      };
+    }[];
+  };
   git?: string;
   gitObservedAt?: string;
   reason?: string;
@@ -50,6 +85,7 @@ const labels: Record<string, string> = {
   uncertain: 'Delivery unconfirmed',
   partial: 'Partial delivery',
   accepted: 'Intent accepted',
+  awaitingReadback: 'Awaiting readback',
   unsent: 'Not sent',
   refused: 'Refused',
   proposed: 'PR or MR created',
@@ -233,7 +269,7 @@ export function MyRequests({ call, catalog }: { call: Call; catalog?: () => void
                 }
               />
               {stale(d.observedAt) && badge('Stale')}
-              {d.items.length > 0 && (
+              {!d.composition && d.items.length > 0 && (
                 <p>
                   {t('Verified resources')} ·{' '}
                   {
@@ -301,98 +337,158 @@ export function MyRequests({ call, catalog }: { call: Call; catalog?: () => void
               )}
             </ol>
             {progress.busy && <small id={refreshDescription}>{t('Refreshing…')}</small>}
-            {d.items.map((n) => {
-              const old = stale(n.observedAt ?? d.observedAt) || (d.mode === 'git' && gitOld);
-              const git = d.mode === 'git';
-              return (
-                <article className="ia-card ia-requests" key={n.name}>
-                  <div className="ia-line">
-                    <h4>{n.name}</h4>
-                    {n.handle && (
-                      <button
-                        type="button"
-                        disabled={progress.busy}
-                        aria-describedby={progress.busy ? refreshDescription : undefined}
-                        onClick={() => progress.refresh(n.handle)}
-                      >
-                        {t('Refresh')} · {n.name}
-                      </button>
+            {d.composition && (
+              <section className="ia-card ia-requests">
+                <h4>IaCStackComposition · {d.items[0]?.name}</h4>
+                <p>
+                  {badge(
+                    d.composition.complete && stale(d.observedAt) ? 'Stale' : d.composition.phase,
+                  )}{' '}
+                  {d.composition.reason && t(d.composition.reason)}{' '}
+                  {d.composition.partial && t('Partial')}
+                </p>
+                <p>
+                  SHA-256 · <code>{d.composition.specDigest}</code>
+                </p>
+                {d.composition.templateCommit && (
+                  <p>
+                    {t('Template commit')} · <code>{d.composition.templateCommit}</code>
+                  </p>
+                )}
+                {d.composition.children.map((child) => (
+                  <article key={child.id}>
+                    <h4>
+                      {child.id} · {child.name}{' '}
+                      {badge(stale(child.observedAt) ? 'Stale' : child.phase)}
+                    </h4>
+                    {child.observedAt && (
+                      <small>
+                        {t('Observed at')} · {date(child.observedAt)}
+                      </small>
                     )}
-                  </div>
-                  {!!n.dependencies?.length && (
-                    <p>
-                      {t('Depends on')} · {n.dependencies.join(', ')}
-                    </p>
-                  )}
-                  {n.observedAt && (
-                    <small>
-                      {t('Observed at')} · {date(n.observedAt)}
-                    </small>
-                  )}
-                  {!git && (
-                    <p>
-                      {t('Delivery')} · {badge(n.status)}
-                    </p>
-                  )}
-                  {old ? (
-                    <>
-                      {badge('Stale')}
-                      <Guidance reason={n.reason ?? d.reason ?? 'unavailable'} />
-                    </>
-                  ) : (
-                    <>
-                      <ol className="ia-timeline">
-                        {git && (
-                          <li>
-                            {t('Synchronization')} · {badge(n.sync ?? 'Unknown')}
-                          </li>
-                        )}
-                        {n.policy && (
-                          <li>
-                            {t('Policy')} · {text(n.policy)}
-                          </li>
-                        )}
-                        {n.approval && (
-                          <li>
-                            {t('Plan decision')} · {badge(n.approval)}
-                          </li>
-                        )}
-                        <li>
-                          Controller · {badge(n.state)}
-                          {n.attempt !== undefined && (
-                            <>
-                              {' '}
-                              · {t('Attempt')} {n.attempt}
-                            </>
-                          )}
-                          {n.since && <> · {date(n.since)}</>}
-                        </li>
-                        {n.drift && (
-                          <li>
-                            {t('Drift')} · <Drift value={n.drift} />
-                          </li>
-                        )}
-                      </ol>
-                      {n.approval === 'Pending' && (
-                        <p>{t('An independent reviewer must check this plan in Change Review.')}</p>
+                    {child.impacts?.map((i) => (
+                      <p key={i.source}>
+                        {t('Output impact')} · {i.source} · {t(i.assessment)}{' '}
+                        {i.stale && t('Stale')} {i.partial && t('Partial')}{' '}
+                        {i.checkState && t(i.checkState)} {i.changedKeys?.join(', ')}
+                      </p>
+                    ))}
+                    {child.attempts && (
+                      <details>
+                        <summary>
+                          {t('Retained attempts')} · {t(child.attempts.availability)}{' '}
+                          {child.attempts.partial && t('Partial')}
+                        </summary>
+                        <ol>
+                          {child.attempts.items.map((r) => (
+                            <li key={r.handle}>
+                              {t('Attempt')} {r.ordinal} · {date(r.recordedAt)} ·{' '}
+                              {t(r.outcome ?? 'Unknown')} · {t(r.closure ?? 'Unknown')}{' '}
+                              {r.reason && t(r.reason)} · {t('Expires')} {date(r.expiresAt)}
+                            </li>
+                          ))}
+                        </ol>
+                      </details>
+                    )}
+                  </article>
+                ))}
+              </section>
+            )}
+            {!d.composition &&
+              d.items.map((n) => {
+                const old = stale(n.observedAt ?? d.observedAt) || (d.mode === 'git' && gitOld);
+                const git = d.mode === 'git';
+                return (
+                  <article className="ia-card ia-requests" key={n.name}>
+                    <div className="ia-line">
+                      <h4>{n.name}</h4>
+                      {n.handle && (
+                        <button
+                          type="button"
+                          disabled={progress.busy}
+                          aria-describedby={progress.busy ? refreshDescription : undefined}
+                          onClick={() => progress.refresh(n.handle)}
+                        >
+                          {t('Refresh')} · {n.name}
+                        </button>
                       )}
-                      {n.approval === 'Rejected' && (
-                        <p>
-                          {t(
-                            'Ask the platform team to review the rejection before submitting another request.',
+                    </div>
+                    {!!n.dependencies?.length && (
+                      <p>
+                        {t('Depends on')} · {n.dependencies.join(', ')}
+                      </p>
+                    )}
+                    {n.observedAt && (
+                      <small>
+                        {t('Observed at')} · {date(n.observedAt)}
+                      </small>
+                    )}
+                    {!git && (
+                      <p>
+                        {t('Delivery')} · {badge(n.status)}
+                      </p>
+                    )}
+                    {old ? (
+                      <>
+                        {badge('Stale')}
+                        <Guidance reason={n.reason ?? d.reason ?? 'unavailable'} />
+                      </>
+                    ) : (
+                      <>
+                        <ol className="ia-timeline">
+                          {git && (
+                            <li>
+                              {t('Synchronization')} · {badge(n.sync ?? 'Unknown')}
+                            </li>
                           )}
-                        </p>
-                      )}
-                      {(!git || d.git === 'merged') &&
-                        (!d.reason || n.reason || d.status === 'partial') && (
-                          <Guidance reason={nextStep(n, git)} />
+                          {n.policy && (
+                            <li>
+                              {t('Policy')} · {text(n.policy)}
+                            </li>
+                          )}
+                          {n.approval && (
+                            <li>
+                              {t('Plan decision')} · {badge(n.approval)}
+                            </li>
+                          )}
+                          <li>
+                            Controller · {badge(n.state)}
+                            {n.attempt !== undefined && (
+                              <>
+                                {' '}
+                                · {t('Attempt')} {n.attempt}
+                              </>
+                            )}
+                            {n.since && <> · {date(n.since)}</>}
+                          </li>
+                          {n.drift && (
+                            <li>
+                              {t('Drift')} · <Drift value={n.drift} />
+                            </li>
+                          )}
+                        </ol>
+                        {n.approval === 'Pending' && (
+                          <p>
+                            {t('An independent reviewer must check this plan in Change Review.')}
+                          </p>
                         )}
-                      {!!n.outputs && <pre>{JSON.stringify(n.outputs, null, 2)}</pre>}
-                    </>
-                  )}
-                </article>
-              );
-            })}
+                        {n.approval === 'Rejected' && (
+                          <p>
+                            {t(
+                              'Ask the platform team to review the rejection before submitting another request.',
+                            )}
+                          </p>
+                        )}
+                        {(!git || d.git === 'merged') &&
+                          (!d.reason || n.reason || d.status === 'partial') && (
+                            <Guidance reason={nextStep(n, git)} />
+                          )}
+                        {!!n.outputs && <pre>{JSON.stringify(n.outputs, null, 2)}</pre>}
+                      </>
+                    )}
+                  </article>
+                );
+              })}
             <h3>{t('Delivery history')}</h3>
             <ol className="ia-timeline">
               {log?.map((e) => (

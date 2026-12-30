@@ -1,3 +1,4 @@
+import { PlatformCatalog } from './PlatformCatalog.js';
 import { Drift } from './Progress.js';
 import { MyRequests } from './MyRequests.js';
 import { ProposalStatus } from './ProposalStatus.js';
@@ -518,11 +519,18 @@ function Workspace({
               {t('Some destinations are unavailable. Only connected scopes are selectable.')}
             </p>
           )}
+          {data.platforms?.map((target) => (
+            <PlatformCatalog
+              key={target.cluster + '/' + target.namespace}
+              target={target}
+              call={call}
+            />
+          ))}
           {data.catalogs?.length ? (
             <CentralCatalog catalogs={data.catalogs} call={call} />
           ) : destinations.length ? (
             <GoldenPaths groups={destinations} call={call} close={() => navigate('operations')} />
-          ) : (
+          ) : data.platforms?.length ? null : (
             <p role="status">
               {offers.length
                 ? t('Use Request infrastructure for your approved templates.')
