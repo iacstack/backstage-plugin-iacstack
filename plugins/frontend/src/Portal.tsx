@@ -1,3 +1,4 @@
+import { HostLink, useNavigation, pageTarget, proposalId } from './navigation.js';
 import { PlatformCatalog } from './PlatformCatalog.js';
 import { Drift } from './Progress.js';
 import { MyRequests } from './MyRequests.js';
@@ -254,7 +255,6 @@ type PortalProps = {
   call: Call;
   entity?: string;
   area?: string;
-  navigate?: (a: Area) => void;
 };
 export function Portal(props: PortalProps) {
   return (
@@ -265,27 +265,18 @@ export function Portal(props: PortalProps) {
 }
 function PortalContent(props: PortalProps) {
   const { t, language, theme } = useLanguage();
-  const [local, go] = useState<Area>('operations');
-  const area = props.area ?? local;
+  const { search } = useNavigation();
+  const area = props.area ?? 'operations';
   if (!Object.prototype.hasOwnProperty.call(areaNames, area))
     return <p role="alert">{t('Unknown IaC Stack area.')}</p>;
   // A trusted template link needs only task authorization. Do not request fleet access.
-  const ids =
-    typeof window === 'undefined'
-      ? []
-      : new URLSearchParams(window.location.search).getAll('proposal');
-  if (
-    !props.entity &&
-    !props.explicit &&
-    area === 'operations' &&
-    ids.length === 1 &&
-    /^[a-zA-Z0-9_-]{1,128}$/.test(ids[0])
-  ) {
+  const proposal = proposalId(search);
+  if (!props.entity && !props.explicit && area === 'operations' && proposal) {
     return (
       <div className="ia-root" lang={language} data-appearance={theme}>
         <LanguagePicker />
         <h1>{t('Proposal status')}</h1>
-        <ProposalStatus key={ids[0]} id={ids[0]} call={props.call} />
+        <ProposalStatus key={proposal} id={proposal} call={props.call} />
       </div>
     );
   }
@@ -296,7 +287,6 @@ function PortalContent(props: PortalProps) {
       entity={props.entity}
       explicit={props.explicit}
       area={area as Area}
-      navigate={props.navigate ?? go}
     />
   );
 }
@@ -305,19 +295,16 @@ function Workspace({
   call,
   entity,
   area,
-  navigate,
 }: {
   call: Call;
   entity?: string;
   explicit?: boolean;
   area: Area;
-  navigate: (a: Area) => void;
 }) {
   const { t, language, theme } = useLanguage();
-  const tracking =
-    typeof window === 'undefined'
-      ? null
-      : new URLSearchParams(window.location.search).get('proposal');
+  const nav = useNavigation();
+  const tracking = proposalId(nav.search);
+  const navigate = (next: Area) => nav.navigate(pageTarget(nav, { area: next }));
   const builder = area === 'studio' || area === 'catalog',
     review = area === 'review';
   const [tick, setTick] = useState(0),
@@ -348,8 +335,8 @@ function Workspace({
       ? data.area
       : undefined;
   useEffect(() => {
-    if (landing) navigate(landing);
-  }, [landing, navigate]);
+    if (landing) nav.navigate(pageTarget(nav, { area: landing }), { replace: true });
+  }, [landing, nav]);
   const [all, switchScope] = useState(review || builder);
   const { groups, mapped } = scopeView(data?.groups ?? [], entity, all);
   const permitted = data?.areas ?? ['operations'];
@@ -395,13 +382,7 @@ function Workspace({
         <LanguagePicker />
         <p role="alert">{error ? t(error) : t('Area unavailable for this account.')}</p>
         {explicit && !entity && (
-          <button
-            onClick={() => {
-              const home = new URL(window.location.href);
-              home.searchParams.delete('area');
-              window.location.assign(home.href);
-            }}
-          >
+          <button onClick={() => nav.navigate(pageTarget(nav, { home: true }), { replace: true })}>
             {t('Return to IaC Stack')}
           </button>
         )}
@@ -448,7 +429,7 @@ function Workspace({
         )}
         <LanguagePicker />
       </header>
-      {!entity && tracking && /^[a-zA-Z0-9_-]{1,128}$/.test(tracking) && (
+      {!entity && tracking && (
         <section>
           <h2>{t('Proposal status')}</h2>
           <ProposalStatus id={tracking} key={tracking} call={call} />
@@ -484,10 +465,10 @@ function Workspace({
           <h3>{t('Software Templates')}</h3>
           {offers.map((k) => (
             <p key={k}>
-              <a href={'/create/templates/default/iacstack-' + k}>
+              <HostLink to={{ template: k }}>
                 <GitPullRequest />{' '}
                 {k === 'instance' ? t('Governed EC2') : t('Application environment')} <ArrowRight />
-              </a>{' '}
+              </HostLink>{' '}
               {t('· Platform · v1 ·')}{' '}
               {groups
                 .filter((g) => g.templates?.includes(k))

@@ -21,6 +21,7 @@ const code = await build({
     contents: `
 import {createRoot} from 'react-dom/client';
 import {Portal} from './plugins/frontend/dist/Portal.js';
+import {LabNavigation} from './lab/navigation.tsx';
 import {Review} from './plugins/frontend/dist/GoldenPaths.js';
 const area=new URLSearchParams(location.search).get('area');
 const observe=async(path,body)=>{
@@ -28,7 +29,7 @@ const observe=async(path,body)=>{
  if(result.failure) throw Object.assign(Error('raw diagnostic must stay hidden'),result.failure);
  return result;
 };
-createRoot(document.getElementById('root')).render(area?<Portal area={area} call={observe}/>:<Review call={window.api} enabled payload={{mode:'consume',catalog:'platform',ref:{kind:'GoldenPath',id:'web'}}} guided={{controls:'web',outline:()=>null}}/>);
+createRoot(document.getElementById('root')).render(<LabNavigation>{area?<Portal area={area} call={observe}/>:<Review call={window.api} enabled payload={{mode:'consume',catalog:'platform',ref:{kind:'GoldenPath',id:'web'}}} guided={{controls:'web',outline:()=>null}}/>}</LabNavigation>);
 `,
   },
   jsx: 'automatic',

@@ -1,5 +1,7 @@
 // English UI messages are the source keys and the fallback for unsupported languages.
 export const ptBR: Readonly<Record<string, string>> = {
+  'Link unavailable. Ask the platform team to check the host route.':
+    'Link indisponível. Peça à equipe da plataforma para verificar a rota do portal.',
   'Controller catalog · lab only': 'Catálogo do Controller · apenas laboratório',
   'Composition name': 'Nome da composição',
   'Controller creates the child resources.': 'O Controller cria os recursos filhos.',

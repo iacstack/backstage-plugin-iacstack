@@ -15,7 +15,8 @@ import {
   Trash2,
 } from 'lucide-react';
 import type { Call, Group } from './model.js';
-import { versionDiff, taskLink } from './model.js';
+import { HostLink } from './navigation.js';
+import { versionDiff } from './model.js';
 import { useRead } from './Portal.js';
 import { OfferingCatalog } from './OfferingCatalog.js';
 
@@ -156,11 +157,6 @@ function Choice({
       </select>
     </label>
   );
-}
-function trackingURL(id: string) {
-  const url = new URL(window.location.href);
-  url.searchParams.set('proposal', id);
-  return url.pathname + url.search + url.hash;
 }
 export function Review({
   call,
@@ -324,9 +320,9 @@ export function Review({
       </p>
       {task.request ? (
         <p>
-          <a href={'?area=myRequests&request=' + encodeURIComponent(task.request)}>
+          <HostLink to={{ request: task.request }}>
             {t('My Requests')} <ArrowRight />
-          </a>
+          </HostLink>
           <small>{task.request}</small>
           {task.id && <small>{t('Check My Requests for delivery and execution status.')}</small>}
         </p>
@@ -334,13 +330,13 @@ export function Review({
         <p>{t('Task tracking only. Ask the platform team to enable tracked catalog requests.')}</p>
       )}
       {task.id && (
-        <a href={taskLink(task.id)}>
+        <HostLink to={{ task: task.id }}>
           {t(task.direct ? 'Track task' : 'Track task and review PR or MR')} <ArrowRight />
-        </a>
+        </HostLink>
       )}
       {!task.request && task.id && !task.direct && 'catalog' in payload && submitted && (
         <>
-          <a href={trackingURL(task.id)}>{t('Reopen proposal status')}</a>
+          <HostLink to={{ proposal: task.id }}>{t('Reopen proposal status')}</HostLink>
           <ProposalStatus key={task.id} id={task.id} call={call} />
         </>
       )}

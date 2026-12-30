@@ -8,12 +8,6 @@ export interface Group {
   entities: string[];
   templates?: string[];
 }
-// Preserve a Backstage base path such as /developer/iacstack.
-export function taskLink(id: string) {
-  const path = typeof window === 'undefined' ? '' : window.location.pathname;
-  const match = /^(\/[^/].*)?\/iacstack\/?$/.exec(path);
-  return (match?.[1] ?? '') + '/create/tasks/' + encodeURIComponent(id);
-}
 export interface Row extends Group {
   requestId?: string;
   squad?: string;

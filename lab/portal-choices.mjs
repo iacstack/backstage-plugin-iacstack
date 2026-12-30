@@ -95,7 +95,8 @@ export async function verifyPortal(browser) {
       contents: `
   import {createRoot} from 'react-dom/client';
   import {Portal} from './plugins/frontend/dist/Portal.js';
-  createRoot(document.getElementById('lab')).render(<Portal area={location.pathname.endsWith("/iacstack") ? "operations" : location.search.slice(1)} call={window.client}/>);
+import {LabNavigation} from './lab/navigation.tsx';
+  createRoot(document.getElementById('lab')).render(<LabNavigation>{<Portal area={location.pathname.endsWith("/iacstack") ? "operations" : location.search.slice(1)} call={window.client}/>}</LabNavigation>);
   `,
     },
     jsx: 'automatic',

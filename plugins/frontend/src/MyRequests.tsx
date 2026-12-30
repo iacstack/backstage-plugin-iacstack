@@ -1,7 +1,8 @@
-import { useState, useEffect, useCallback, useId } from 'react';
+import { useState, useCallback, useId } from 'react';
 import { useLanguage } from './language.js';
 import { Drift, Guidance, RefreshStatus, StatusBadge, stale, useProgress } from './Progress.js';
-import { taskLink, type Call } from './model.js';
+import { HostLink, useNavigation, pageTarget } from './navigation.js';
+import type { Call } from './model.js';
 type Item = {
   changed?: string;
   children?: { name: string; status: string }[];
@@ -136,15 +137,32 @@ function nextStep(n: Detail['items'][number], git: boolean) {
     : n.state;
 }
 
-export function MyRequests({ call, catalog }: { call: Call; catalog?: () => void }) {
-  const { t, language } = useLanguage();
-  const [id, select] = useState(
-    () => new URLSearchParams(window.location.search).get('request') ?? '',
-  );
-  const refreshDescription = useId();
+type RequestProps = { call: Call; catalog?: () => void };
+function useListState() {
   const [filters, change] = useState<Record<string, string>>({});
-  const [cursor, page] = useState(''),
-    [before, older] = useState('');
+  const [cursor, page] = useState('');
+  return { filters, change, cursor, page };
+}
+export function MyRequests(props: RequestProps) {
+  const nav = useNavigation();
+  const id = new URLSearchParams(nav.search).get('request') ?? '';
+  const list = useListState();
+  // A history change owns the selection. Keep list filters but reset the detail cursor.
+  return <RequestView key={id} {...props} {...list} id={id} />;
+}
+function RequestView({
+  call,
+  catalog,
+  id,
+  filters,
+  change,
+  cursor,
+  page,
+}: RequestProps & ReturnType<typeof useListState> & { id: string }) {
+  const { t, language } = useLanguage();
+  const nav = useNavigation();
+  const refreshDescription = useId();
+  const [before, older] = useState('');
   const params = new URLSearchParams(Object.entries({ ...filters, cursor }).filter(([, v]) => !!v));
   const path = id ? (/^[0-9a-f-]{36}$/.test(id) ? 'requests/' + id : '') : 'requests?' + params;
   const read = useCallback(
@@ -196,23 +214,8 @@ export function MyRequests({ call, catalog }: { call: Call; catalog?: () => void
     list = progress.data?.list,
     log = progress.data?.log;
   const error = progress.error || (!path ? 'Record or evidence unavailable.' : '');
-  useEffect(() => {
-    const back = () => {
-      select(new URLSearchParams(window.location.search).get('request') ?? '');
-      older('');
-    };
-    window.addEventListener('popstate', back);
-    return () => window.removeEventListener('popstate', back);
-  }, []);
-  function open(key: string) {
-    select(key);
-    older('');
-    const url = new URL(window.location.href);
-    url.searchParams.set('area', 'myRequests');
-    url.searchParams.delete('proposal');
-    if (key) url.searchParams.set('request', key);
-    else url.searchParams.delete('request');
-    window.history.pushState(window.history.state, '', url);
+  function open(request: string) {
+    nav.navigate(pageTarget(nav, { request }));
   }
   const date = (s: string) => new Date(s).toLocaleString(language);
   const text = (s: string) => t(labels[s] ?? s);
@@ -300,9 +303,9 @@ export function MyRequests({ call, catalog }: { call: Call; catalog?: () => void
               <li>
                 Scaffolder ·{' '}
                 {d.task && /^[a-zA-Z0-9_-]{1,128}$/.test(d.task) ? (
-                  <a href={taskLink(d.task)}>
+                  <HostLink to={{ task: d.task }}>
                     {t('Track task')} · {d.task}
-                  </a>
+                  </HostLink>
                 ) : (
                   t('Task not confirmed')
                 )}
