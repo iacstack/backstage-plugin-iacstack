@@ -1,4 +1,4 @@
-import { supportsNativeBindings } from './versions';
+import { controllerCapability, supportsNativeBindings } from './versions';
 import { hasHistory, type RequestStore } from './requestStore';
 import {
   confirm,
@@ -62,7 +62,7 @@ import {
 } from './commands';
 import { readRetry, receipt } from './retry';
 import { goldenInput } from './blueprint';
-import { describe, Session, selectLibrary } from './libraries';
+import { authorizationKey, describe, Session, selectLibrary } from './libraries';
 import {
   libraryPreview,
   libraryView,
@@ -428,6 +428,16 @@ export async function detail(c: Client, s: Stack, execution: unknown, rawSpec: u
     row: summary(s),
     snapshot: snapshot(s),
     runtime,
+    platform: {
+      catalog: controllerCapability(version, 'catalog'),
+      composition: controllerCapability(version, 'composition'),
+      impact: c.allowed('requests.readImpact')
+        ? controllerCapability(version, 'impact')
+        : { status: 'denied' },
+      attempts: c.allowed('requests.readAttempts')
+        ? controllerCapability(version, 'attempts')
+        : { status: 'denied' },
+    },
     publications:
       supportsNativeBindings(version) &&
       c.allowed('execution') &&
@@ -594,7 +604,12 @@ export function router(
           limits.set(key, bucket);
         }
         requireThat(++bucket.count <= (req.method === 'POST' ? 12 : 120), 429, 'RateLimited');
+        const readKey = req.method === 'GET' ? authorizationKey(p) : undefined;
         const result = await fn(p, req);
+        if (readKey && authorizationKey(await authenticate(req)) !== readKey) {
+          if (req.route?.path?.startsWith('/v1/requests/:id')) throw new Failure(404, 'NotFound');
+          throw new Failure(403, 'Forbidden');
+        }
         if (
           req.method === 'POST' &&
           req.route?.path === '/v1/requests' &&
@@ -635,9 +650,22 @@ export function router(
       route(async (p, req) => {
         confirmed(req);
         permit(task);
-        return associateTask(store, p, repo, z.uuid().parse(req.params.id), req.body, (id) =>
-          task(req, id),
-        );
+        const id = z.uuid().parse(req.params.id);
+        const audit = await auditor?.createEvent({
+          eventId: 'request-task',
+          severityLevel: 'high',
+          meta: { actor: p.user, request: id },
+        });
+        try {
+          const result = await associateTask(store, p, repo, id, req.body, (t) => task(req, t));
+          await audit?.success();
+          return result;
+        } catch (e) {
+          await audit?.fail({
+            error: new Error(e instanceof Failure ? e.code : 'AssociationUnavailable'),
+          });
+          throw e;
+        }
       }),
     );
     r.get(
@@ -745,6 +773,8 @@ export function router(
     '/v1/catalog/:action',
     route(async (p, req) => {
       valid(req.is('application/json') && req.get('x-iacstack-action') === 'confirm');
+      // The new authoring model must never fall through to the legacy renderer.
+      if (req.body?.model === 'composition') throw new Failure(422, 'CompositionUnavailable');
       if (req.body && Object.hasOwn(req.body, 'catalog')) {
         valid(['preview', 'simulate'].includes(req.params.action));
         if (req.params.action === 'preview' && tracked(p, req.body)) {

@@ -383,7 +383,8 @@ export async function requestDetail(
   readTask?: (task: string) => Promise<unknown>,
 ) {
   const { row, nodes: all } = await store.lookup(p, id);
-  const nodes = all.filter((n) => !child || n.name === child);
+  const handle = (name: string) => hash([store.config.tenant, p.user, id, row.boundary, name]);
+  const nodes = all.filter((n) => !child || handle(n.name) === child);
   requireThat(nodes.length, 404, 'NotFound');
   const a = (p.historyLibraries ?? p.libraries)?.find(
     (g) =>
@@ -395,7 +396,7 @@ export async function requestDetail(
   const { scope, runtime: profile } = targetOf(a, row.destination);
   const items = nodes.map((n) => ({
     name: n.name,
-    handle: n.name,
+    handle: handle(n.name),
     dependencies: JSON.parse(n.dependencies),
     status: row.mode === 'git' ? row.status : n.status,
     state: 'unknown',
@@ -407,7 +408,9 @@ export async function requestDetail(
     task: string | undefined,
     url: string | undefined,
     reason: string | undefined,
-    gitObservedAt: string | undefined;
+    gitObservedAt: string | undefined,
+    mergedAt: string | undefined,
+    commit: string | undefined;
   if (row.actor === p.user && readTask && taskId.safeParse(row.task).success) {
     try {
       const data = z
@@ -468,6 +471,8 @@ export async function requestDetail(
       const o = result.observation;
       createdAt = proof.createdAt;
       git = o.state;
+      mergedAt = o.mergedAt;
+      commit = o.commit;
       url = o.url;
       gitObservedAt = new Date().toISOString();
       if (o.state === 'merged' && o.commit) {
@@ -553,6 +558,8 @@ export async function requestDetail(
     reason,
     items,
     gitObservedAt,
+    mergedAt,
+    commit,
     observedAt: times.length === items.length ? times.sort()[0] : (gitObservedAt ?? changed),
   };
 }

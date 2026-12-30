@@ -334,6 +334,25 @@ export function session(
   return { user, verbs, access: operational, libraries: active, historyLibraries };
 }
 
+// Request-local only. Compare effective decisions before disclosing a remote
+// observation or invoking a writer after potentially slow catalog reads.
+export function authorizationKey(principal: Session | Access[]) {
+  const p: Session = Array.isArray(principal) ? { access: principal, user: '' } : principal;
+  return hash([
+    p.user,
+    [...(p.verbs ?? [])].sort(),
+    p.access.map((a) => [
+      a.scope.cluster,
+      a.scope.namespace,
+      a.group,
+      a.grant,
+      a.grant.actions?.filter((v) => a.allowed(v)),
+    ]),
+    p.libraries?.map((a) => [a.config.id, a.grant]),
+    p.historyLibraries?.map((a) => [a.config.id, a.grant]),
+  ]);
+}
+
 export function describe({ grant, config, selector }: LibraryAccess) {
   const design = grant.mode === 'design';
   return {

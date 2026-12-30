@@ -10,7 +10,7 @@ import {
   createTemplateAction,
   scaffolderActionsExtensionPoint,
 } from '@backstage/plugin-scaffolder-node';
-import { session, readSettings, Session, verifiedOwnership } from './libraries';
+import { authorizationKey, session, readSettings, Session, verifiedOwnership } from './libraries';
 import { libraryPreview } from './catalog';
 import { client, permit, Access } from './access';
 import { order, propose } from './gitops';
@@ -72,8 +72,19 @@ export function goldenAction(
           });
           permit(result.id === ctx.input.confirmation && !result.replay);
         }
+        const scopeKey = authorizationKey(principal);
+        const checked: Repository = async (s, action) => {
+          const adapter = await repo(s, action);
+          return {
+            ...adapter,
+            publish: async (change) => {
+              permit(scopeKey === authorizationKey(await resolve(credentials)));
+              return adapter.publish(change);
+            },
+          };
+        };
         const tracking = capture(
-          repo,
+          checked,
           Array.isArray(principal) ? { access: principal, user: '' } : principal,
           payload,
           ctx.task.id,
@@ -261,13 +272,15 @@ export function createScaffolderModule(bindings?: HostPublishing) {
                     templateDestination(principal, product, params.environment),
                   );
                   const tracking = capture(repo, principal, params, ctx.task.id, product);
-                  const result = await propose(
-                    c,
-                    product,
-                    params,
-                    ctx.task.id,
-                    await tracking.bound(c.scope, ctx),
-                  );
+                  const adapter = await tracking.bound(c.scope, ctx);
+                  const scopeKey = authorizationKey(principal);
+                  const result = await propose(c, product, params, ctx.task.id, {
+                    ...adapter,
+                    publish: async (change) => {
+                      permit(scopeKey === authorizationKey(await resolve(credentials)));
+                      return adapter.publish(change);
+                    },
+                  });
                   const receipt = tracking.receipt();
                   ctx.output('trackingPath', trackingPath(baseUrl, ctx.task.id));
                   ctx.output('statusText', receiptText(receipt));

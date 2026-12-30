@@ -344,7 +344,8 @@ export async function delivery(
     g.owner !== dest.owner ||
     g.branch !== dest.branch ||
     (g.host ?? 'github.com') !== dest.host ||
-    (g.provider ?? 'github') !== dest.provider
+    (g.provider ?? 'github') !== dest.provider ||
+    hash(g.publishing ?? null) !== hash(dest.publishing ?? null)
   )
     return [];
   const targets = [];
@@ -370,6 +371,7 @@ export async function delivery(
         continue;
       const origin = await trace(c, stack, rawSpec, repo, root, !!request);
       if (
+        (request && !origin.application) ||
         origin.proposal !== url ||
         origin.revision !== commit ||
         origin.task !== '/create/tasks/' + id
