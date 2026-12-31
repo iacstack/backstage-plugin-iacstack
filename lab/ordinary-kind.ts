@@ -21,9 +21,12 @@ import {
   observeOrdinary,
   checkOrdinaryDeployment,
 } from '../plugins/backend/src/ordinary090';
+import { checkCapture, compareReturn } from './ordinary-return';
 import { digest, label } from '../plugins/backend/src/contract';
 
-const stage = z.enum(['preflight', 'plan', 'final', 'detached', 'revoked']).parse(process.argv[2]);
+const stage = z
+  .enum(['preflight', 'plan', 'final', 'detached', 'revoked', 'snapshot', 'return'])
+  .parse(process.argv[2]);
 const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
 const gitSHA = z.string().regex(/^[a-f0-9]{40}$/);
 const order = z.strictObject({
@@ -100,6 +103,31 @@ async function check() {
     p = s.ordinaryStackLab;
   assert(p);
   const key = installation(s, env.tenant, env.catalog, env.destination);
+  const capture = () => ({
+    detail: json('readback'),
+    progress: json('progress'),
+    timeline: json('timeline'),
+  });
+  const original = () => {
+    const o = order.parse(json('order'));
+    assert(o.installation === key && o.gitReviewer !== env.actor && o.gitApprovedHead === o.head);
+    return o;
+  };
+  const reader = async () => {
+    const [who] = access([s], env.actor, new Set(['observeIntent']), new Set(env.groups));
+    return client(who);
+  };
+  // Independent diagnostic only. Never enter the checkpoint chain or touch Argo.
+  if (stage === 'snapshot' || stage === 'return') {
+    const o = original();
+    return compareReturn(
+      await reader(),
+      { ...o, name: env.name, destination: env.destination },
+      json('fact'),
+      capture(),
+      stage === 'return' ? json('receipt') : undefined,
+    );
+  }
   const kube = parse(file('kubeconfig').toString());
   assert(
     kube['current-context'] === 'kind-' + env.kind &&
@@ -261,8 +289,7 @@ async function check() {
         ),
     ),
   );
-  const [who] = access([s], env.actor, new Set(['observeIntent']), new Set(env.groups));
-  const c = await client(who);
+  const c = await reader();
   await checkOrdinaryDeployment(c, p);
   await ordinaryDiscovery(c, p);
   const permitted = await authorized(c, 'get', 'iacstacks', env.name);
@@ -282,8 +309,7 @@ async function check() {
     return;
   }
   assert(equal(prior('preflight'), core));
-  const o = order.parse(json('order'));
-  assert(o.installation === key && o.gitReviewer !== env.actor && o.gitApprovedHead === o.head);
+  const o = original();
   const git = (...args: string[]) => run('git', '--git-dir=' + dir + '/mirror.git', ...args);
   assert(
     git('rev-list', '--parents', '-n', '1', o.commit).toString().trim() ===
@@ -332,31 +358,15 @@ async function check() {
       native[0].metadata.name === x.workflow &&
       native[0].metadata.labels['iacstack.io/stack-uid'] === obj.metadata.uid,
   );
-  const portal = json('readback');
-  const refresh = json('progress'),
-    events = json('timeline');
-  assert(
-    refresh.id === o.request &&
-      refresh.items.length === 1 &&
-      events.some((e: { status: string }) => e.status === 'prCreated'),
-  );
-
-  assert(
-    portal.id === o.request && portal.proposal?.source === 'flow' && portal.items.length === 1,
+  const data = capture(),
+    portal = data.detail;
+  checkCapture(
+    data,
+    { request: o.request, name: env.name },
+    stage === 'revoked' || stage === 'plan' ? stage : 'observed',
   );
   const item = portal.items[0];
-  assert(item.name === env.name && item.handle && refresh.items[0].handle === item.handle);
-  for (const key of ['name', 'approval', 'state', 'correlated', 'reason', 'attempt'])
-    assert(refresh.items[0][key] === item[key]);
   if (stage === 'revoked') {
-    assert(
-      !item.correlated &&
-        item.state === 'unknown' &&
-        item.reason === 'clusterDenied' &&
-        !refresh.items[0].observedAt &&
-        !item.observedAt &&
-        !item.approval,
-    );
     save(identity);
     return;
   }
@@ -448,7 +458,11 @@ async function check() {
   save(identity);
 }
 check()
-  .then(() => console.log('PASS isolated checkpoint', stage))
+  .then((result) =>
+    result
+      ? console.log('Read-only comparison matched:', result, '(no checkpoint or D5-13 verdict)')
+      : console.log('PASS isolated checkpoint', stage),
+  )
   .catch(() => {
     console.error('BLOCKED', stage, 'Preserve the same request. Check protected evidence.');
     process.exitCode = 1;

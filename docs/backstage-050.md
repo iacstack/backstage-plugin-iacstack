@@ -56,12 +56,27 @@ Keep the defaults or use the host's normal `app.routes.bindings` for equivalent 
 | Evaluated host | Result for 0.5.0 development |
 | --- | --- |
 | Backstage 1.57.0 | Below the frontend and Catalog API minimums. Router 7.18.8 conflicts with frontend-defaults 0.5.8. |
-| Backstage 1.58.0 | Blocked. React 18.3.1 and Router DOM 7.18.8 fail strict installation with frontend-defaults 0.5.9 even before adding the plugin. |
+| Backstage 1.58.0 | Blocked. The generated Yarn app uses React 18.3.1 and Router DOM 6.30.6. It has unmet peers and security advisories before installation. The plugin adds a missing Router DOM provider for its frontend dependencies. Router DOM 7.18.8 conflicts with frontend-defaults 0.5.9. |
 | Other releases | Unverified. No production frontend profile is qualified yet. |
 
 Start with a clean official app outside the checkout. Preserve its manifest and lock. Repeat with the same pair of verified archives installed by file path. Use the host's package manager and a separate strict npm consumer with peer enforcement enabled. Compare all resolved copies, peer warnings, licenses, production and complete audits, including build tools. Run the app's build and consumer type checks without skipping library declarations. Start both services, check one registration per feature, test the Catalog tab, permissions, language, appearance, task links and navigation after refresh and upgrade.
 
 The package has no direct Router, Material UI or core-plugin-api dependency. It still reaches version-bridge through frontend-plugin-api and reaches core-plugin-api and Material UI 4 through Catalog React. Check the host and plugin paths separately. Recheck an official compatible update of the parent packages before installing. Do not bypass peers, suppress findings or reuse the 0.4.0 exception.
+
+### Reproduce the host comparison
+
+On 2026-12-31 UTC the 1.58.0 generated host with Yarn 4.13.0 had 27 unmet peer requirements. Installing the development archives from `6c960d8` raised this to 28. Both host builds, strict consumer types, page reload, entity tab and Scaffolder registration worked. The unprivileged guest correctly received a denial. Production and full audits each reported the same 88 advisories before and after installation, including two critical and 46 high. A separate experiment forwarding Router DOM as a required peer removed the extra warning but retained the vulnerable router. The package keeps the [existing contract](adr/0028-host-navigation.md). There is no supported profile in these results.
+
+In the two frozen app roots, record the outputs below. Use absolute paths outside the checkout, first with `prefix=/tmp/H0` and then with `prefix=/tmp/H1`. Preserve both audit exit codes and review the reports even when the command exits nonzero.
+
+```sh
+yarn install --immutable
+yarn explain peer-requirements > "$prefix.peers"
+yarn npm audit -A -R --environment production --json > "$prefix.prod"
+yarn npm audit -A -R --json > "$prefix.all"
+```
+
+From the plugin checkout run `node lab/host-delta.mjs /tmp/H0 /tmp/H1`. The [offline comparison](../lab/host-delta.mjs) reports additions and removals by peer ID and advisory with affected versions. It fails on missing or malformed evidence, unresolved peers or high and critical advisories on either side. Investigate each new peer with `yarn explain peer-requirements <id>` in its host. A zero delta cannot qualify a host. Keep the separate strict npm and browser checks.
 
 ## Dependency and acceptance limits
 

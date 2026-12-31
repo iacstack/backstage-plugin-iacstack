@@ -26,3 +26,24 @@ Use one dedicated ephemeral Linux amd64 executor with an approved, no-cost local
 6. Remove only optional Git and sync observations. Refresh that ID and run `detached`. Revoke only the named stack GET, refresh both views and run `revoked`. Finally remove request history access and verify 404 without cached details. Record sanitized timestamps and cleanup, then remove only this lab's resources, volumes and credentials. Never archive plans, tokens, kubeconfigs, raw HTTP responses or private inputs.
 
 For local regression coverage run `npm test`, `npm run build` and `CHROME=/path/to/chromium node --import tsx lab/ordinary-browser.ts`. The browser regression uses synthetic Scaffolder and Kubernetes data. It cannot replace the CI exercise.
+
+## Read an existing order without repeating the decision
+
+Use the protected original journal, installation, importer and signed-in squad session while the isolated lab is still live. Verify that the order originated in the authorized flow with D5 observation enabled. A CLI decision alone has no Backstage request identity. A standalone stack, a previous installation or an expired environment cannot be attached retrospectively. Stop if the binding is missing. Never recreate an order, add a grant, replay a decision or manufacture a missing checkpoint.
+
+The [Playwright reader](../lab/ordinary-portal.ts) accepts an existing authenticated page with service workers blocked, the exact loopback page and plugin API base URLs, and the request UUID and stack name from the protected operator record. Use an isolated context with no mock routes, recording, traces or external traffic. It opens My Requests, checks the receipt and timeline, clicks the named resource refresh and compares the visible status to the private, non-cacheable responses. It permits the host's local settings batch read. All plugin requests are read-only.
+
+```ts
+import { readPortal } from './lab/ordinary-portal';
+
+const target = { request: order.request, name: environment.name };
+const latest = await readPortal(page, entry, apiBase, target, 'observed');
+```
+
+For the default development host use `http://localhost:3000/iacstack` and `http://localhost:7007/api/iacstack`. Use the host's actual mount paths. Keep the returned `detail`, `progress` and `timeline` only in the operator's private temporary directory as `readback.json`, `progress.json` and `timeline.json`. Refresh both responses within 30 seconds of comparison. Use the same clean CI checkout, protected environment, `order.json` and `fact.json` as above. The independent check uses the mapped stack reader. It needs no Argo access, Git mirror or admin kubeconfig.
+
+- If the first screen was captured before admission with `readPortal(page, entry, apiBase, target, 'receipt')`, retain that original triple as `receipt.json`. Run `node --import tsx lab/ordinary-kind.ts return`. The UUID, resource handle, creation time, receipt time and journal event must match. Keep an already recorded decision untouched.
+- Without this first capture, run `node --import tsx lab/ordinary-kind.ts snapshot`. This compares the retained receipt and current observation only. It cannot establish what was visible before admission.
+- For an existing checkpoint exercise use `'plan'` while the original plan awaits independent review, `'observed'` after closure or removal of optional signals and `'revoked'` for a denied named read. The protected operator keeps the CLI audit separate. Only the independent reviewer can decide a pending plan after inspecting it. Never decide again on a completed attempt.
+
+Neither comparison writes a marker, supplies missing approval evidence or qualifies D5-13. Preserve the original checkout and markers for the full five-checkpoint exercise. Never archive raw responses, tokens, identities or plan data. On a mismatch, stop and investigate the same request.

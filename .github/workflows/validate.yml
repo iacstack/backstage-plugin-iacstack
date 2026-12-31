@@ -49,6 +49,10 @@ jobs:
           node --import tsx lab/platform050.ts "$RUNNER_TEMP" preflight
       - name: Type-check the cloud probe without execution
         run: npm exec -- tsc --noEmit --strict --target ES2022 --module CommonJS --moduleResolution node --skipLibCheck --esModuleInterop lab/eks-probe.ts
+      - name: Check ordinary request readback with a synthetic host and Controller
+        run: |
+          npm exec -- tsc --noEmit --strict --target ES2022 --module CommonJS --moduleResolution node --skipLibCheck --esModuleInterop lab/knex.d.ts lab/ordinary-*.ts
+          CHROME="$(command -v google-chrome)" node --import tsx lab/ordinary-browser.ts
       - name: Check catalog paging, focus and selection using the runner browser
         run: |
           export CHROME="$(command -v google-chrome)"

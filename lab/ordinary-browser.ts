@@ -9,6 +9,8 @@ import { tmpdir } from 'node:os';
 import { build } from 'esbuild';
 import { chromium } from 'playwright-core';
 import express from 'express';
+import { readPortal } from './ordinary-portal';
+import { compareReturn } from './ordinary-return';
 import { router } from '../plugins/backend/src/router';
 import { ordinaryFixture, actor } from '../tests/ordinaryFixture';
 
@@ -75,7 +77,22 @@ async function main() {
       caFile,
       tokenFile,
     });
-    const app = express().use(
+    const app = express();
+    const requests: string[] = [];
+    app.use((req, res, next) => {
+      if (req.path.startsWith('/v1/')) {
+        requests.push(req.method + ' ' + req.path);
+        if (req.method !== 'GET') {
+          res.sendStatus(405);
+          return;
+        }
+      }
+      next();
+    });
+    let html = '';
+    app.get('/iacstack', (_req, res) => res.type('html').send(html));
+    app.get('/v1/fleet', (_req, res) => res.json({ groups: [], areas: ['myRequests'] }));
+    app.use(
       router(
         async () => (grant ? f.login() : f.login('user:default/else')),
         f.repo,
@@ -94,7 +111,6 @@ async function main() {
     });
     const base = 'http://' + origin(server) + '/v1/';
     const target = 'requests/' + f.id;
-    const routes: string[] = [];
     async function get(path: string, expected = 200) {
       assert(
         path === target ||
@@ -104,28 +120,15 @@ async function main() {
       const response = await fetch(base + path);
       assert.equal(response.status, expected);
       assert.match(response.headers.get('cache-control') ?? '', /no-store/);
-      routes.push(path.slice(target.length).split('?')[0] || 'detail');
       const data = await response.json();
       assert(!JSON.stringify(data).includes('NEVER_DISCLOSE'));
       return data;
     }
+    f.store.config.observations = [];
     const detail = await get(target),
       single = target + '/progress?child=' + detail.items[0].handle;
-    assert.equal(detail.items[0].state, 'Verified');
-    assert.equal((await get(single)).items[0].state, 'Verified');
-    f.auth.who = 'portal:unmapped';
-    assert.equal((await get(single)).items[0].reason, 'clusterDenied');
-    f.auth.who = 'portal:ana';
-    revoke = true;
-    for (const path of [target, single]) {
-      grant = true;
-      const denied = await get(path, 404);
-      assert(!JSON.stringify(denied).includes(f.id));
-      assert(!JSON.stringify(denied).includes('git.intra.example'));
-      assert(!JSON.stringify(denied).includes(detail.items[0].handle));
-    }
-    revoke = false;
-    grant = true;
+    assert.equal(detail.items[0].state, 'unknown');
+    assert.equal(detail.proposal.source, 'flow');
     const code = await build({
       stdin: {
         resolveDir: process.cwd(),
@@ -134,6 +137,14 @@ async function main() {
   import {createRoot} from 'react-dom/client';
   import {Portal} from './plugins/frontend/dist/Portal.js';
   import {LabNavigation} from './lab/navigation.tsx';
+  window.api=async(path,body)=>{
+    if(body) throw Error();
+    const result=await fetch('/v1/'+path);
+    if(!result.ok) throw Error();
+    const data=await result.json();
+    if(JSON.stringify(data).includes('NEVER_DISCLOSE')) throw Error();
+    return data;
+  };
   createRoot(document.getElementById('root')).render(<LabNavigation><Portal area="myRequests" call={window.api}/></LabNavigation>);`,
       },
       bundle: true,
@@ -156,30 +167,107 @@ async function main() {
         viewport: { width: pt ? 420 : 1080, height: 900 },
       });
       page.setDefaultTimeout(6000);
-      const url = 'https://portal.invalid/iacstack?area=myRequests&request=' + f.id;
-      await page.route('**/*', (r) =>
-        r.request().url() === url
-          ? r.fulfill({
-              contentType: 'text/html',
-              body:
-                '<!doctype html><html lang="' +
-                lang +
-                '"><style>' +
-                read('plugins/frontend/dist/style.css') +
-                '</style><body><div id="root"></div></body></html>',
-            })
-          : r.abort(),
-      );
-      await page.exposeFunction('api', async (path: string, body: unknown) => {
-        assert(!body);
-        if (path === 'fleet?area=myRequests') return { groups: [], areas: ['myRequests'] };
-        return get(path);
-      });
+      const entry = 'http://' + origin(server) + '/iacstack';
+      const url = entry + '?area=myRequests&request=' + f.id;
+      html =
+        '<!doctype html><html lang="' +
+        lang +
+        '"><style>' +
+        read('plugins/frontend/dist/style.css') +
+        '</style><body><div id="root"></div><script>' +
+        code.outputFiles[0].text.replaceAll('</script', '<\\/script') +
+        '</script></body></html>';
       const open = async () => {
         await page.goto(url);
-        await page.addScriptTag({ content: code.outputFiles[0].text });
       };
+      const observe = (phase: Parameters<typeof readPortal>[4]) =>
+        readPortal(
+          page,
+          entry,
+          'http://' + origin(server),
+          { request: f.id, name: detail.items[0].name },
+          phase,
+        );
+      f.store.config.observations = [];
+      const initial = await observe('receipt');
+      f.store.config.observations = [f.fact];
       const count = pt ? 'Recursos verificados' : 'Verified resources';
+      if (!pt) {
+        const saved = structuredClone(f.stack.status);
+        const x = f.stack.status.execution;
+        Object.assign(f.stack.status, {
+          claim: undefined,
+          conditions: [
+            { type: 'ExecutionWaiting', status: 'True', reason: 'Waiting', observedGeneration: 1 },
+          ],
+        });
+        Object.assign(x, {
+          phase: 'Waiting',
+          closure: 'Active',
+          approvalState: 'Pending',
+          acceptedApproval: undefined,
+          approvalDeliveredAt: undefined,
+          reason: undefined,
+          finishedAt: undefined,
+          result: undefined,
+          authorization: undefined,
+          grant: undefined,
+        });
+        x.approval.pending = true;
+        Object.assign(x.reviewBinding, { state: 'Current', reason: 'Bound' });
+        await observe('plan');
+        await page.getByText(/An independent reviewer must check the exact plan/).waitFor();
+        const pending = Date.now();
+        f.stack.status = saved;
+        await page.getByText(count + ' · 1/1').waitFor({ timeout: 16000 });
+        const poll = Date.now() - pending;
+        assert(poll >= 10000 && poll <= 15000);
+        console.log('Plan pending to verified, automatic refresh ms', poll);
+      }
+      const final = await observe('observed');
+      const claim = f.fact.admissions[0],
+        link = claim.ordinary!;
+      const order = {
+        request: f.id,
+        name: claim.name,
+        destination: f.fact.destination,
+        stamp: f.fact.stamp,
+        task: f.fact.task!,
+        digest: claim.digest,
+        path: link.path,
+        source: link.source,
+        commit: link.revision,
+        installation: link.installation,
+      };
+      assert.equal(await compareReturn(f.c, order, f.fact, final, initial), 'receipt-to-observed');
+      assert.equal(await compareReturn(f.c, order, f.fact, final), 'snapshot');
+      const other = structuredClone(initial);
+      (other.detail as typeof detail).id = crypto.randomUUID();
+      await assert.rejects(compareReturn(f.c, order, f.fact, final, other));
+      await assert.rejects(
+        compareReturn(f.c, { ...order, commit: '0'.repeat(40) }, f.fact, final, initial),
+      );
+      await assert.rejects(
+        compareReturn(f.c, order, f.fact, { ...final, progress: initial.progress }, initial),
+      );
+      await assert.rejects(compareReturn(f.c, order, f.fact, { ...final, timeline: [] }, initial));
+      await assert.rejects(
+        compareReturn(f.c, { ...order, task: 'other-task' }, f.fact, final, initial),
+      );
+      const swapped = structuredClone(initial);
+      for (const part of [swapped.detail, swapped.progress])
+        (part as typeof detail).items[0].handle = 'other-handle';
+      await assert.rejects(compareReturn(f.c, order, f.fact, final, swapped));
+      const stale = structuredClone(final);
+      (stale.progress as typeof detail).items[0].observedAt = new Date(
+        Date.now() - 310000,
+      ).toISOString();
+      await assert.rejects(compareReturn(f.c, order, f.fact, stale, initial));
+      await assert.rejects(readPortal(page, 'https://external.invalid', entry, order, 'observed'));
+      f.auth.deny = 'iacstacks';
+      await observe('revoked');
+      await assert.rejects(compareReturn(f.c, order, f.fact, final, initial));
+      f.auth.deny = '';
       const receipt = pt
         ? 'Informado pelo fluxo autorizado'
         : 'Reported by the authorized workflow';
@@ -215,37 +303,6 @@ async function main() {
         await page.clock.fastForward(310000);
         await page.getByText(count + ' · 0/1').waitFor();
         assert((await page.innerText('body')).includes(receipt));
-      } else {
-        const saved = structuredClone(f.stack.status);
-        const x = f.stack.status.execution;
-        Object.assign(f.stack.status, {
-          claim: undefined,
-          conditions: [
-            { type: 'ExecutionWaiting', status: 'True', reason: 'Waiting', observedGeneration: 1 },
-          ],
-        });
-        Object.assign(x, {
-          phase: 'Waiting',
-          closure: 'Active',
-          approvalState: 'Pending',
-          acceptedApproval: undefined,
-          approvalDeliveredAt: undefined,
-          reason: undefined,
-          finishedAt: undefined,
-          result: undefined,
-          authorization: undefined,
-          grant: undefined,
-        });
-        x.approval.pending = true;
-        Object.assign(x.reviewBinding, { state: 'Current', reason: 'Bound' });
-        await button.click();
-        await page.getByText(/An independent reviewer must check the exact plan/).waitFor();
-        const pending = Date.now();
-        f.stack.status = saved;
-        await page.getByText(count + ' · 1/1').waitFor({ timeout: 16000 });
-        const poll = Date.now() - pending;
-        assert(poll >= 10000 && poll <= 15000);
-        console.log('Plan pending to verified, automatic refresh ms', poll);
       }
       assert.equal(f.login().user, actor);
       console.log(
@@ -253,18 +310,41 @@ async function main() {
           lang,
           route: 'myRequests',
           elapsed,
-          verified: [1, 0, 1],
+          receiptToObserved: true,
+          verified: [0, 1, 0, 1],
           reopened: true,
           sends: f.sends(),
         }),
       );
       await page.close();
     }
+    f.store.config.observations = [f.fact];
+    assert.equal((await get(single)).items[0].state, 'Verified');
+    f.auth.who = 'portal:unmapped';
+    assert.equal((await get(single)).items[0].reason, 'clusterDenied');
+    f.auth.who = 'portal:ana';
+    revoke = true;
+    for (const path of [target, single]) {
+      grant = true;
+      const denied = await get(path, 404);
+      assert(!JSON.stringify(denied).includes(f.id));
+      assert(!JSON.stringify(denied).includes('git.intra.example'));
+      assert(!JSON.stringify(denied).includes(detail.items[0].handle));
+    }
+    revoke = false;
+    grant = true;
+    assert(
+      requests.every(
+        (r) =>
+          r === 'GET /v1/fleet' ||
+          ['', '/timeline', '/progress'].some((suffix) => r === 'GET /v1/' + target + suffix),
+      ),
+    );
     assert.equal(f.sends(), 1);
     assert(!f.calls.some((r) => r.startsWith('POST') && !r.endsWith('reviews')));
     console.log(
       'PASS simulated D5, two mid-read revocations returned 404, no SCM read, no sync or merge, private no-store, requests',
-      routes.length,
+      requests.length,
     );
   } finally {
     for (const fn of cleanup.reverse()) await fn();
