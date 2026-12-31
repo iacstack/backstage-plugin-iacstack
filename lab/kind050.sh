@@ -33,6 +33,19 @@ trap cleanup EXIT
 cp -a . "$D/tree"
 cd "$D/tree"
 python3 -B tests/e2e/platform/prepare.py
+# The private extraction umask makes the fixture's root-owned COPY inputs
+# inaccessible to the non-root runner. Set modes only in its disposable image.
+if [[ $SCENARIO != preview ]]; then
+  fixture=tests/e2e/parity/runner.Dockerfile
+  sed -i -e 's|^COPY examples/composable-pipeline/|COPY --chmod=0555 examples/composable-pipeline/|' \
+         -e 's|^COPY examples/tekton/execute.py |COPY --chmod=0444 examples/tekton/execute.py |' "$fixture"
+  cat >> "$fixture" <<'DOCKERFILE'
+
+RUN test "$(id -u)" = 10001 && test -r /runner/execute.py && \
+    test -r /runner/scripts/helpers/execution-context.sh && \
+    test -r /runner/scripts/validate.sh && test -r /runner/scripts/plan.sh && test -r /runner/scripts/apply.sh
+DOCKERFILE
+fi
 bash tests/e2e/parity/kind.sh "$DRIVER"
 test "$(kubectl config current-context)" = "kind-$LAB"
 test "$(cat "$D/created")" = "$LAB"

@@ -77,6 +77,13 @@ def main():
         raise SystemExit("Expected the owned hosted Kind lab")
     sys.path.insert(0, str(Path("tests/e2e/platform").resolve()))
     import live
+    # Reuse upstream diagnostics limited to status names, categories and line numbers.
+    if not live.test_case(exercise, live, d):
+        raise SystemExit(1)
+
+
+def exercise(live, d):
+    lab = os.environ["LAB"]
     from live import b, l, composition as c, cli, get, k, wait, NS, EXEC, apply
     assert k("config", "current-context").stdout.strip() == "kind-" + lab
     assert b.DRIVER in ("argo", "tekton") and l.ENGINE in ("terraform", "tofu")
