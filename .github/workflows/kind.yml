@@ -19,7 +19,7 @@ on:
       scenario:
         description: I6 Kind stage (single isolated case only)
         type: choice
-        options: [execute, preview, profiles]
+        options: [execute, local-git, preview, profiles]
         default: execute
       engine:
         description: IaC tool for the isolated I6 case

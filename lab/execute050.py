@@ -4,7 +4,39 @@ import json
 import os
 from pathlib import Path
 import sys
+import subprocess
+import tempfile
 from unittest.mock import patch
+
+
+def local_git(raw):
+    """Round-trip the exact preview through ephemeral file-only Git repositories."""
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp)
+        env = dict(PATH=os.environ["PATH"], HOME=tmp, GIT_CONFIG_NOSYSTEM="1",
+                   GIT_ALLOW_PROTOCOL="file", GIT_TERMINAL_PROMPT="0")
+
+        def git(folder, *args):
+            return subprocess.check_output(["git", *args], cwd=folder, env=env,
+                                           stderr=subprocess.DEVNULL, timeout=20)
+
+        author, mirror, reader = (path / item for item in ("author", "mirror", "reader"))
+        git(path, "init", "-q", "-b", "review", str(author))
+        file = "infra/isolated/production/service.yaml"
+        (author / file).parent.mkdir(parents=True)
+        (author / file).write_text(raw)
+        git(author, "add", "--", file)
+        git(author, "-c", "user.name=lab", "-c", "user.email=author@example.invalid",
+            "commit", "-qm", "One disposable parent")
+        rev = git(author, "rev-parse", "HEAD").decode().strip()
+        git(path, "clone", "-q", "--bare", "--no-local", str(author), str(mirror))
+        git(path, "clone", "-q", "--no-checkout", "--no-local", str(mirror), str(reader))
+        assert git(reader, "rev-parse", "HEAD").decode().strip() == rev
+        assert git(reader, "ls-tree", "-r", "--name-only", rev).decode().splitlines() == [file]
+        body = git(reader, "show", rev + ":" + file)
+        assert body == raw.encode()
+        print("LOCAL_GIT", rev, hashlib.sha256(body).hexdigest(), flush=True)
+        return body.decode()
 
 
 def stack_uid(meta, driver):
@@ -51,6 +83,8 @@ def main():
     l.ENGINE = "review-" + l.ENGINE
     commit = (d / "commit").read_text().strip()
     raw = (d / "intent.json").read_text()
+    if os.environ["SCENARIO"] == "local-git":
+        raw = local_git(raw)
     doc = json.loads(raw)
     assert doc == json.loads((d / "request.json").read_text())
     assert doc["metadata"] == dict(namespace=NS, name="service")
@@ -68,7 +102,17 @@ def main():
     uid = m["uid"]
     (d / "receipt.json").write_text(json.dumps(dict(uid=uid, generation=1)))
     print("SUBMITTED", uid, flush=True)
-    children = wait(lambda: c.members(uid))
+    def child_created():
+        state = c.state(name)
+        if state.get("phase") == "Blocked":
+            reason = state.get("reason")
+            if reason in ("AdmissionUnavailable", "PinUnavailable", "CatalogMismatch", "UnsupportedProfile",
+                          "InvalidChild", "InvalidTemplate", "InvalidParameters", "OwnershipConflict"):
+                print("BLOCKED", reason, flush=True)
+            raise AssertionError("Parent blocked")
+        return c.members(uid)
+
+    children = wait(child_created)
     assert len(children) == 1
     child, child_uid = next(iter(children.items()))
     x = l.pending(child)

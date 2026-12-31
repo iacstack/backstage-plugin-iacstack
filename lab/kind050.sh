@@ -6,7 +6,7 @@ umask 077
 [[ $GITHUB_REPOSITORY == iacstack/backstage-plugin-iacstack && $GITHUB_SHA == "$REVIEWED_SHA" ]]
 [[ $GITHUB_REF == refs/heads/dev/backstage-v0.5.0 && $IACSTACK_LAB == "$RUNNER_TEMP/i6" ]]
 [[ $DRIVER == argo || $DRIVER == tekton ]]
-[[ $SCENARIO == preview || $SCENARIO == execute || $SCENARIO == profiles ]]
+[[ $SCENARIO == preview || $SCENARIO == execute || $SCENARIO == local-git || $SCENARIO == profiles ]]
 [[ $PARITY_BINARY == terraform || $PARITY_BINARY == tofu ]]
 jq -e '.repository.visibility == "public"' "$GITHUB_EVENT_PATH" >/dev/null
 [[ -z ${DOCKER_HOST:-} && -z ${DOCKER_CONTEXT:-} && $(docker context show) == default ]]
@@ -40,7 +40,7 @@ test "$(kubectl get nodes -o name)" = "node/$LAB-control-plane"
 # Install the source chart, enable Outputs V2 and prepare an operator-owned local catalog.
 # The setup identity is never passed to the plugin.
 python3 -B - <<'PY'
-import json, os, sys
+import hashlib, json, os, sys
 from pathlib import Path
 sys.path.insert(0, str(Path("tests/e2e/platform").resolve()))
 import live
@@ -52,13 +52,26 @@ if live.ARGO:
 cfg = json.loads(command("helm", "get", "values", "candidate", "-n", NS, "-o", "json").stdout)
 assert cfg["image"] == dict(repository="parity-controller", tag=os.environ["LAB"], pullPolicy="Never")
 live.features(cfg)
-if os.environ["SCENARIO"] == "execute":
+if os.environ["SCENARIO"] in ("execute", "local-git"):
     live.l.ENGINE = "review-" + live.l.ENGINE
 commit = composition.catalog(cfg)
 source = D / "catalog-source"
 command("git", "-C", str(source), "diff", "--exit-code", commit, "--", "catalog")
 (D / "template.json").write_bytes((source / "catalog/single/1.0.0/template.yaml").read_bytes())
 command("docker", "cp", str(D / "catalog-source/catalog"), composition.NODE + ":" + composition.ROOT)
+# docker cp preserves the private umask and assigns root. Give only the
+# pinned controller's group read access to the non-secret template copy.
+if os.environ["SCENARIO"] != "preview":
+    mounted = composition.ROOT + "/catalog"
+    user = command("docker", "image", "inspect", "parity-controller:" + os.environ["LAB"],
+                   "--format", "{{.Config.User}}").stdout.strip()
+    assert user == "10001:10001"
+    command("docker", "exec", composition.NODE, "chgrp", "-R", "10001", mounted)
+    command("docker", "exec", composition.NODE, "chmod", "-R", "g=rX", mounted)
+    digest = command("docker", "exec", "--user", user, composition.NODE, "sha256sum",
+                     mounted + "/single/1.0.0/template.yaml").stdout.split()[0]
+    assert digest == hashlib.sha256((D / "template.json").read_bytes()).hexdigest()
+    print("CATALOG verified controller access", digest)
 composition.generate("service", "single")
 (D / "commit").write_text(commit)
 (D / "preview.json").write_text(cli("composition", "preview", "-f", str(D / "request.json"),
@@ -75,4 +88,4 @@ fi
 env -u KUBECONFIG node --import tsx lab/platform050.ts "$D" kind-intent
 (cd "$D/tree" && python3 -Bu "$root/lab/execute050.py")
 env -u KUBECONFIG node --import tsx lab/platform050.ts "$D" kind-readback
-echo "Verified $DRIVER $PARITY_BINARY Kind API delivery with a separate automated review identity."
+echo "Verified $DRIVER $PARITY_BINARY Kind API delivery ($SCENARIO) with a separate automated review identity."

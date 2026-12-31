@@ -17,17 +17,25 @@ sha256sum -c "$work/backstage.sha256"
 
 The command fetches only the pinned public commit. Set `CONTROLLER_SOURCE` to an existing Git checkout at that commit to use its local objects. It archives that commit, compares every contract file, lints and renders Helm, builds the plugin and checks the compiled preview. The active vector uses the upstream clock of 2026-01-01 00:00 UTC. Synthetic disabled cases use 2026-12-30 16:02 UTC. A live API requires its own current lease. The GitHub and GitLab tests intercept provider requests in memory. The direct API test uses a simulated create-only endpoint. All three require the same single parent. No external review is opened.
 
-### Optional hosted engine setup
+### Hosted development smoke and independent retest
 
-Only an authorized independent reviewer should use [Kind qualification](../.github/workflows/kind.yml) on `dev/backstage-v0.5.0`. Use the standard GitHub-hosted Ubuntu runner in the public repository. The job rejects other runners and any release receipt. Choose `i6-kind`, enter the exact reviewed SHA, and select one driver, `argo` or `tekton`. Leave both release identifiers empty. For a branch-specific form, use the GitHub CLI from the reviewed checkout with the same environment variable.
+Use [Kind qualification](../.github/workflows/kind.yml) only on the reviewed `dev/backstage-v0.5.0` head in the public repository, on standard GitHub-hosted Ubuntu. Keep both release identifiers empty. Check `REVIEWED_SHA` against the PR before each dispatch. Select one case per run. For example, from the reviewed checkout use
 
 ```bash
-gh workflow run kind.yml --ref dev/backstage-v0.5.0 -f suite=i6-kind -f reviewed_sha="$REVIEWED_SHA" -f driver=argo
+gh workflow run kind.yml --ref dev/backstage-v0.5.0 -f suite=i6-kind \
+  -f reviewed_sha="$REVIEWED_SHA" -f driver=argo -f engine=terraform -f scenario=execute
 ```
 
-The workflow checks the head before installation, verifies tool checksums and sets up one disposable Kind 0.30.0 cluster with Kubernetes 1.35.0, the source-built controller, CLI and a temporary local catalog. It uses the pinned upstream setup for the selected engine, with Terraform as the preview fixture. The compiled backend compares the CLI digest with public discovery and catalog data. The administrator context stays in the setup process. No parent creation, execution, cloud access, release upload or external SCM write is part of this step. Verify the final cleanup message and job conclusion. A failed or missing cleanup is a failed preparation.
+| Scenario | Evidence required before accepting the run |
+| --- | --- |
+| `preview` | Original read-only CLI and compiled backend digest comparison. Stop before creating a parent. |
+| `execute` (default) | `SUBMITTED`, `PENDING`, a leader change, `RECOVERED`, `APPROVED`, `VERIFIED` and `READBACK`, in order. |
+| `local-git` | Also require `LOCAL_GIT` for one identical parent in a fresh clone over file-only Git. The lab submits the retrieved bytes to the API. This tests neither an SCM provider nor a GitOps reconciler. |
+| `profiles` | Separate fresh clusters for v0.8.5 and v0.8.7. Require two `INSTALLED` results, live API and image checks, typed server dry-run, wrong-version refusal and both cleanups. Driver and engine inputs are unused. This does not execute a stack on those releases. |
 
-Record the plugin and Controller SHAs, driver, run ID, preview digest, source checksums and cleanup separately from the independent verdict. For authenticated delivery use the [isolated lab profile](controller-profiles.md#isolated-linux-lab) and a separately verified identity. The workflow never asserts `hostVerified`. The [official host Router issue](backstage-050.md) remains open. Preserve strict peer and security checks. Neither preparation mode satisfies the extended staged-release gate.
+For I6 choose `argo` or `tekton` and `terraform` or `tofu`. Kind 0.30.0 runs Kubernetes 1.35.0 with the pinned source build and a local catalog. Execution selects its approval-enabled template, so its digest can differ from the original preview. The lab submits the compiled intent under a restricted author identity. A separate automated identity checks the live plan digest and approves that plan through the CLI. After leader replacement the parent, child, workflow UID, attempt and pending decision must match. Require one native apply, a confirmed claim and target ConfigMap, then a Ready parent and child in the compiled reader. The plugin receives no administrator kubeconfig.
+
+Record the plugin and Controller SHAs, inputs, run ID, digests and cleanup. Require a successful job and every owned cluster's cleanup message. No cloud infrastructure, external SCM write, human decision, host login or release upload is exercised. Keep independent qualification and the staged release gate separate. The workflow never asserts `hostVerified`. The [official host Router issue](backstage-050.md) remains open. Preserve strict peer and security checks.
 
 ## Historical baseline and extended release lane
 

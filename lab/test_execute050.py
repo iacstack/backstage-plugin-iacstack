@@ -1,9 +1,13 @@
 """Offline checks of the evidence matcher only. No simulated engine verdict."""
 import unittest
-from execute050 import gate_key, verified_native
+from execute050 import gate_key, local_git, verified_native
 
 
 class Evidence(unittest.TestCase):
+    def test_local_git_preserves_exact_bytes(self):
+        raw = '{"kind":"IaCStackComposition","metadata":{"namespace":"production","name":"service"}}\n'
+        self.assertEqual(local_git(raw), raw)
+
     def test_recovery_requires_the_same_gate_and_plan(self):
         x = dict(workflowUID="run", sequence=1, approval=dict(workflowUID="run", pending=True,
                  nodeID="gate", planID="plan", preview=dict(workflowUID="run", sha256="review")))
