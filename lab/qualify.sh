@@ -6,6 +6,7 @@ export IACSTACK_LAB
 IACSTACK_LAB=$(realpath "${1:?private lab directory}")
 suite=${2:-i6-prepare}
 case "$suite" in
+  native-direct) exec bash lab/direct050.sh ;;
   i6-prepare|i6-kind) exec bash lab/prepare050.sh "$suite" ;;
 esac
 # Historical baseline and exact staged release lane only.

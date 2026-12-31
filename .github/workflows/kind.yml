@@ -5,17 +5,22 @@ on:
     inputs:
       suite:
         type: choice
-        options: [i6-prepare, i6-kind, baseline, extended]
+        options: [i6-prepare, i6-kind, native-direct, baseline, extended]
         default: i6-prepare
         required: true
       reviewed_sha:
-        description: Exact reviewed Backstage development SHA for I6 only
+        description: Exact reviewed Backstage development SHA for development only
         type: string
       driver:
-        description: Single disposable workflow engine for i6-kind
+        description: Single disposable workflow engine for development
         type: choice
         options: [argo, tekton]
         default: argo
+      profile:
+        description: Published Controller for native-direct (manual Terraform NGINX)
+        type: choice
+        options: [v0.8.5, v0.8.7]
+        default: v0.8.5
       scenario:
         description: I6 Kind stage (single isolated case only)
         type: choice
@@ -36,7 +41,7 @@ permissions:
   contents: read
 jobs:
   prepare:
-    if: inputs.suite == 'i6-prepare' || inputs.suite == 'i6-kind'
+    if: inputs.suite == 'i6-prepare' || inputs.suite == 'i6-kind' || inputs.suite == 'native-direct'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -45,6 +50,7 @@ jobs:
       CANDIDATE_ARTIFACT: ${{ inputs.candidate_artifact_id }}
       SUITE: ${{ inputs.suite }}
       DRIVER: ${{ inputs.driver }}
+      NATIVE_PROFILE: ${{ inputs.profile }}
       SCENARIO: ${{ inputs.scenario }}
       PARITY_BINARY: ${{ inputs.engine }}
     steps:
@@ -71,7 +77,7 @@ jobs:
           echo '759c656fbd9c11e6a47784ecbeac6ad1eb16a9e76d202e51163ab78504848862  helm.tar.gz' | sha256sum -c -
           tar -xzf helm.tar.gz --strip-components=1 -C tools linux-amd64/helm
           echo "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
-          if [[ $SUITE == i6-kind ]]; then
+          if [[ $SUITE == i6-kind || $SUITE == native-direct ]]; then
             curl -fsSL --retry 3 https://kind.sigs.k8s.io/dl/v0.30.0/kind-linux-amd64 -o tools/kind
             echo '517ab7fc89ddeed5fa65abf71530d90648d9638ef0c4cde22c2c11f8097b8889  tools/kind' | sha256sum -c -
             curl -fsSL --retry 3 https://dl.k8s.io/release/v1.35.0/bin/linux/amd64/kubectl -o tools/kubectl
@@ -81,7 +87,7 @@ jobs:
             i6-venv/bin/python -m pip install --only-binary=:all: PyYAML==6.0.3
             echo "$RUNNER_TEMP/i6-venv/bin" >> "$GITHUB_PATH"
           fi
-      - name: Prepare I6 without release or delivery credentials
+      - name: Run the selected development lab without external credentials
         run: bash lab/qualify.sh "$RUNNER_TEMP/i6" "$SUITE"
       - name: Verify both published profiles against compiled release pins
         if: inputs.suite == 'i6-kind' && inputs.scenario == 'profiles'
