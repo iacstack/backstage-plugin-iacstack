@@ -31,3 +31,16 @@ Check emitted declarations in a consumer without workspace hoisting. Account for
 ## Failure and migration
 
 New installs and upgrades must pass the same empty-host and installed-host checks with the same resolved framework versions. Compare duplicate modules, licenses, alerts, build output, registration, navigation, appearance and authorization. An incompatible host remains outside the supported matrix. Keep the last approved host pair available, reconcile outstanding requests before rollback, and never resubmit a task during navigation or recovery. No API, database, template, identity or controller migration is proposed.
+
+## Offline experiment with required API peers
+
+The [comparison tool](../../lab/host-api-peers.mjs) is confined to the lab. The accepted dependency contract and shipped manifests remain unchanged. Run it with the 0.5.0 frontend, the generated Backstage 1.58.0 app manifest and a **new** directory outside both projects.
+
+```sh
+node lab/host-api-peers.mjs plugins/frontend/package.json "$APP/package.json" "$NEW_DIR"
+node --test --test-isolation=none lab/host-api-peers.test.mjs
+```
+
+The two detached files model a plugin that requires the app to supply Frontend Plugin API and Catalog React with their existing ranges. The app already supplies the former. It must declare the latter directly. With no Catalog provider Yarn must report an unsatisfied peer. With both providers compare each virtual locator with the app's, preserve all warnings, and compare the whole lock outside the app and frontend entries. Neither file declares a Router requirement for the plugin. Do not install or publish the comparison files.
+
+A matching set of peer failures against the empty host only measures the plugin's contribution. The 1.58.0 baseline still selects Router 6.30.6, affected by [GHSA-x8j4-g9rr-8j87](https://github.com/advisories/GHSA-x8j4-g9rr-8j87). Its v6 adapter and Catalog React ranges exclude the patched v7 line. Keep support blocked until the upstream graph, security checks and consumer tests meet the criteria above. Adopting a new consumer requirement needs a separate contract decision.
