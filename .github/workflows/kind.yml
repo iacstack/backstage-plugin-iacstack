@@ -16,6 +16,16 @@ on:
         type: choice
         options: [argo, tekton]
         default: argo
+      scenario:
+        description: I6 Kind stage (single isolated case only)
+        type: choice
+        options: [execute, preview]
+        default: execute
+      engine:
+        description: IaC tool for the isolated I6 case
+        type: choice
+        options: [terraform, tofu]
+        default: terraform
       candidate_run:
         description: Successful main validate run (both identifiers required for release qualification)
         type: string
@@ -35,6 +45,8 @@ jobs:
       CANDIDATE_ARTIFACT: ${{ inputs.candidate_artifact_id }}
       SUITE: ${{ inputs.suite }}
       DRIVER: ${{ inputs.driver }}
+      SCENARIO: ${{ inputs.scenario }}
+      PARITY_BINARY: ${{ inputs.engine }}
     steps:
       - name: Require a reviewed development head on a standard public hosted runner
         run: |

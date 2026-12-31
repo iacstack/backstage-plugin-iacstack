@@ -6,11 +6,13 @@ umask 077
 [[ $GITHUB_REPOSITORY == iacstack/backstage-plugin-iacstack && $GITHUB_SHA == "$REVIEWED_SHA" ]]
 [[ $GITHUB_REF == refs/heads/dev/backstage-v0.5.0 && $IACSTACK_LAB == "$RUNNER_TEMP/i6" ]]
 [[ $DRIVER == argo || $DRIVER == tekton ]]
+[[ $SCENARIO == preview || $SCENARIO == execute ]]
+[[ $PARITY_BINARY == terraform || $PARITY_BINARY == tofu ]]
 jq -e '.repository.visibility == "public"' "$GITHUB_EVENT_PATH" >/dev/null
 [[ -z ${DOCKER_HOST:-} && -z ${DOCKER_CONTEXT:-} && $(docker context show) == default ]]
 [[ $(docker context inspect default --format '{{.Endpoints.docker.Host}}') == unix:///var/run/docker.sock ]]
 [[ $(docker info --format '{{.OSType}}') == linux ]]
-export CANDIDATE=${1:?controller sha} PARITY_BINARY=terraform IACSTACK_INSTALLATION_NAMESPACE=production
+export CANDIDATE=${1:?controller sha} IACSTACK_INSTALLATION_NAMESPACE=production
 test "$CANDIDATE" = "$(jq -er .revision conformance/controller/0.9.0/revision.json)"
 export LAB="iacstack-rfc005-007-p$GITHUB_RUN_ID-0-$GITHUB_RUN_ATTEMPT"
 export D="$RUNNER_TEMP/$LAB"
@@ -35,7 +37,7 @@ test "$(kubectl config current-context)" = "kind-$LAB"
 test "$(cat "$D/created")" = "$LAB"
 test "$(kubectl get nodes -o name)" = "node/$LAB-control-plane"
 # Install the source chart, enable Outputs V2 and prepare an operator-owned local catalog.
-# The setup identity is never passed to the plugin. No parent or execution is submitted.
+# The setup identity is never passed to the plugin.
 python3 -B - <<'PY'
 import json, os, sys
 from pathlib import Path
@@ -49,6 +51,8 @@ if live.ARGO:
 cfg = json.loads(command("helm", "get", "values", "candidate", "-n", NS, "-o", "json").stdout)
 assert cfg["image"] == dict(repository="parity-controller", tag=os.environ["LAB"], pullPolicy="Never")
 live.features(cfg)
+if os.environ["SCENARIO"] == "execute":
+    live.l.ENGINE = "review-" + live.l.ENGINE
 commit = composition.catalog(cfg)
 source = D / "catalog-source"
 command("git", "-C", str(source), "diff", "--exit-code", commit, "--", "catalog")
@@ -62,5 +66,12 @@ for key, name in [("catalog.json", composition.AUDIENCE), ("capabilities.json", 
     (D / key).write_text(get("cm", name)["data"][key])
 PY
 cd "$root"
-env -u KUBECONFIG node --import tsx lab/platform050.ts "$D" kind-preview
-echo "Prepared $DRIVER and checked a read-only CLI preview. No delivery or execution verdict."
+if [[ $SCENARIO == preview ]]; then
+  env -u KUBECONFIG node --import tsx lab/platform050.ts "$D" kind-preview
+  echo "Prepared $DRIVER and checked a read-only CLI preview. No delivery or execution verdict."
+  exit 0
+fi
+env -u KUBECONFIG node --import tsx lab/platform050.ts "$D" kind-intent
+(cd "$D/tree" && python3 -Bu "$root/lab/execute050.py")
+env -u KUBECONFIG node --import tsx lab/platform050.ts "$D" kind-readback
+echo "Verified $DRIVER $PARITY_BINARY Kind API delivery with a separate automated review identity."

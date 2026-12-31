@@ -17,6 +17,7 @@ import {
 } from '../plugins/backend/dist/requests.js';
 
 import {
+  observeComposition,
   platformCapabilities,
   previewComposition,
   verifyPackage,
@@ -91,12 +92,33 @@ function checkPreview(dir: string, fixture: boolean) {
       digest: preview.specDigest,
     }),
   );
+  return preview;
 }
 
 async function main() {
   const [dir, stage] = process.argv.slice(2);
   if (stage === 'preflight') return checkPreview(vectors, true);
   if (stage === 'kind-preview') return checkPreview(dir, false);
+  if (stage === 'kind-intent') {
+    const preview = checkPreview(dir, false);
+    writeFileSync(join(dir, 'intent.json'), preview.content, { flag: 'wx', mode: 0o600 });
+    return;
+  }
+  if (stage === 'kind-readback') {
+    const preview = checkPreview(dir, false);
+    const observation = observeComposition(
+      preview,
+      jsonAt(dir, 'receipt.json'),
+      jsonAt(dir, 'parent.json'),
+    );
+    assert(
+      observation.complete && observation.phase === 'Ready' && observation.children.length === 1,
+    );
+    console.log(
+      'READBACK compiled backend matched admitted parent, template, generation and Ready child',
+    );
+    return;
+  }
   assert(
     dir &&
       ['create', 'blocked', 'read', 'history', 'impact', 'matched', 'recreated'].includes(stage),

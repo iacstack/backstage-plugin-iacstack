@@ -37,6 +37,7 @@ jobs:
       - name: Validate workflow syntax
         run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -shellcheck= -pyflakes=
       - run: bash lab/check.sh
+      - run: python3 -B lab/test_execute050.py
       - run: python3 -B scripts/test_release_guard.py
       - run: npm ci --ignore-scripts
       - run: npm run lint

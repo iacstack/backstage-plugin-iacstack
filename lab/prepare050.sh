@@ -60,7 +60,7 @@ npm run build
 node --import tsx lab/platform050.ts "$work" preflight
 node --import tsx --test-name-pattern='I6 preparation' tests/scm.test.ts
 node --import tsx --test-name-pattern='one identical Composition' tests/platform.test.ts
-sha256sum "$lock" package-lock.json lab/{platform050.ts,prepare050.sh,kind050.sh} \
+sha256sum "$lock" package-lock.json lab/{platform050.ts,prepare050.sh,kind050.sh,execute050.py} \
   plugins/backend/dist/{access,platform,platformEvidence,platformLab,platformRead}.js >"$work/backstage.sha256"
 (cd "$work" && sha256sum rendered.yaml controller/charts/iacstack-controller/{Chart.yaml,optional/iacstackcomposition.yaml} \
   controller/config/crd/*.yaml >controller.sha256)
