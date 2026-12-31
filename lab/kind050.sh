@@ -58,20 +58,34 @@ commit = composition.catalog(cfg)
 source = D / "catalog-source"
 command("git", "-C", str(source), "diff", "--exit-code", commit, "--", "catalog")
 (D / "template.json").write_bytes((source / "catalog/single/1.0.0/template.yaml").read_bytes())
-command("docker", "cp", str(D / "catalog-source/catalog"), composition.NODE + ":" + composition.ROOT)
-# docker cp preserves the private umask and assigns root. Give only the
-# pinned controller's group read access to the non-secret template copy.
-if os.environ["SCENARIO"] != "preview":
-    mounted = composition.ROOT + "/catalog"
+# Mount the verified package before starting the controller that will consume it.
+# Keep the original preview-only setup and private workspace modes unchanged.
+if os.environ["SCENARIO"] == "preview":
+    command("docker", "cp", str(source / "catalog"), composition.NODE + ":" + composition.ROOT)
+else:
+    stage = composition.ROOT + "-ready"
+    mounted = stage + "/catalog"
     user = command("docker", "image", "inspect", "parity-controller:" + os.environ["LAB"],
                    "--format", "{{.Config.User}}").stdout.strip()
     assert user == "10001:10001"
-    command("docker", "exec", composition.NODE, "chgrp", "-R", "10001", mounted)
-    command("docker", "exec", composition.NODE, "chmod", "-R", "g=rX", mounted)
+    def node(*args):
+        command("docker", "exec", composition.NODE, *args)
+    node("mkdir", "-m", "0755", stage)
+    command("docker", "cp", str(source / "catalog"), composition.NODE + ":" + stage)
+    node("chown", "-R", user, mounted)
+    node("chmod", "-R", "u=rX,go=", mounted)
     digest = command("docker", "exec", "--user", user, composition.NODE, "sha256sum",
                      mounted + "/single/1.0.0/template.yaml").stdout.split()[0]
     assert digest == hashlib.sha256((D / "template.json").read_bytes()).hexdigest()
-    print("CATALOG verified controller access", digest)
+    catalog = cfg["composition"]
+    assert catalog["sources"][0]["entries"][0]["digest"] == "sha256:" + digest
+    catalog["volumes"][0]["hostPath"]["path"] = stage
+    live.install(cfg)
+    deployment = get("deployment", "candidate")["spec"]["template"]["spec"]
+    volume, = [v for v in deployment["volumes"] if v["name"] == "catalog"]
+    mount, = [v for v in deployment["containers"][0]["volumeMounts"] if v["name"] == "catalog"]
+    assert volume["hostPath"]["path"] == stage and mount["readOnly"] and mount["mountPath"] == "/catalog/lab"
+    print("CATALOG verified mounted template", digest)
 composition.generate("service", "single")
 (D / "commit").write_text(commit)
 (D / "preview.json").write_text(cli("composition", "preview", "-f", str(D / "request.json"),

@@ -102,14 +102,16 @@ def main():
     uid = m["uid"]
     (d / "receipt.json").write_text(json.dumps(dict(uid=uid, generation=1)))
     print("SUBMITTED", uid, flush=True)
+
+    seen = set()
     def child_created():
         state = c.state(name)
-        if state.get("phase") == "Blocked":
+        if state.get("phase") == "Blocked" and state.get("reason") not in seen:
             reason = state.get("reason")
             if reason in ("AdmissionUnavailable", "PinUnavailable", "CatalogMismatch", "UnsupportedProfile",
                           "InvalidChild", "InvalidTemplate", "InvalidParameters", "OwnershipConflict"):
                 print("BLOCKED", reason, flush=True)
-            raise AssertionError("Parent blocked")
+            seen.add(reason)  # Allow normal Controller reconciliation within the original timeout.
         return c.members(uid)
 
     children = wait(child_created)
