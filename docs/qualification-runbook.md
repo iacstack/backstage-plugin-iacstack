@@ -2,6 +2,8 @@
 
 [v0.2.0](https://github.com/iacstack/backstage-plugin-iacstack/releases/tag/v0.2.0) is published and requires controller v0.6.0 only. [Historical qualification](release-0.2.0.md) distinguishes 107 Node tests, browser/Kind evidence and limitations. The next release follows [CI/CD](ci-cd.md), using one staged official candidate; this document does not authorize a release.
 
+For the **Backstage 0.5.0 candidate**, read the [observed results and gaps](release-0.5.0.md#evidence-and-gaps). Keep historical Controller checks separate. Before rehearsing an upgrade, [test restore and stop all old writers](requests.md#host-migration).
+
 ## Layered checks
 
 | Scope | Entry point | Gate |

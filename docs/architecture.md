@@ -2,6 +2,10 @@
 
 ## 0.5 development boundary
 
+A tracked confirmation registers the order before dispatch. For [repository integrations](scm.md) the winning client can start one protected task. For an [authorized workflow](scaffolder-flows.md) the backend dispatches on behalf of the user. The platform owns the destination, template, policy and credentials. [ADR 0030](adr/0030-authorized-scaffolder-flows.md) allows a workflow declaration for creation only. It preserves the independent checks for existing repository proofs.
+
+[My Requests](requests.md) separates the durable receipt from live observations. A validated link is optional. Review belongs to a particular Git head. Merge and synchronization are independent signals. The Controller may report progress through a separately verified admission and live object even if both signals are absent. The portal cannot grant plan authority from a Git review or infer execution from a task.
+
 A named user retains one Kubernetes subject per scope. When a scope uses
 `groups`, each subject needs a `groupGrants` entry with the current Catalog
 UID and a permitted action list. Intersect the selected rule with the user's
@@ -27,7 +31,8 @@ IaC Stack for Backstage is an opt-in client of existing Kubernetes contracts and
 flowchart LR
   U[Users] --> F[Native Backstage page and Catalog]
   F --> B[Backend permission broker]
-  F --> S[Trusted Scaffolder]
+  F -->|Authorized client dispatch| S[Trusted Scaffolder]
+  B -->|Authorized workflow dispatch| S
   S --> G[Git proposal and independent review]
   G --> CD[GitOps sync]
   CD --> K[Kubernetes API and RBAC]

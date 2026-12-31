@@ -1,6 +1,69 @@
 # IaC Stack no Backstage
 
+[English](../README.md) · [Jornada da squad](#pedir-e-acompanhar) · [Configuração da plataforma](#configurar-o-destino) · [Atualização e recuperação](#preparar-a-atualização-do-host)
+
 ## v0.5.0 em desenvolvimento
+
+O IaC Stack permite pedir infraestrutura a partir de um catálogo aprovado e acompanhar cada recurso no Backstage. A plataforma configura os destinos. O Controller executa o trabalho. **A 0.5.0 ainda não foi lançada.** O host oficial continua bloqueado pela compatibilidade e segurança do Router, sem dispensa.
+
+### O que muda desde a 0.4
+
+A 0.4 já oferecia **Minhas solicitações**, recibos e histórico por grupo. Na 0.5, a confirmação de um pedido rastreado registra o ID e reserva nomes e caminhos antes de enviar a tarefa. O acesso ao pedido independe da visão da frota. O portal usa as rotas do host e mostra separadamente o recibo, a revisão Git e as observações de cada recurso. Os fluxos antigos acompanhados apenas por tarefa mantêm esse limite.
+
+### Pedir e acompanhar
+
+1. Entre em **IaC Stack**. Com acesso ao histórico, você pode começar em **Minhas solicitações**. Abra **Catálogo de infraestrutura**, selecione a oferta ou o Golden Path, confira a versão, o responsável e o destino e preencha o formulário.
+2. Clique em **Revisar arquivos**. Confira os nomes, os caminhos e cada YAML. Para Git, escolha **Enviar para revisão**, confira o destino na caixa de diálogo e clique uma vez em **Confirmar envio**. Se precisar corrigir algo, cancele e refaça a prévia.
+3. Guarde o ID e abra **Minhas solicitações**. Consulte seu histórico ou o de um grupo autorizado. Abra o pedido para ver os horários, o **Histórico de entrega** e cada recurso. **Atualizar** consulta o andamento sem reenviar a solicitação.
+
+| O que aparece | Como interpretar e agir |
+| --- | --- |
+| Registro ou tarefa na fila | O pedido já tem ID. Em caso de demora, procure esse ID e peça à plataforma que confira a fila. |
+| **PR criado** ou **MR criado** | Leia a origem e o horário. **Verificado pela integração do repositório** indica conferência independente. **Informado pelo fluxo autorizado** registra a declaração do template. Use **Ver PR** ou **Ver MR** se houver um link validado. |
+| **Tarefa concluída** sem confirmação, falha ou resultado incerto | Peça à plataforma que confira a tarefa original e o destino. Não reenvie. Só refaça a prévia se houver confirmação de recusa antes do envio. |
+| Sem informação de merge ou sincronização | Siga a revisão e a entrega da organização. Esses sinais são opcionais no portal. O Controller pode mostrar progresso por outra evidência que vincule o pedido a cada objeto admitido. |
+| Plano pendente | Peça a um revisor independente que confira a tentativa, o plano, a validade e a evidência em **Revisões**. Aprovar o PR ou MR não aprova o plano. |
+
+O link da tarefa do fluxo exige que o autor ainda possa ler a tarefa correspondente. O recibo continua acessível a quem pode ler o pedido. A tela ativa costuma atualizar a cada 12 segundos, aumenta o intervalo após falhas e pausa quando está oculta ou o resultado é final. Uma observação com cinco minutos fica desatualizada.
+
+### Configurar o destino
+
+Escolha **um modo por destino Git rastreado**. A squad usa o mesmo formulário. Se houver falha, o plugin mantém a rota escolhida. As credenciais permanecem no backend.
+
+| Modo | Exemplo no catálogo | Responsabilidade da plataforma |
+| --- | --- | --- |
+| Integração do repositório | `web-github` com `provider: github` abre PR. `mobile-gitlab` com `provider: gitlab` abre MR. | Instalar os [módulos opcionais](scm.md#migrating-a-host-to-050), proteger o [template padrão](../examples/golden.yaml) e manter leitura independente do destino. Preservar os leitores dos contratos `registered` existentes. |
+| Template próprio autorizado | `payments` usa `delivery: git` e `publishing.contract: scaffolder-flow/v1`, sem `provider`. | Fixar o template e controlar a execução no host. Pode ser GitHub, GitLab ou outro fluxo compatível. O exemplo de Gitea usa a ação da organização, sem adaptador de Gitea no IaC Stack. |
+
+1. Em uma cópia isolada do [catálogo central](../examples/central-catalog.yaml), substitua `destinations` de `platform` pelos destinos do [exemplo de configuração](../examples/authorized-flow.yaml). Preserve uma fonte verificada, os módulos e versões aprovados. O registro do exemplo começa vazio.
+2. Para esse ensaio, substitua `grants` pela regra abaixo. Ajuste o usuário, a versão e os destinos permitidos. Conceda `iacstack.consume` e `iacstack.requests.readOwn` na política do host. Para histórico compartilhado, configure também `iacstack.requests.readGroup`, UID imutável e vínculo atual com o grupo.
+
+```yaml
+grants:
+  - id: checkout
+    subject: user:default/ana
+    mode: consume
+    catalogVersions: [Offering/queue/v1]
+    destinations: [web-github, mobile-gitlab, payments]
+    history: { own: true, group: false }
+```
+
+3. Para o template próprio, coloque `flowPolicies` em [`iacstack.requests`](requests.md#host-migration), ao lado de `tenant`. A política de exemplo está vencida e o digest é ilustrativo. A prévia rastreada deve ser recusada. Verifique o [digest do spec resolvido](scaffolder-flows.md#binding-an-existing-workflow), a revisão, o destino e a validade. O host precisa impedir troca do código e do destino, invocação direta e repetição, além de autorizar a escrita no momento da execução. Marcar os campos como verdadeiros não instala esses controles.
+4. Em uma configuração válida de `payments`, um recurso `queue` gera o caminho `infra/lab/payments/queue.yaml`. O template recebe o ID em `ticket`, o repositório em `project`, a branch em `target`, o serviço em `service` e os arquivos em `changes`. Com `dispatchOwner: server`, o backend envia a tarefa. O cliente apenas acompanha o ID, inclusive se a primeira resposta for HTTP 200.
+
+Com as dependências locais instaladas, use a [verificação de configuração sem acesso externo](scaffolder-flows.md#validate-the-overlay-offline). O comando lê o arquivo de ensaio, confere os campos e a política e não dispara uma tarefa.
+
+No [exemplo de recibo](scaffolder-flows.md#check-a-workflow-receipt), a saída autenticada da tarefa correspondente precisa declarar `{"pullRequest":{"created":true}}`. O booleano confirma o relato de criação. Um log, uma URL, um número ou o texto `"true"` não bastam. O link opcional precisa usar HTTPS, o host e caminho previstos e um número válido e coerente. Um link inválido é omitido sem apagar o recibo. A declaração não prova o conteúdo remoto.
+
+Para acompanhar a execução, a plataforma precisa atribuir os arquivos ao objeto admitido e conferir identidade, UID, geração, conteúdo e permissões atuais de leitura. Veja o [contrato de observação independente](scaffolder-flows.md#independent-observations). O acesso ao catálogo por si só não concede acesso ao cluster.
+
+### Limites da validação
+
+- O Scaffolder real executou fluxos com SCM simulados. Os bancos SQLite e PostgreSQL eram locais. Faltam provas no host oficial, com SCM e CD reais, revisão humana e Kind atualizado.
+- Os seis caminhos diretos observados em revisões anteriores não validam esta candidata. Os 12 caminhos remotos seguem sem comprovação.
+- O ensaio de Composition com Controller 0.9 foi parcial, em envtest separado. O [perfil de laboratório](controller-profiles.md#isolated-linux-lab) usa histórico de execução desativado e conserva os recibos de entrega. Não há suporte geral à 0.9 nem conversão automática de Golden Paths. A opção **Criar intenção** indica entrega direta. Ela fica restrita a destinos exclusivos aprovados e pode iniciar reconciliação imediatamente.
+
+Consulte as [notas da candidata](release-0.5.0.md) e os [limites do Router](backstage-050.md#dependency-and-acceptance-limits).
 
 ### Experimentar localmente
 
@@ -16,26 +79,18 @@ UX_LAB=1 CAPTURE=/tmp/iacstack-ux CHROME=/usr/bin/chromium node --import tsx dem
 
 Os testes usam dados locais. O último abre o aplicativo Backstage na rota `/iacstack`, salva capturas e encerra o servidor. Esse ensaio não demonstra login, publicação Git, admissão ou execução em cluster reais.
 
-### Pedir e acompanhar
-
-1. Quem tem permissão de consumo e histórico entra em **Minhas solicitações**. Abra o catálogo, escolha um único grupo e destino, preencha os parâmetros e confira a versão, o responsável, os arquivos e o modo de entrega. A entrega direta pode iniciar reconciliação imediatamente.
-2. Confirme uma vez e guarde o link. Se a resposta demorar, abra o pedido e atualize a leitura. Peça à plataforma que confira a fila antes de qualquer reenvio. Outros membros autorizados podem ler o pedido sem acesso à tarefa do autor.
-3. Em Git, acompanhe revisão, merge e sincronização. Na entrega direta, confira a admissão de cada recurso. A tela consulta pedidos ativos a cada 12 segundos em condições normais. Ela aumenta o intervalo após falhas e pausa quando está oculta ou o resultado é final. Uma observação com cinco minutos fica desatualizada. Atualizar uma etapa só repete a leitura.
-4. Encaminhe o plano pendente a um revisor independente em **Revisão de mudanças**. Cada plano tem sua própria evidência, prazo e decisão. A aceitação da decisão ainda pode aguardar entrega. Verifique todas as etapas no Controller.
-5. No Studio, confira a saída do produtor, a entrada do consumidor e a dependência direta. Preserve a versão publicada, compare a nova versão nativa, simule os parâmetros da squad e peça revisão do Git. A migração para o catálogo do Controller 0.9 permanece indisponível.
-
-No [laboratório de Composition](controller-profiles.md#isolated-linux-lab), **Intenção aceita** confirma a entrega do pai. A execução depende da confirmação do Controller e de cada filho. Se o acesso for negado, peça à equipe de plataforma para conferir seu escopo. Em caso de conflito ou dado desatualizado, atualize a consulta e peça à equipe para conferir a identidade e a geração do recurso. Se a leitura estiver indisponível, atualize ou consulte a equipe. Guarde o ID e não reenvie. O histórico de entrega permanece separado das tentativas do Controller, mesmo quando elas expiraram ou o acesso está restrito ou desativado.
-
 ### Preparar a atualização do host
 
-Use apenas o par com digests conferidos de uma compilação autorizada. Na raiz do Backstage, siga os [comandos para a 0.5.0](backstage-050.md#host-upgrade-rehearsal). Ao ajustar o caminho de cada arquivo, mantenha o nome completo do pacote antes de `@file:`, tanto no app quanto no backend. Para a versão publicada, use os [arquivos da 0.4.0](install.md#install-the-github-archives). A versão 0.5.0 ainda não foi lançada.
+**0.4 → 0.5 exige parada coordenada.** Mesmo com migrações desabilitadas, processos antigos conseguem abrir o banco novo. O bloqueio de migração e a configuração de escrita do novo backend não isolam os processos antigos.
 
-- Instale os [peers do provedor escolhido](scm.md) e registre uma vez a interface, o backend e o módulo do Scaffolder. Se usar a fábrica da organização, siga o exemplo de registro do host. Separe o leitor das credenciais de escrita.
-- Congele envios e esvazie a fila. Teste o backup e a restauração. Aplique as [migrações 001 e 002](requests.md) com escrita e manutenção desligadas. Mantenha um tenant estável. Confira o UID de cada grupo, o vínculo de membro e o teto de ações do usuário em cada [escopo](../examples/app-config.yaml). Os direitos de grupo não se somam.
-- Preserve Git como padrão. Use o [template protegido](../examples/golden.yaml). Restrinja o [modo direto](../examples/intent.yaml) a destinos exclusivos aprovados. Valide o [perfil exato](controller-profiles.md), os controles de admissão e a identidade de cada usuário. Apenas o [laboratório local temporário](controller-profiles.md#isolated-linux-lab) aceita a candidata 81e31b0 do Controller 0.9. O catálogo envia um único IaCStackComposition. Minhas solicitações verifica UID, geração, revisão e vínculo das filhas antes de exibir o estado atual e o impacto V2 autorizados. O Request Journal registra a entrega do pedido. O perfil I6 exige `history: "disabled"` e não consulta `executionHistory`. Consulte o [preparo em Linux](lab.md#controller-i6-preparation). O modo normal permanece desabilitado para 0.9. Não há suporte oficial nem dispensa para o host.
-- Se for necessário reverter, interrompa os envios e reconcilie pedidos em aberto e gravações posteriores ao backup. Preserve o histórico e o acesso de leitura. Restaure o par, os templates e as configurações compatíveis. Não reaplique pedidos nem apague recursos para compensar uma falha.
+1. **Teste a recuperação.** Registre o tenant, as versões, os templates, as configurações, os leitores e os IDs de pedidos em andamento. Faça um backup consistente. Restaure em banco isolado sem envio de tarefas nem acesso externo. Compare as migrações, as contagens, os recibos e o histórico de pedidos conhecidos. Se a restauração falhar, interrompa o ensaio.
+2. **Interrompa as escritas.** Bloqueie envios e confirmações, drene a fila e identifique cada tarefa em andamento. Pare **todos** os processos antigos capazes de escrever, inclusive réplicas, workers do Scaffolder, rotinas agendadas e tarefas avulsas. Impeça reinícios e confira que nenhum possa se reconectar. Faça o backup final nesse ponto e valide sua restauração antes de migrar.
+3. **Migre com o acesso fechado.** Preserve o tenant e o banco persistente. Use o [par de pacotes conferidos](backstage-050.md#host-upgrade-rehearsal), o módulo e os templates correspondentes. Com `writesEnabled: false` e `maintenance.enabled: false`, inicie uma única instância controlada da 0.5 com migrações habilitadas. Confira `001_request_receipts`, `002_order_dispatch` e `003_flow_receipts` em `iacstack_migrations`.
+4. **Confira antes de reabrir.** Compare os IDs, donos, recursos, reservas e recibos em **Minhas solicitações** com o inventário. Verifique as tarefas originais e as evidências do repositório e do cluster. Confira o acesso de grupos e a revogação de membros. Não reenvie pedidos para recuperar respostas. Mantenha o acesso fechado em caso de dúvida. Só reative envios e manutenção após aceite do ambiente, com todas as réplicas atualizadas. Novos pedidos exigem novas prévias.
 
-A instalação continua bloqueada até resolver os peers do React Router em um host compatível e corrigido. Consulte os [alertas de dependências](backstage-050.md#dependency-and-acceptance-limits). O resultado da auditoria local não autoriza exceções no host.
+**Limites da reversão.** Pare as escritas e preserve o banco atualizado. Para suspender novos envios do fluxo, retire a política e mantenha destino, histórico e leitor compatível. Não existe migração reversa no local. Uma volta à 0.4 exige restaurar o banco anterior verificado, os pacotes, o módulo, os templates e as configurações correspondentes, após reconciliar todos os efeitos posteriores ao backup. Nunca aponte processos da 0.4 para o banco atualizado. A restauração pode ocultar recibos novos e não desfaz efeitos no Git ou no cluster. Em caso de incerteza, mantenha a parada e recupere com a versão compatível. Não apague recursos nem repita pedidos.
+
+[Procedimento técnico](requests.md#host-migration) · [Permissões](requests.md#access-and-retention) · [Recuperação](requests.md#rollback-limits)
 
 ### Navegação e compatibilidade da 0.5.0
 
@@ -47,7 +102,7 @@ Em cada versão candidata, verifique primeiro o host limpo fora deste checkout e
 
 ## v0.4.0
 
-Acompanhe a entrega e a aprovação de cada etapa em Minhas solicitações. Consulte as [notas da versão](release-0.4.0.md), a [instalação](install.md) e a [migração do histórico](requests.md).
+Acompanhe a entrega e a aprovação de cada etapa em Minhas solicitações. Consulte as [notas da versão](release-0.4.0.md), a [instalação](install.md) e a [migração do histórico da 0.4](https://github.com/iacstack/backstage-plugin-iacstack/blob/v0.4.0/docs/requests.md).
 
 ## Idioma e opções da oferta na v0.3.0
 
@@ -98,6 +153,8 @@ Consulte as [capturas e os limites dos testes locais](development-0.2.5.md). A h
 
 ## Instalar e autorizar
 
+Para a candidata 0.5.0, siga a [parada coordenada e a recuperação](#preparar-a-atualização-do-host). Os comandos abaixo são de desenvolvimento local.
+
 Use o Backstage com os sistemas novos de frontend e backend. Com Node 24.15 ou superior na linha 24, siga a [instalação completa](install.md). No checkout revisado, execute os comandos abaixo.
 
 ```sh
@@ -108,7 +165,7 @@ npm test
 npm pack --workspaces
 ```
 
-Instale os dois arquivos locais nos pacotes app e backend do host. Registre a página uma vez e os módulos do backend e do Scaffolder. Em um upgrade, mantenha os pacotes e a configuração anteriores para rollback. Confirme a compatibilidade do controller, da imagem, dos CRDs e dos runners antes de liberar as ações. Deixe o overlay com tokens individuais de curta duração e autoridades certificadoras exclusivamente no servidor.
+Para uma versão já aprovada, use o par de arquivos verificados nos pacotes app e backend do host. Registre a página uma vez e os módulos do backend e do Scaffolder. Em um upgrade, mantenha os pacotes e a configuração anteriores para rollback. Confirme a compatibilidade do controller, da imagem, dos CRDs e dos runners antes de liberar as ações. Deixe o overlay com tokens individuais de curta duração e autoridades certificadoras exclusivamente no servidor.
 
 Use login verificável, política de permissões e [RBAC mínimo](install.md#authorization). O servidor confirma a identidade efetiva com SelfSubjectReview e a autorização com SelfSubjectAccessReview. A ausência de credencial ou a troca de identidade impede a operação. Separe projetista, solicitante, operador e revisor. Correlacione ator, UID e `X-Request-Id` no auditor do host. Evite registrar corpos, credenciais, planos ou valores de entrada. Exija que o runner higienize todo conteúdo antes da publicação.
 
@@ -130,7 +187,7 @@ Foi aberta e fechada [uma proposta de teste no GitHub](https://github.com/iacsta
 
 Instale o par local no mesmo host com o [template revisado](../examples/golden.yaml). Para pedidos por escopo, atualize também [Instância](../examples/instance.yaml) e [Ambiente](../examples/environment.yaml) após instalar o módulo correspondente. Use Acompanhar proposta nos três templates. Configure login, grupos verificados e banco persistente do Scaffolder. Mantenha as credenciais no backend. Separe autoria, consumo e revisão. Confira o [guia de instalação e migração](design/backstage-0.4.0.md) antes de habilitar atualização pelo GitHub. Compare os acessos de cada equipe e os arquivos gerados antes de trocar a política.
 
-No Studio, confirme cada ligação entre saída pública e entrada compatível. No Catálogo, selecione o destino, preencha os campos liberados e confira o YAML. Depois de confirmar, acompanhe a tarefa e reabra o estado da proposta. A integração no Git não confirma sincronização ou execução. Se faltar evidência, confira o repositório e a tarefa antes de repetir. Após reiniciar o host, verifique a retenção da tarefa e teste a remoção de acesso do grupo.
+No Studio, confirme cada ligação entre saída pública e entrada compatível. No Catálogo, selecione o destino, preencha os campos liberados e confira o YAML. Depois de confirmar, acompanhe a tarefa e reabra o estado da proposta. A integração no Git não confirma sincronização ou execução. Se faltar evidência, confira o repositório e a tarefa sem repetir o envio. Após reiniciar o host, verifique a retenção da tarefa e teste a remoção de acesso do grupo.
 
 Escolha inglês ou português e o tema local Light, Dark, Blue ou Red. O nome padrão é Capacidades. O administrador pode ajustar singular e plural sem alterar identificadores. A 0.8.5 é a referência nativa. A 0.8.7 ainda exige validação real.
 
@@ -138,6 +195,6 @@ Escolha inglês ou português e o tema local Light, Dark, Blue ou Red. O nome pa
 
 No catálogo central habilitado, confira grupo, destino, modo e nomes antes de confirmar. Abra **Minhas solicitações** ou volte pelo menu depois de sair do formulário. Por padrão você vê os pedidos pessoais. Selecione uma squad autorizada para consultar os compartilhados. Filtre por datas UTC, destino, item, modo ou situação da entrega. Atualize o detalhe para consultar o Controller. O recibo não confirma execução.
 
-No Git, criação da proposta, revisão, integração e sincronização são etapas independentes. No laboratório direto autorizado, a intenção pode iniciar imediatamente após a admissão. A aprovação do plano continua na área **Revisões**, com outra pessoa e a tentativa atual. Se a entrega ficar parcial ou incerta, preserve os filhos aceitos e procure a plataforma antes de reenviar.
+No Git, criação da proposta, revisão, integração e sincronização são etapas independentes. No laboratório direto autorizado, a intenção pode iniciar imediatamente após a admissão. A aprovação do plano continua na área **Revisões**, com outra pessoa e a tentativa atual. Se a entrega ficar parcial ou incerta, preserve os filhos aceitos e procure a plataforma sem reenviar.
 
-O [guia de configuração e reversão](requests.md) descreve a instalação com banco persistente, identidade individual, UID do grupo, permissões separadas e templates protegidos. Mantenha o Git por padrão. A opção direta exige destino novo e exclusivo, admissão restrita, origem aprovada e perfil 0.8.5 verificado. Para interromper envios, desative writesEnabled e preserve recibos e backups. Reconcilie pendências antes de restaurar a configuração anterior. O [perfil experimental 0.8.7 r3](design/backstage-0.4.0.md#int-087--isolated-r3-qualification) exige os sete CRDs fixados, descoberta alpha e beta nas operações de cluster e validação independente. As escritas continuam em alpha com workflowRef. Não há homologação real.
+O [guia de configuração e reversão da 0.4](https://github.com/iacstack/backstage-plugin-iacstack/blob/v0.4.0/docs/requests.md) descreve a instalação com banco persistente, identidade individual, UID do grupo, permissões separadas e templates protegidos. Mantenha o Git por padrão. A opção direta exige destino novo e exclusivo, admissão restrita, origem aprovada e perfil 0.8.5 verificado. Para interromper envios, desative writesEnabled e preserve recibos e backups. Reconcilie pendências antes de restaurar a configuração anterior. O [perfil experimental 0.8.7 r3](design/backstage-0.4.0.md#int-087--isolated-r3-qualification) exige os sete CRDs fixados, descoberta alpha e beta nas operações de cluster e validação independente. As escritas continuam em alpha com workflowRef. Não há homologação real.

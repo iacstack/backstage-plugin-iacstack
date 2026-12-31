@@ -19,6 +19,8 @@ The GitHub and GitLab bindings use optional, pinned peers. Audited with `@backst
 
 ## Migrating a host to 0.5.0
 
+[Choose one route per tracked Git destination](scaffolder-flows.md#configure-the-catalog). The install table and repository checks below apply to the integration route. An authorized template uses its own host actions. It can also target GitHub or GitLab. Keep any peers and readers required for sources or older proofs. Past live provider checks in the matrix are historical. See the [current validation limits](release-0.5.0.md#evidence-and-gaps).
+
 Keep the existing two archives and the default backend and `./scaffolder` entry points for GitHub and GitLab. Install the applicable peers alongside the backend package wherever those bindings are used. The preloaded catalog and direct delivery path can load both entry points without these peers.
 
 | Binding | Exact peers |
@@ -26,7 +28,7 @@ Keep the existing two archives and the default backend and `./scaffolder` entry 
 | GitHub | `@backstage/plugin-scaffolder-backend-module-github@0.10.5`, `octokit@3.2.2`, `octokit-plugin-create-pull-request@6.0.1` |
 | GitLab | `@backstage/plugin-scaffolder-backend-module-gitlab@0.12.5`, `@gitbeaker/rest@43.8.0` |
 
-Freeze submissions and drain running tasks before upgrading. Compare installed versions with the table, run a read-only preview for each source and destination, and check the broker's read access independently. Missing peers fail binding resolution with `MissingProviderPeer`. Keep the approved host, owner, repository and protected branch unchanged. An omitted host and provider on a legacy scope still select GitHub.com. Set `iacstack.readAccess.integrations` to a separate read-only integration for the broker. Limit write credentials to the Scaffolder backend. Deploy the paired modules together and regenerate previews before resuming submissions.
+Complete the [coordinated stop of every old writer](requests.md#host-migration) before migration. Compare installed versions with the table, check source reads and rehearse each tracked preview in isolation with ticket issuance enabled, and check the broker's read access independently. Missing peers fail binding resolution with `MissingProviderPeer`. Keep the approved host, owner, repository and protected branch unchanged. An omitted host and provider on a legacy scope still select GitHub.com. Set `iacstack.readAccess.integrations` to a separate read-only integration for the broker. Limit write credentials to the Scaffolder backend. Deploy the paired modules together and regenerate previews before resuming submissions.
 
 Older bounded proofs retain the legacy reader. A versioned proof binds the provider configuration, repository, target branch, root and destination by fingerprint. Keep the original mapping and reader for historical receipts when disabling a writer. A changed mapping makes evidence unavailable. Do not reuse IDs or redirect historical receipts during rollback.
 

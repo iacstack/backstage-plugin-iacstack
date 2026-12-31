@@ -1,6 +1,6 @@
 # Backstage 0.5.0 development guide
 
-[Português (BR)](pt-BR.md) · [Request journal](requests.md) · [Provider matrix](scm.md) · [Controller versions](controller-profiles.md)
+[Português (BR)](pt-BR.md) · [Changes since 0.4 and validation limits](release-0.5.0.md) · [Request journal](requests.md) · [Provider matrix](scm.md) · [Controller versions](controller-profiles.md)
 
 This branch is under development. Keep writes and maintenance disabled until the host, authorization policy and recovery procedure have been checked. The [0.4.0 download instructions](install.md) apply to the published version only.
 
@@ -20,12 +20,30 @@ The first two browser checks use the compiled plugin with local fixtures. The fi
 
 ## Request and track
 
-1. A consumer with a tracked grant lands in **My Requests**. Open **Infrastructure Catalog** and select one catalog, owner and destination. Review the version and parameters. Check all proposed files and the delivery mode. Direct creation may start reconciliation immediately.
-2. Confirm once. Registration is the first durable fact. If the response is delayed, keep the link and refresh the request. Ask the platform team to inspect the task before any new submission. A group reader may see the order without seeing the initiator's task.
-3. For Git, follow the review, merge and independent sync. For direct delivery, look for each admission receipt. Wait for Controller evidence for each child. Use **Refresh** for one child or the request. A visible active view polls every 12 seconds under normal conditions. It backs off on errors and pauses when hidden or terminal. At five minutes an observation is stale.
-4. For a pending plan ask an independent reviewer to open **Change Review**. Filter by available verified attributes. Select the exact plan, check expiry, evidence and required fields and decide separately for each resource. A recorded decision may still await delivery. Never infer a successful operation from an accepted decision or from another child's result.
+1. Open **IaC Stack**. With a tracked grant you can start in **My Requests**. Open **Infrastructure Catalog**, select the offering or Golden Path and check the version, owner and destination. Fill in the form.
+2. Select **Preview files**. Compare every generated name, path and YAML with the intended change. For Git, choose **Submit for review**. Check the destination and owner in the dialog and select **Confirm submission** once. Cancel and preview again to correct a value. An approved **Create intent** destination is a separate, exclusive lab path where reconciliation can start immediately.
+3. Keep the request ID and open **My Requests**. Start with personal history or choose a group you can read. Open the request for its receipt, delivery history and each resource. **Refresh** updates the view without another submission. The active view normally polls every 12 seconds, backs off on errors and pauses when hidden or terminal. Observations become stale after five minutes.
+
+| What you see | What to do |
+| --- | --- |
+| Registered, queued or a delayed response | Look up the existing ID. If uncertain, have the platform team inspect its task and queue. Never resend to recover a link. |
+| **PR created** or **MR created** | Read the source and timestamp. **Verified by the repository integration** records independent verification. **Reported by the authorized workflow** records its explicit declaration. Use **View PR** or **View MR** when present. A missing or unsafe link leaves the receipt intact. |
+| **Task completed** without creation confirmation, failure or unknown effect | Ask the platform team to reconcile the original task with the destination. A log, URL or successful task alone is insufficient. Only a confirmed refusal *before dispatch* allows a new preview. |
+| Missing review, merge or sync | Follow the organization's review and delivery process. The portal can lack those signals. Independently correlated Controller status may still appear. Check every resource and the time of its last observation. |
+| Pending plan | Ask an independent reviewer to open **Change Review**, verify the current attempt, plan, evidence and expiry and decide per resource. Git approval cannot authorize a plan. |
+
+The task link is separate from the review link. For a host workflow, the initiator must still be able to read the matching task at that moment. Other authorized readers can see a stored receipt without access to the task.
+
+## Platform checklist
+
+1. Check [host compatibility](#host-navigation-and-compatibility) first. Use a matching app and backend, register the plugin and Scaffolder module once, protect Auth, Catalog, Scaffolder and Permission, and set up a [persistent journal](requests.md#host-migration). Keep submissions and maintenance disabled during setup.
+2. Pin a reviewed [catalog source](central-catalog.md) and module versions. Grant a tracked consumer only the allowed versions and destinations, `iacstack.consume` and `iacstack.requests.readOwn`. Group history needs its own permission, Group UID and current membership. Keep credentials in the backend.
+3. Choose **one Git mode per destination** in the [three-destination example](scaffolder-flows.md#configure-the-catalog). Use the [optional GitHub or GitLab modules](scm.md#migrating-a-host-to-050) for repository verification, or [bind an authorized template](scaffolder-flows.md#binding-an-existing-workflow) for a workflow receipt. A failed route never switches to the other. Keep historical readers and delivery identities intact.
+4. Check the expected files, authorization and recovery with a separate reviewer in an approved isolated environment. For live status, map the request to each admitted object and grant scoped reads according to [the observation contract](scaffolder-flows.md#independent-observations). A catalog grant alone cannot read Kubernetes.
 
 ## Host upgrade rehearsal
+
+For **0.4 → 0.5**, start with the [backup, shutdown and recovery procedure](requests.md#host-migration). Drain and stop every old process capable of writing before the first new backend opens the journal. Disabling migrations still allows older processes to open the upgraded database.
 
 Use only a matched pair from a separately authorized build. Verify its checksums and the host peer graph **before** installation. Run the commands from the Backstage root with the verified files in `/tmp/plugins`. Yarn requires each local archive to be identified by its package name. Do not fetch a 0.5.0 release from these instructions.
 
@@ -35,12 +53,12 @@ yarn --cwd packages/app add @iacstack/backstage-plugin-iacstack@file:/tmp/plugin
 yarn --cwd packages/backend add @iacstack/backstage-plugin-iacstack-backend@file:/tmp/plugins/iacstack-backstage-plugin-iacstack-backend-0.5.0.tgz
 ```
 
-- Install [only the peers required by the chosen Git binding](scm.md). Register the frontend, backend and Scaffolder module once each as in [installation](install.md). For a custom binding use the factories in [the registration guide](scm.md#registering-an-organization-action) instead of the default backend registrations.
-- Freeze writes and drain the old queue. Back up the database and test restore. Follow the [002 migration and retention settings](requests.md#host-migration). Check every group UID and current membership against [the individual user grant](architecture.md). Rehearse role separation with two users, a revoked group and a user with overlapping memberships.
-- Install only reviewed [golden](../examples/golden.yaml) and, for approved exclusive evaluation, [intent](../examples/intent.yaml) templates. Verify broker read access, Scaffolder delegation and plan review with separate identities. Keep remote integration and Kubernetes credentials out of the browser.
+- Install [only the peers required by the chosen Git binding](scm.md). Register the frontend, backend and Scaffolder module once each as in [installation](install.md). For a `registered` v1 binding use the factories in [the registration guide](scm.md#registering-an-organization-action) instead of the default backend registrations.
+- With old writers fenced off, verify migrations 001 through 003 and the retention settings. Check every group UID and current membership against [the individual user grant](architecture.md). Rehearse role separation with two users, a revoked group and a user with overlapping memberships.
+- Use the protected [golden template](../examples/golden.yaml) for recipes, the pinned host template for an authorized workflow and the [intent template](../examples/intent.yaml) only for approved exclusive evaluation. Verify broker read access, Scaffolder delegation and plan review with separate identities. Keep remote integration and Kubernetes credentials out of the browser.
 - Check [the exact Controller build and engine](controller-profiles.md) per destination. Legacy Golden Paths on 0.8.5 and 0.8.7 render ordinary stacks. Only a [separate, time-limited loopback lab](controller-profiles.md#isolated-linux-lab) can use Controller 81e31b0 for the catalog, Composition and impact V2. The [I6 profile](lab.md#controller-i6-preparation) requires disabled execution history. Delivery receipts stay in the Request Journal. Leave this capability disabled in normal installations.
 - In Studio, inspect producer output and consumer input types and establish a direct dependency. Keep the published version immutable. Create and compare a new native version, simulate the squad inputs and submit it for independent review. Never rewrite existing consumers.
-- If rollout fails, stop new submissions, retain the journal and confirm open tasks with the platform team. Restore the matched host pair, module, templates and settings only after reconciling the backup window. Preserve a compatible reader for active requests. Never compensate by deleting resources or resending an order.
+- Reconcile pending requests before reopening. If checks fail, [keep writes closed and recover safely](requests.md#rollback-limits).
 
 ## Host navigation and compatibility
 
