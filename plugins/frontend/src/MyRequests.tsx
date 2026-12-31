@@ -140,7 +140,7 @@ function nextStep(n: Detail['items'][number], git: boolean) {
   if (n.reason) return n.reason;
   if (n.status === 'refused' || n.status === 'uncertain') return n.status;
   if (git && n.sync !== 'Synced') return 'awaitingSync';
-  if (n.approval === 'Pending' || n.approval === 'Rejected') return;
+  if (['Pending', 'Rejected', 'Expired'].includes(n.approval ?? '')) return;
   if (n.state === 'Waiting for dependency' || n.state === 'Dependency cycle') return 'blocked';
   return n.state === 'unknown'
     ? n.status === 'accepted' || n.sync === 'Synced'
@@ -192,6 +192,8 @@ function RequestView({
         // must not leave sibling evidence from the previous context on screen.
         if (
           !part.reason &&
+          !part.items[0].reason &&
+          (!part.customerFlow || previous.detail.items.length === 1) &&
           part.git === previous.detail.git &&
           part.status === previous.detail.status
         ) {
@@ -199,7 +201,8 @@ function RequestView({
             ...previous,
             detail: {
               ...part,
-              observedAt: previous.detail.observedAt,
+              observedAt:
+                previous.detail.items.length === 1 ? part.observedAt : previous.detail.observedAt,
               items: previous.detail.items.map((n) => (n.handle === child ? part.items[0] : n)),
             },
           };
@@ -527,7 +530,10 @@ function RequestView({
                       </p>
                     )}
                     {(d.customerFlow || d.proposal) && !n.correlated && !n.sync && !n.observedAt ? (
-                      <p>{t('No cluster confirmation yet.')}</p>
+                      <>
+                        <p>{t('No cluster confirmation yet.')}</p>
+                        {n.reason && <Guidance reason={n.reason} />}
+                      </>
                     ) : old ? (
                       <>
                         {badge('Stale')}
@@ -570,7 +576,18 @@ function RequestView({
                         </ol>
                         {n.approval === 'Pending' && (
                           <p>
-                            {t('An independent reviewer must check this plan in Change Review.')}
+                            {t(
+                              d.customerFlow
+                                ? 'An independent reviewer must check the exact plan with the Controller.'
+                                : 'An independent reviewer must check this plan in Change Review.',
+                            )}
+                          </p>
+                        )}
+                        {n.approval === 'Expired' && (
+                          <p>
+                            {t(
+                              'The plan expired. Ask the platform team to check the current execution. Do not resubmit.',
+                            )}
                           </p>
                         )}
                         {n.approval === 'Rejected' && (

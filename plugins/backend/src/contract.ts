@@ -247,7 +247,7 @@ const stack085 = stackSchema.extend({
   spec: stackSchema.shape.spec.extend({ sourceRef: moduleSource }),
 });
 const ref087 = z.object({ name: dns }).strict();
-const stack087 = stackSchema
+export const dualServedStack = stackSchema
   .extend({
     apiVersion: z.enum([apiVersion, 'iacstack.io/v1beta1']),
     spec: stackSchema.shape.spec
@@ -267,7 +267,7 @@ const stack087 = stackSchema
   }));
 export function stackReader(version: string) {
   if (version === 'v0.8.5') return stack085;
-  if (version === 'v0.8.7') return stack087;
+  if (version === 'v0.8.7') return dualServedStack;
   if (version === 'v0.6.0' || version === 'v0.8.0') return stackSchema;
   return z.never();
 }

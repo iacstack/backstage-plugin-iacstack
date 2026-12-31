@@ -1,3 +1,4 @@
+import { ordinaryAdmission } from './ordinaryProfile';
 import { z } from 'zod';
 import { digest, dns, hash, label, requireThat } from './contract';
 import { key, reviewId, taskId, sha } from './publishing';
@@ -252,6 +253,7 @@ export const flowRecord = coordinates.extend({
   templateRef,
   templateDigest: flowPublishing.shape.templateDigest,
   bindingRevision: key,
+  observation: digest.optional(),
   executable: digest,
   parameters: digest,
   result,
@@ -373,6 +375,7 @@ export const attribution = z.strictObject({
         name: dns,
         digest,
         admittedSpec: digest,
+        ordinary: ordinaryAdmission.optional(),
         uid: z.uuid(),
         generation: z.number().int().positive().safe(),
         sync: z.strictObject({ revision: sha, at: z.iso.datetime() }).optional(),
@@ -387,6 +390,7 @@ export const attribution = z.strictObject({
       at: z.iso.datetime(),
       approval: z.enum(['approved', 'rejected']).optional(),
       approvedHead: sha.optional(),
+      base: sha.optional(),
       merge: z.strictObject({ head: sha, commit: sha, at: z.iso.datetime() }).optional(),
     })
     .optional(),

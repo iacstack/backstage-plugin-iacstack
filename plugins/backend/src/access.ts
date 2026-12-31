@@ -1,3 +1,5 @@
+import { ordinaryProfile, labRevision } from './ordinaryProfile';
+import { createHash } from 'node:crypto';
 import { publishing } from './publishing';
 import {
   supportsNativeBindings,
@@ -148,7 +150,7 @@ const grant = z
       (!g.reviewerGroup || g.actions.includes('review')),
   );
 // An explicit, temporary loopback attestation. This is never a release profile.
-export const labRevision = '81e31b07149e99becf37a5012faa8b7c2860ff6c';
+export { labRevision };
 const labProfile = z
   .object({
     profile: z.literal('lab'),
@@ -193,6 +195,7 @@ const scope = z
     environment: label,
     team: label,
     platformLab: labProfile.optional(),
+    ordinaryStackLab: ordinaryProfile.optional(),
     sharedNamespace: z.literal(true).optional(),
     groupGrants: z
       .array(
@@ -336,6 +339,36 @@ export const settings = z
       const duplicate = () =>
         ctx.addIssue({ code: 'custom', message: 'Ambiguous scope or identity' });
       if (scopes.has(key)) duplicate();
+      const ordinary = s.ordinaryStackLab;
+      if (
+        ordinary &&
+        (!/^https:\/\/127\.0\.0\.1:[0-9]+$/.test(s.api) ||
+          !s.caFile ||
+          !s.sharedNamespace ||
+          s.platformLab ||
+          s.catalog ||
+          s.argo ||
+          s.links ||
+          s.reports ||
+          s.tektonReviews ||
+          s.workflowNamespaces.length ||
+          s.publishedLogs.length ||
+          s.artifacts.length ||
+          s.deployment.version !== 'v0.9.0' ||
+          s.deployment.native ||
+          !s.deployment.image?.endsWith('@sha256:' + ordinary.artifacts.controllerManifest) ||
+          items.some((t) => t !== s && t.api === s.api && t.namespace === s.namespace) ||
+          s.grants.some(
+            (g) =>
+              !g.provenance ||
+              g.targets.length ||
+              g.actions.length !== 1 ||
+              g.actions[0] !== 'observeIntent' ||
+              g.catalogVersions ||
+              g.reviewerGroup,
+          ))
+      )
+        ctx.addIssue({ code: 'custom', message: 'Invalid isolated stack observation scope' });
       const lab = s.platformLab;
       if (
         lab &&
@@ -620,7 +653,10 @@ export async function client(a: Access, signal?: AbortSignal) {
   const { scope: s, grant: g } = a;
   const token = readFileSync(g.tokenFile, 'utf8').trim();
   permit(token.length > 0 && !/\s/.test(token));
-  const call = connection(s.api, token, s.caFile ? readFileSync(s.caFile) : undefined, signal);
+  const ca = s.caFile ? readFileSync(s.caFile) : undefined;
+  if (s.ordinaryStackLab)
+    permit(ca && createHash('sha256').update(ca).digest('hex') === s.ordinaryStackLab.caSHA256);
+  const call = connection(s.api, token, ca, signal);
   const who = z
     .object({
       status: z.object({
@@ -644,14 +680,21 @@ export async function client(a: Access, signal?: AbortSignal) {
   };
 }
 export type Client = Awaited<ReturnType<typeof client>>;
-export async function can(c: Client, verb: string, resource: string, name?: string) {
+export async function can(
+  c: Client,
+  verb: string,
+  resource: string,
+  name?: string,
+  group = 'iacstack.io',
+  namespace = c.scope.namespace,
+) {
   const r = await c.call('/apis/authorization.k8s.io/v1/selfsubjectaccessreviews', 'POST', {
     apiVersion: 'authorization.k8s.io/v1',
     kind: 'SelfSubjectAccessReview',
     spec: {
       resourceAttributes: {
-        namespace: c.scope.namespace,
-        group: 'iacstack.io',
+        namespace,
+        group,
         resource,
         verb,
         name,
@@ -704,7 +747,7 @@ export async function compatible(c: Client) {
 // Never infer a controller version from a mutable tag or partial rollout.
 export const checkResource = 'iacstackcheckrequests';
 // Discovery metadata only. Claim is technical and never a portal operation.
-const nativeFamilies = {
+export const nativeFamilies = {
   [resources.stack]: 'IaCStack',
   [resources.run]: 'IaCStackRunRequest',
   [resources.approval]: 'IaCStackApproval',

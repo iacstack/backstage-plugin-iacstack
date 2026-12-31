@@ -367,6 +367,7 @@ export function authorizationKey(principal: Session | Access[]) {
     p.access.map((a) => [
       a.scope.cluster,
       a.scope.namespace,
+      ...(a.scope.ordinaryStackLab ? [a.scope] : []),
       ...(a.scope.platformLab ? [a.scope.platformLab, a.scope.groupGrants] : []),
       a.group,
       a.grant,

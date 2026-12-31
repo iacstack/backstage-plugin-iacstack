@@ -45,3 +45,5 @@ For new architecture-affecting work, read relevant records and contracts during 
 - [ADR 0028 — Host navigation and frontend compatibility](0028-host-navigation.md) · Accepted
 
 - [ADR 0030 — Authorized Scaffolder workflows by destination](0030-authorized-scaffolder-flows.md) · Accepted
+
+- [ADR 0031 — Observe an attributed ordinary stack on Controller I6](0031-observe-ordinary-stack-090.md) · Accepted

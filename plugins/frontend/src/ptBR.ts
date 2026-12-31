@@ -1,5 +1,9 @@
 // English UI messages are the source keys and the fallback for unsupported languages.
 export const ptBR: Readonly<Record<string, string>> = {
+  'An independent reviewer must check the exact plan with the Controller.':
+    'Um revisor independente deve conferir o plano exato no Controller.',
+  'The plan expired. Ask the platform team to check the current execution. Do not resubmit.':
+    'O plano expirou. Peça à equipe de plataforma para conferir a execução atual. Não reenvie.',
   'MR created': 'MR criado',
   'View PR': 'Ver PR',
   'View MR': 'Ver MR',

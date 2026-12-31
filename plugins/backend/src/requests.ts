@@ -1,3 +1,4 @@
+import { installation, observeOrdinary, ordinaryReview } from './ordinary090';
 import {
   fingerprint,
   authorizeFlow,
@@ -74,8 +75,13 @@ async function prepare(p: Session, raw: unknown, repo: Repository) {
 }
 async function prepared(store: RequestStore, p: Session, raw: unknown, repo: Repository) {
   if (isComposition(raw))
-    return { ...(await prepareLab(p, raw, repo, store.config.tenant)), flow: undefined };
+    return {
+      ...(await prepareLab(p, raw, repo, store.config.tenant)),
+      flow: undefined,
+      observation: undefined,
+    };
   const q = await prepare(p, raw, repo);
+  let observation: string | undefined;
   const flow = q.target.flow;
   if (flow) {
     const policy = authorizeFlow(
@@ -84,9 +90,20 @@ async function prepared(store: RequestStore, p: Session, raw: unknown, repo: Rep
       q.entry.destination,
       flow,
     );
-    q.entry.source = hash([q.entry.source, policy]);
+    const scope = q.identity?.scope,
+      lab = scope?.ordinaryStackLab;
+    if (
+      scope &&
+      lab &&
+      !q.target.runtime &&
+      lab.catalog === q.entry.catalog &&
+      lab.destination === q.entry.destination
+    ) {
+      observation = installation(scope, store.config.tenant, q.entry.catalog, q.entry.destination);
+    }
+    q.entry.source = hash([q.entry.source, policy, ...(observation ? [observation] : [])]);
   }
-  return { ...q, flow };
+  return { ...q, flow, observation };
 }
 export async function confirm(
   store: RequestStore,
@@ -130,7 +147,7 @@ export async function registerRequest(
 ) {
   const { confirmation: id, stamp, payload } = registration.parse(input);
   const raw = checkedJson(payload);
-  const { entry, preview, target, flow } = await prepared(store, p, raw, repo);
+  const { entry, preview, target, flow, observation } = await prepared(store, p, raw, repo);
   requireThat(entry.stamp === stamp);
   const { cluster, namespace, catalog } = target.scope;
   let binding, values: Record<string, unknown> | undefined;
@@ -144,6 +161,7 @@ export async function registerRequest(
       target.scope,
     );
     binding = flowBinding(flow, await executable(server.client, flow), values);
+    if (observation) binding.observation = observation;
   }
   const destination = flow ?? catalog;
   const dispatchAllowed = await store.register(
@@ -570,6 +588,7 @@ export async function requestDetail(
     return targetOf(a, row.destination);
   };
   const { scope, runtime: profile } = resolveScope();
+  const ordinary = flow?.observation;
   let composition: Awaited<ReturnType<typeof compositionProgress>> | undefined;
   async function readParent(proof?: ReturnType<typeof evidence.parse>, revision?: string) {
     try {
@@ -613,7 +632,22 @@ export async function requestDetail(
   const reportedNumber =
     receipt?.number ?? (receipt?.url ? Number(receipt.url.split('/').at(-1)) : undefined);
   const verified = row.proof ? evidence.safeParse(JSON.parse(row.proof)).data : undefined;
+  const gitProof =
+    ordinary && trusted && signal && recent(signal.at)
+      ? ordinaryReview(
+          trusted,
+          row,
+          flow,
+          reportedNumber,
+          all.map((n) => ({
+            path: [scope.root, scope.cluster, scope.namespace, n.name + '.yaml'].join('/'),
+            digest: n.digest,
+          })),
+        )
+      : undefined;
+  const conflict = gitProof === 'conflict';
   const review =
+    (!ordinary || gitProof === 'verified') &&
     (flow || (verified && verified.head === signal?.head && verified.number === signal?.number)) &&
     signal &&
     trusted.task === row.task &&
@@ -774,6 +808,9 @@ export async function requestDetail(
       }
     }
   }
+  if (ordinary)
+    for (const item of items)
+      item.reason = trusted?.admissions.length ? 'observationConflict' : 'unavailable';
   // Admission is independent of optional Git signals. Only trusted host
   // evidence can tie the journal's exact bytes to the admitted object.
   if (row.mode === 'git' && trusted?.admissions.length && row.status !== 'refused') {
@@ -785,6 +822,7 @@ export async function requestDetail(
         a.grant.provenance &&
         a.allowed('observeIntent'),
     );
+    if (ordinary && matches.length !== 1) for (const item of items) item.reason = 'clusterDenied';
     if (matches.length === 1) {
       const access = matches[0];
       for (const [i, n] of nodes.entries()) {
@@ -823,6 +861,32 @@ export async function requestDetail(
               observedAt: parent.observedAt,
               correlated: true,
             });
+          } else if (ordinary) {
+            const proof = claim.ordinary;
+            requireThat(
+              !conflict &&
+                !profile &&
+                !!proof &&
+                proof.source === row.source &&
+                proof.path ===
+                  [scope.root, scope.cluster, scope.namespace, n.name + '.yaml'].join('/') &&
+                (!claim.sync || !recent(claim.sync.at) || claim.sync.revision === proof.revision) &&
+                (!commit || commit === proof.revision) &&
+                !['registered', 'flowFailed'].includes(row.status) &&
+                trusted.task === row.task &&
+                taskId.safeParse(row.task).success &&
+                observations?.filter((v) => v.request === id).length === 1 &&
+                trusted.admissions.filter((v) => v.uid === claim.uid).length === 1 &&
+                installation(access.scope, store.config.tenant, row.catalog, row.destination) ===
+                  ordinary,
+            );
+            const view = await observeOrdinary(await connect(access), claim, ordinary);
+            requireThat(equal(store.observations(), observations));
+            Object.assign(items[i], view, {
+              correlated: true,
+              reason: undefined,
+              observedAt: new Date().toISOString(),
+            });
           } else {
             const c = await connect(access);
             const version = await runtime(c);
@@ -847,7 +911,14 @@ export async function requestDetail(
           }
           if (claim.sync && recent(claim.sync.at) && (!commit || commit === claim.sync.revision))
             Object.assign(items[i], { sync: 'Synced', syncAt: claim.sync.at });
-        } catch {
+        } catch (e) {
+          if (ordinary)
+            items[i].reason =
+              e instanceof Failure && e.status === 403
+                ? 'clusterDenied'
+                : e instanceof Failure && [404, 503].includes(e.status)
+                  ? 'unavailable'
+                  : 'observationConflict';
           // Missing or conflicting evidence must not replace an independent receipt.
         }
       }
@@ -935,6 +1006,8 @@ export async function requestDetail(
       ? composition.observedAt
       : times.length === items.length
         ? times.sort()[0]
-        : (gitObservedAt ?? changed),
+        : ordinary
+          ? undefined
+          : (gitObservedAt ?? changed),
   };
 }
