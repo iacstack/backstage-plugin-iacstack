@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { fingerprint } from './flow';
 import { client, authorized, can, permit, resources, type Client } from './access';
 import { apiVersion, Failure, hash, id, requireThat } from './contract';
 import type { Session } from './libraries';
@@ -84,6 +85,7 @@ export async function compositionProgress(
   connect = client,
   proof?: Evidence,
   revision?: string,
+  admittedSpec?: string,
 ) {
   const a = p.access.find(
     (x) => x.scope.platformLab && x.allowed('observeIntent') && labGrant(x).id === row.boundary,
@@ -130,6 +132,7 @@ export async function compositionProgress(
         .optional(),
     })
     .parse(raw);
+  if (admittedSpec) requireThat(fingerprint(parent.spec) === admittedSpec);
   // Reconstruct only the admitted public document. The journal stores its hash, never the parameters.
   const preview = previewComposition(
     {

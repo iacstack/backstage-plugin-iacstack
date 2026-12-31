@@ -2,6 +2,8 @@
 
 Use the [Backstage action modules](https://backstage.io/docs/features/software-templates/builtin-actions/) through the trusted [IaC Stack module](../plugins/backend/src/scaffolder.ts). Register the module once in the Scaffolder backend. Its public action IDs are `iacstack:propose` and `iacstack:golden`. Confirm both in the host at `/create/actions`. The module constructs the selected official handler lazily or invokes a trusted factory registered at startup. The portal does not need globally registered provider actions. Granting generic publish, fetch or branch actions to requesters could bypass the policy. Review [Scaffolder authorization](https://backstage.io/docs/features/software-templates/authorizing-scaffolder-template-details/) and restrict template ingestion, editing and execution.
 
+For a tracked consumption destination the platform can instead [bind an existing authorized Scaffolder template](scaffolder-flows.md). The provider matrix below describes the IaC Stack integrations. It does not constrain the provider used inside a compatible host workflow.
+
 ## Provider matrix
 
 | Administrator setting | Official module and action examined | Capability and evidence |

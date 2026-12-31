@@ -1,5 +1,23 @@
 // English UI messages are the source keys and the fallback for unsupported languages.
 export const ptBR: Readonly<Record<string, string>> = {
+  'MR created': 'MR criado',
+  'View PR': 'Ver PR',
+  'View MR': 'Ver MR',
+  'Task completed': 'Tarefa concluída',
+  'Task failed': 'Falha na tarefa',
+  'Reported by the authorized workflow': 'Informado pelo fluxo autorizado',
+  'Verified by the repository integration': 'Verificado pela integração do repositório',
+  'After the merge, track resource creation in My Requests.':
+    'Após o merge, acompanhe a criação do recurso em Minhas Solicitações.',
+  'Task completed without confirmation of PR or MR creation. Ask the platform team to check the original task. Do not resubmit.':
+    'Tarefa concluída sem confirmação da criação do PR ou MR. Peça à equipe de plataforma para conferir a tarefa original. Não reenvie.',
+  'Submission stopped before dispatch. Check the configuration and preview again.':
+    'Falha antes do envio. Confira a configuração e refaça a prévia.',
+  'No cluster confirmation yet.': 'Ainda sem confirmação do cluster.',
+  'Git review approved': 'Revisão Git aprovada',
+  'Git review rejected': 'Revisão Git rejeitada',
+  'This decision does not approve the infrastructure plan.':
+    'Esta decisão não aprova o plano de infraestrutura.',
   'Link unavailable. Ask the platform team to check the host route.':
     'Link indisponível. Peça à equipe da plataforma para verificar a rota do portal.',
   'Controller catalog · lab only': 'Catálogo do Controller · apenas laboratório',

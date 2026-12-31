@@ -1,3 +1,4 @@
+import { flowPublishing, flowTarget } from './flow';
 import { publishing } from './publishing';
 import { supportsNativeBindings, releaseProfiles } from './versions';
 import { audience } from './audience';
@@ -47,6 +48,7 @@ export const nativeRuntime = z
 const destination = git
   .partial()
   .extend({
+    publishing: z.union([publishing, flowPublishing]).optional(),
     delivery: z.enum(['git', 'kubernetesIntent']).optional(),
     policy: z
       .object({
@@ -84,15 +86,25 @@ const destination = git
         !d.publishing &&
         !d.branch
       : !d.policy &&
-        (d.provider === 'registered') === !!d.publishing &&
-        git.safeParse({
-          provider: d.provider,
-          publishing: d.publishing,
-          host: d.host,
-          owner: d.owner,
-          repository: d.repository,
-          branch: d.branch,
-        }).success,
+        (d.publishing?.contract === 'scaffolder-flow/v1'
+          ? !d.provider &&
+            d.delivery === 'git' &&
+            flowTarget.safeParse({
+              host: d.host,
+              owner: d.owner,
+              repository: d.repository,
+              branch: d.branch,
+              publishing: d.publishing,
+            }).success
+          : (d.provider === 'registered') === !!d.publishing &&
+            git.safeParse({
+              provider: d.provider,
+              publishing: d.publishing,
+              host: d.host,
+              owner: d.owner,
+              repository: d.repository,
+              branch: d.branch,
+            }).success),
   );
 const unique = (a: string[]) => new Set(a).size === a.length;
 const rule = z
@@ -194,7 +206,13 @@ const library = z
         g.mode === 'design'
           ? !g.destinations.length && !Object.keys(g.context).length
           : g.destinations.length > 0 &&
-            g.destinations.every((key) => c.destinations.some((d) => d.id === key)),
+            g.destinations.every((key) =>
+              c.destinations.some(
+                (d) =>
+                  d.id === key &&
+                  (d.publishing?.contract !== 'scaffolder-flow/v1' || !!g.history?.own),
+              ),
+            ),
       )
     );
   });
@@ -428,9 +446,13 @@ export function targetOf(a: LibraryAccess, id?: string) {
   const values = { ...fields, ...grant.context };
   for (const k of Object.keys(values))
     permit(Object.hasOwn(config.samples, k) && typeof config.samples[k] === typeof values[k]);
+  const flow =
+    coordinates.publishing?.contract === 'scaffolder-flow/v1'
+      ? flowTarget.parse(coordinates)
+      : undefined;
   const scope: RepoScope = {
     catalog:
-      delivery === 'kubernetesIntent'
+      delivery === 'kubernetesIntent' || flow
         ? undefined
         : { ...git.parse(coordinates), module: config.module, templates: [] },
     cluster,
@@ -438,5 +460,13 @@ export function targetOf(a: LibraryAccess, id?: string) {
     root,
     purpose: 'consume',
   };
-  return { scope, key, values, runtime, delivery: delivery ?? 'git', policy };
+  return {
+    scope,
+    key,
+    values,
+    runtime,
+    ...(flow ? { flow } : {}),
+    delivery: delivery ?? 'git',
+    policy,
+  };
 }

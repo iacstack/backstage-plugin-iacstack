@@ -1,3 +1,15 @@
+import {
+  fingerprint,
+  authorizeFlow,
+  executable,
+  flowBinding,
+  mappedValues,
+  flowRecord,
+  flowReceipt,
+  readCompletion,
+  validatedLink,
+  type FlowClient,
+} from './flow';
 import { isComposition, labAccess, labDestination, prepareLab, receiveLab } from './platformLab';
 import { compositionProgress } from './platformRead';
 import { supportsNativeBindings } from './versions';
@@ -8,12 +20,12 @@ import { summary, apiVersion, digest, dns, Failure, hash, metadata, requireThat 
 import { can, authorized, client, permit, resources, runtime, type Client } from './access';
 import { libraryPreview } from './catalog';
 import { checkedJson, ref, slug } from './offering';
-import { selectLibrary, targetOf, type Session } from './libraries';
+import { authorizationKey, selectLibrary, targetOf, type Session } from './libraries';
 import { envelope, boundary, type RequestStore } from './requestStore';
 import { delivery, evidence } from './proposals';
 import { readStack } from './commands';
 import { projection } from './projection';
-import type { Repository } from './scm';
+import { reviewLinks, type Repository } from './scm';
 
 const selection = z.object({
   mode: z.literal('consume'),
@@ -60,11 +72,41 @@ async function prepare(p: Session, raw: unknown, repo: Repository) {
   );
   return { entry, preview, target, identity };
 }
-function prepared(store: RequestStore, p: Session, raw: unknown, repo: Repository) {
-  return isComposition(raw) ? prepareLab(p, raw, repo, store.config.tenant) : prepare(p, raw, repo);
+async function prepared(store: RequestStore, p: Session, raw: unknown, repo: Repository) {
+  if (isComposition(raw))
+    return { ...(await prepareLab(p, raw, repo, store.config.tenant)), flow: undefined };
+  const q = await prepare(p, raw, repo);
+  const flow = q.target.flow;
+  if (flow) {
+    const policy = authorizeFlow(
+      store.config.flowPolicies,
+      q.entry.catalog,
+      q.entry.destination,
+      flow,
+    );
+    q.entry.source = hash([q.entry.source, policy]);
+  }
+  return { ...q, flow };
 }
-export async function confirm(store: RequestStore, p: Session, raw: unknown, repo: Repository) {
-  const { entry, preview } = await prepared(store, p, raw, repo);
+export async function confirm(
+  store: RequestStore,
+  p: Session,
+  raw: unknown,
+  repo: Repository,
+  client?: FlowClient,
+) {
+  const { entry, preview, flow, target } = await prepared(store, p, raw, repo);
+  if (flow) {
+    permit(client);
+    await executable(client, flow);
+    mappedValues(
+      flow,
+      '00000000-0000-4000-8000-000000000000',
+      z.object({ service: slug }).parse(raw).service,
+      preview.files,
+      target.scope,
+    );
+  }
   return {
     ...preview,
     confirmation: await store.issue(entry),
@@ -84,11 +126,26 @@ export async function registerRequest(
   p: Session,
   repo: Repository,
   input: unknown,
+  server?: { client: FlowClient; refresh: () => Promise<Session> },
 ) {
   const { confirmation: id, stamp, payload } = registration.parse(input);
-  const { entry, preview, target } = await prepared(store, p, checkedJson(payload), repo);
+  const raw = checkedJson(payload);
+  const { entry, preview, target, flow } = await prepared(store, p, raw, repo);
   requireThat(entry.stamp === stamp);
   const { cluster, namespace, catalog } = target.scope;
+  let binding, values: Record<string, unknown> | undefined;
+  if (flow) {
+    permit(server);
+    values = mappedValues(
+      flow,
+      id,
+      z.object({ service: slug }).parse(raw).service,
+      preview.files,
+      target.scope,
+    );
+    binding = flowBinding(flow, await executable(server.client, flow), values);
+  }
+  const destination = flow ?? catalog;
   const dispatchAllowed = await store.register(
     entry,
     id,
@@ -96,9 +153,46 @@ export async function registerRequest(
     entry.catalog.startsWith('controller:')
       ? hash([cluster, namespace, 'IaCStackComposition'])
       : hash([cluster, namespace]),
-    catalog ? hash([catalog.host, catalog.owner, catalog.repository, catalog.branch]) : undefined,
-    preview.revision,
+    destination
+      ? hash([destination.host, destination.owner, destination.repository, destination.branch])
+      : undefined,
+    flow ? undefined : preview.revision,
+    binding,
   );
+  if (flow) {
+    permit(server && binding && values);
+    if (dispatchAllowed) {
+      // Only this transaction winner can send. Revalidate all dependencies
+      // after reservation. A refusal is safe only before crossing the fence.
+      try {
+        requireThat((await executable(server.client, flow)) === binding.executable);
+        const current = await prepared(store, await server.refresh(), raw, repo);
+        requireThat(equal(current.entry, entry) && equal(current.preview.files, preview.files));
+        requireThat(
+          authorizationKey(p) === authorizationKey(await server.refresh()),
+          403,
+          'Forbidden',
+        );
+        authorizeFlow(store.config.flowPolicies, entry.catalog, entry.destination, flow);
+      } catch {
+        await store.closeUndispatched(id, hash([id, stamp, 'flowPreflight']));
+        return { id, dispatchAllowed: false, dispatchOwner: 'server', state: 'refused' };
+      }
+      await store.claimFlow(id, entry);
+      try {
+        const task = z
+          .object({ id: taskId })
+          .parse(
+            await server.client.dispatch({ templateRef: flow.publishing.templateRef, values }),
+          );
+        await store.identifyFlow(id, task.id);
+      } catch {
+        // The host may already have acted. Retain all claims for reconciliation.
+      }
+    }
+    const { row } = await store.lookup(await server.refresh(), id);
+    return { id, dispatchAllowed: false, dispatchOwner: 'server', state: row.status };
+  }
   const { row } = await store.lookup(p, id);
   return { id, state: row.status, dispatchAllowed };
 }
@@ -114,7 +208,7 @@ export async function associateTask(
 ) {
   const { task } = z.object({ task: taskId }).strict().parse(input);
   const { row } = await store.lookup(p, id);
-  permit(p.user === row.actor);
+  permit(!row.flow && p.user === row.actor);
   const action = row.mode === 'git' ? 'golden' : 'intent';
   const { spec } = z
     .object({
@@ -278,7 +372,11 @@ export async function receive(
   if (b.op === 'finish') {
     const { row, nodes } = await store.lookup(p, id);
     permit(
-      row.actor === p.user && row.task === b.task && row.stamp === b.stamp && row.mode === 'git',
+      !row.flow &&
+        row.actor === p.user &&
+        row.task === b.task &&
+        row.stamp === b.stamp &&
+        row.mode === 'git',
     );
     const resolveScope = () => {
       if (row.catalog.startsWith('controller:')) {
@@ -321,12 +419,27 @@ export async function receive(
       proof.receipt,
     );
     requireThat(result.proof.createdAt === proof.createdAt);
-    await store.record(id, 'proposed', { expected: 'uncertain', proof });
+    const repoConfig = scope.catalog;
+    const recipe =
+      repoConfig && (repoConfig.provider === 'github' || repoConfig.provider === 'gitlab')
+        ? flowReceipt.parse({
+            kind: repoConfig.provider === 'gitlab' ? 'MR' : 'PR',
+            task: row.task,
+            at: proof.createdAt,
+            number: proof.number,
+            url:
+              result.observation.url === reviewLinks(repoConfig).review + proof.number
+                ? result.observation.url
+                : undefined,
+          })
+        : undefined;
+    await store.record(id, 'proposed', { expected: 'uncertain', proof, recipe });
     return { id };
   }
   const q = await prepare(p, raw, repo),
     { entry } = q;
   requireThat(entry.stamp === b.stamp && direct === (entry.mode === 'kubernetesIntent'));
+  permit(!q.target.flow);
   const docs = direct ? ordered(q) : [];
   if (!(await store.bind(entry, id, b.task, true))) return { id, replay: true };
   // A crash after this fence must never permit a second submission.
@@ -400,8 +513,43 @@ export async function requestDetail(
   connect = client,
   child?: string,
   readTask?: (task: string) => Promise<unknown>,
+  flowClient?: FlowClient,
 ) {
-  const { row, nodes: all } = await store.lookup(p, id);
+  const initial = await store.lookup(p, id);
+  let row = initial.row;
+  const all = initial.nodes;
+  const observations = store.observations();
+  const facts = observations?.filter(
+    (x) => x.request === id && x.destination === row.destination && x.stamp === row.stamp,
+  );
+  const fact = facts?.length === 1 ? facts[0] : undefined;
+  const flow = row.flow ? flowRecord.parse(JSON.parse(row.flow)) : undefined;
+  let pending = false;
+  if (
+    flow &&
+    !row.flowReceipt &&
+    flowClient &&
+    row.actor === p.user &&
+    !['registered', 'refused', 'flowCompleted'].includes(row.status)
+  ) {
+    try {
+      const recovery = row.task === 'pending:' + id && fact?.task;
+      const task = taskId.parse(recovery || row.task);
+      const result = await readCompletion(flowClient, flow, task, row.actor);
+      if (recovery) {
+        await store.identifyFlow(id, task);
+        row = (await store.lookup(p, id)).row;
+      }
+      if (result.status !== 'queued' || row.status === 'uncertain')
+        await store.progressFlow(row, result.status, result.receipt);
+    } catch {
+      pending = true;
+      if (row.status === 'queued') await store.progressFlow(row, 'uncertain');
+    }
+    row = (await store.lookup(p, id)).row;
+  }
+  const receipt = row.flowReceipt ? flowReceipt.parse(JSON.parse(row.flowReceipt)) : undefined;
+  if (receipt) permit(flow && receipt.task === row.task && flow.result.kind === receipt.kind);
   const handle = (name: string) => hash([store.config.tenant, p.user, id, row.boundary, name]);
   const nodes = all.filter((n) => !child || handle(n.name) === child);
   requireThat(nodes.length, 404, 'NotFound');
@@ -454,6 +602,48 @@ export async function requestDetail(
     reason: undefined as string | undefined,
     observedAt: undefined as string | undefined,
   }));
+  const trusted = fact && (!fact.task || fact.task === row.task) ? fact : undefined;
+  const recent = (at: string) =>
+    Date.parse(at) <= Date.now() && Date.parse(at) >= Date.now() - 300000;
+  const signal = trusted?.review;
+  const reportedNumber =
+    receipt?.number ?? (receipt?.url ? Number(receipt.url.split('/').at(-1)) : undefined);
+  const verified = row.proof ? evidence.safeParse(JSON.parse(row.proof)).data : undefined;
+  const review =
+    (flow || (verified && verified.head === signal?.head && verified.number === signal?.number)) &&
+    signal &&
+    trusted.task === row.task &&
+    recent(signal.at) &&
+    (!reportedNumber || signal.number === reportedNumber)
+      ? signal
+      : undefined;
+  const approval = review?.approvedHead === review?.head ? review?.approval : undefined;
+  let proposal:
+    { kind: 'PR' | 'MR'; url?: string; at: string; source: 'flow' | 'recipe' } | undefined;
+  if (flow && receipt)
+    proposal = {
+      kind: receipt.kind,
+      url: validatedLink(flow, receipt.url, receipt.number),
+      at: receipt.at,
+      source: 'flow',
+    };
+  // A later outage cannot revoke a verified creation fact. Never reconstruct
+  // a historical link under a different provider or from an unverified URL.
+  if (!flow && row.recipeReceipt && row.proof && row.status === 'proposed') {
+    const saved = flowReceipt.parse(JSON.parse(row.recipeReceipt));
+    const proof = evidence.parse(JSON.parse(row.proof));
+    permit(
+      saved.task === row.task && saved.number === proof.number && saved.at === proof.createdAt,
+    );
+    const g = scope.catalog;
+    const link =
+      g &&
+      g.provider === (saved.kind === 'MR' ? 'gitlab' : 'github') &&
+      saved.url === reviewLinks(g).review + saved.number
+        ? saved.url
+        : undefined;
+    proposal = { kind: saved.kind, at: saved.at, url: link, source: 'recipe' };
+  }
   let git: string | undefined,
     createdAt: string | undefined,
     task: string | undefined,
@@ -462,7 +652,21 @@ export async function requestDetail(
     gitObservedAt: string | undefined,
     mergedAt: string | undefined,
     commit: string | undefined;
-  if (row.actor === p.user && readTask && taskId.safeParse(row.task).success) {
+  if (review) gitObservedAt = review.at;
+  if (flow) {
+    if (!pending && row.actor === p.user && taskId.safeParse(row.task).success) task = row.task;
+    if (review) {
+      if (
+        review.merge?.head === review.head &&
+        Date.parse(review.merge.at) <= Date.parse(review.at)
+      ) {
+        git = 'merged';
+        mergedAt = review.merge.at;
+        commit = review.merge.commit;
+      }
+    }
+  }
+  if (!flow && row.actor === p.user && readTask && taskId.safeParse(row.task).success) {
     try {
       const data = z
         .object({
@@ -480,7 +684,7 @@ export async function requestDetail(
       /* A journal grant does not confer task access. */
     }
   }
-  if (row.mode === 'git' && (row.proof || (row.base && row.status === 'uncertain'))) {
+  if (!flow && row.mode === 'git' && (row.proof || (row.base && row.status === 'uncertain'))) {
     try {
       const api = await repo(scope);
       permit(api.observe);
@@ -526,6 +730,20 @@ export async function requestDetail(
       commit = o.commit;
       url = o.url;
       gitObservedAt = new Date().toISOString();
+      if (
+        !row.recipeReceipt &&
+        scope.catalog &&
+        (scope.catalog.provider === 'github' || scope.catalog.provider === 'gitlab')
+      ) {
+        proposal = {
+          kind: scope.catalog.provider === 'gitlab' ? 'MR' : 'PR',
+          at: proof.createdAt,
+          source: 'recipe',
+          url: o.url === reviewLinks(scope.catalog).review + proof.number ? o.url : undefined,
+        };
+        url = proposal.url;
+      }
+      if (proposal) url = proposal.url;
       if (lab && o.state === 'merged' && o.commit) await readParent(proof, o.commit);
       else if (o.state === 'merged' && o.commit) {
         const targets = await delivery(p, row.task, scope, proof, o.commit, o.url, repo, {
@@ -540,13 +758,94 @@ export async function requestDetail(
         }
       }
     } catch (e) {
-      git = 'unknown';
-      reason =
-        e instanceof Failure && e.status === 403
-          ? 'scmDenied'
-          : row.proof
-            ? 'unavailable'
-            : 'awaitingReceipt';
+      if (!proposal) {
+        git = 'unknown';
+        reason =
+          e instanceof Failure && e.status === 403
+            ? 'scmDenied'
+            : row.proof
+              ? 'unavailable'
+              : 'awaitingReceipt';
+      }
+    }
+  }
+  // Admission is independent of optional Git signals. Only trusted host
+  // evidence can tie the journal's exact bytes to the admitted object.
+  if (row.mode === 'git' && trusted?.admissions.length && row.status !== 'refused') {
+    const matches = p.access.filter(
+      (a) =>
+        a.scope.cluster === scope.cluster &&
+        a.scope.namespace === scope.namespace &&
+        (!a.group || a.group === row.owner) &&
+        a.grant.provenance &&
+        a.allowed('observeIntent'),
+    );
+    if (matches.length === 1) {
+      const access = matches[0];
+      for (const [i, n] of nodes.entries()) {
+        const claims = trusted.admissions.filter((a) => a.name === n.name);
+        if (claims.length !== 1) continue;
+        const claim = claims[0];
+        if (
+          observations?.some(
+            (other) =>
+              other !== trusted &&
+              other.admissions.some((c) => c.cluster === claim.cluster && c.uid === claim.uid),
+          ) ||
+          claim.cluster !== scope.cluster ||
+          claim.namespace !== scope.namespace ||
+          claim.digest !== n.digest ||
+          claim.kind !== (lab ? 'IaCStackComposition' : 'IaCStack')
+        )
+          continue;
+        try {
+          if (lab) {
+            if (composition) continue;
+            const parent = await compositionProgress(
+              p,
+              store.config.tenant,
+              row,
+              { ...n, uid: claim.uid, generation: claim.generation },
+              repo,
+              connect,
+              undefined,
+              undefined,
+              claim.admittedSpec,
+            );
+            composition = parent;
+            Object.assign(items[i], {
+              state: parent.complete ? 'Verified' : 'unknown',
+              observedAt: parent.observedAt,
+              correlated: true,
+            });
+          } else {
+            const c = await connect(access);
+            const version = await runtime(c);
+            permit(
+              version &&
+                (!profile?.version || profile.version === version) &&
+                (await authorized(c, 'get', resources.stack, n.name)),
+            );
+            const { stack, rawSpec } = await readStack(c, n.name);
+            requireThat(
+              stack.metadata.uid === claim.uid &&
+                stack.metadata.generation === claim.generation &&
+                !stack.metadata.deletionTimestamp &&
+                fingerprint(rawSpec) === claim.admittedSpec &&
+                stack.status.observedGeneration === claim.generation,
+            );
+            Object.assign(items[i], projection(c, stack, rawSpec), {
+              correlated: true,
+              reason: undefined,
+              observedAt: new Date().toISOString(),
+            });
+          }
+          if (claim.sync && recent(claim.sync.at) && (!commit || commit === claim.sync.revision))
+            Object.assign(items[i], { sync: 'Synced', syncAt: claim.sync.at });
+        } catch {
+          // Missing or conflicting evidence must not replace an independent receipt.
+        }
+      }
     }
   }
   if (lab && row.mode === 'kubernetesIntent' && nodes[0].uid) await readParent();
@@ -591,6 +890,7 @@ export async function requestDetail(
       }
   }
   const { item, version, owner, destination, mode, status, created, changed } = row;
+  if (flow && !receipt && (pending || row.status === 'uncertain')) reason = 'uncertain';
   if (!reason && !git && ['received', 'uncertain', 'partial'].includes(status))
     reason = 'uncertain';
   const times = items.flatMap((i) => (i.observedAt ? [i.observedAt] : []));
@@ -614,6 +914,14 @@ export async function requestDetail(
     reason,
     items,
     ...(composition ? { composition } : {}),
+    ...(flow
+      ? {
+          customerFlow: true,
+          ...(row.status === 'flowFailed' ? { reason: 'taskFailed' } : {}),
+        }
+      : {}),
+    ...(approval ? { reviewApproval: approval } : {}),
+    ...(proposal ? { proposal } : {}),
     gitObservedAt,
     mergedAt,
     commit,

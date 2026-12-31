@@ -290,14 +290,26 @@ export async function observeTask(p: Session, id: string, read: TaskRead, repo: 
   };
 }
 
-export async function taskJson(url: string, token: string) {
+export async function taskJson(
+  url: string,
+  token: string,
+  submission?: { templateRef: string; values: Record<string, unknown> },
+) {
   const response = await fetch(url, {
-    headers: { Authorization: 'Bearer ' + token },
+    ...(submission ? { method: 'POST', body: JSON.stringify(submission) } : {}),
+    headers: {
+      Authorization: 'Bearer ' + token,
+      ...(submission ? { 'Content-Type': 'application/json' } : {}),
+    },
     signal: AbortSignal.timeout(8000),
     redirect: 'error',
   });
   requireThat(response.status !== 403 && response.status !== 404, 403, 'Forbidden');
-  requireThat(response.ok && response.body, 503, 'Unavailable');
+  requireThat(
+    (!submission || response.status === 201) && response.ok && response.body,
+    503,
+    'Unavailable',
+  );
   const reader = response.body.getReader(),
     chunks: Uint8Array[] = [];
   let size = 0;

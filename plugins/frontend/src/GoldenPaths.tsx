@@ -184,7 +184,8 @@ export function Review({
       key: string;
       request?: string;
       direct: boolean;
-      stage: 'pending' | 'registered' | 'queued' | 'uncertain' | 'duplicate' | 'unlinked';
+      stage:
+        'pending' | 'registered' | 'queued' | 'uncertain' | 'duplicate' | 'unlinked' | 'refused';
     }>();
   const lock = useRef(false);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -247,6 +248,7 @@ export function Review({
             id: string;
             state: string;
             dispatchAllowed: boolean;
+            dispatchOwner?: 'server';
           };
           if (
             registration.id !== request ||
@@ -254,6 +256,22 @@ export function Review({
             (registration.dispatchAllowed && registration.state !== 'registered')
           )
             throw Error();
+          if (registration.dispatchOwner === 'server') {
+            if (registration.dispatchAllowed) throw Error();
+            const state = registration.state;
+            done({
+              ...receipt,
+              stage:
+                state === 'refused'
+                  ? 'refused'
+                  : state === 'uncertain' || state === 'flowFailed'
+                    ? 'uncertain'
+                    : state === 'queued'
+                      ? 'queued'
+                      : 'duplicate',
+            });
+            return;
+          }
           if (!registration.dispatchAllowed) {
             done({ ...receipt, stage: 'duplicate' });
             return;
@@ -303,19 +321,21 @@ export function Review({
       {!submitted && <strong>{t('Previous submission.')}</strong>}
       <p role={task.stage === 'uncertain' || task.stage === 'unlinked' ? 'alert' : 'status'}>
         {t(
-          task.stage === 'pending'
-            ? 'Submission in progress. Wait for confirmation.'
-            : task.stage === 'registered'
-              ? 'Request registered. Waiting for Scaffolder.'
-              : task.stage === 'duplicate'
-                ? 'Already registered. Check My Requests for the existing receipt.'
-                : task.stage === 'uncertain'
-                  ? task.request
-                    ? 'Task not confirmed. Ask the platform team to check the queue. Do not resubmit.'
-                    : 'Submission unconfirmed. Check Scaffolder tasks and Git before submitting again.'
-                  : task.stage === 'unlinked'
-                    ? 'Task created. Link unconfirmed. Ask the platform team to check the receipt. Do not resubmit.'
-                    : 'Submitted to Scaffolder.',
+          task.stage === 'refused'
+            ? 'Submission stopped before dispatch. Check the configuration and preview again.'
+            : task.stage === 'pending'
+              ? 'Submission in progress. Wait for confirmation.'
+              : task.stage === 'registered'
+                ? 'Request registered. Waiting for Scaffolder.'
+                : task.stage === 'duplicate'
+                  ? 'Already registered. Check My Requests for the existing receipt.'
+                  : task.stage === 'uncertain'
+                    ? task.request
+                      ? 'Task not confirmed. Ask the platform team to check the queue. Do not resubmit.'
+                      : 'Submission unconfirmed. Check Scaffolder tasks and Git before submitting again.'
+                    : task.stage === 'unlinked'
+                      ? 'Task created. Link unconfirmed. Ask the platform team to check the receipt. Do not resubmit.'
+                      : 'Submitted to Scaffolder.',
         )}
       </p>
       {task.request ? (

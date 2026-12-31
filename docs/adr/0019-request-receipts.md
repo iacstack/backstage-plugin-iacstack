@@ -15,3 +15,5 @@ The backend owns transactional receipts in the plugin database. Reserve the task
 Protect backups and rehearse recovery. Test K01, K03 and L04 with duplicate workers, a restart and a partial delivery. A stack name alone cannot repair a missing UID.
 
 Related decisions · [0001](0001-backstage-client-boundary.md) · [0004](0004-evidence-and-topology.md) · [0014](0014-proposal-observations.md)
+
+Partially superseded by [ADR 0030](0030-authorized-scaffolder-flows.md) for creation receipts from explicitly bound customer workflows. Existing proof requirements remain in force for earlier routes.

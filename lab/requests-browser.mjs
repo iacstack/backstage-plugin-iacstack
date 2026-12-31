@@ -137,6 +137,8 @@ try {
       assert.equal(body.confirmation, id);
       assert.equal(body.stamp, 'a'.repeat(64));
       assert.equal(JSON.parse(body.payload).ref.id, 'web');
+      if (scenario === 'flow')
+        return { id, state: 'queued', dispatchAllowed: false, dispatchOwner: 'server' };
       if (scenario === 'lostRegistration') throw Error('lost response');
       return { id, state: 'registered', dispatchAllowed: scenario !== 'duplicate' };
     }
@@ -517,6 +519,87 @@ try {
   assert.deepEqual(writes, beforeDiagnostics);
   console.log(
     'PASS Composition diagnostics, next actor in EN and PT-BR, history visibility and read-only refresh',
+  );
+  // The customer route must never issue a second browser task or /task POST.
+  scenario = 'flow';
+  row.mode = 'git';
+  const from = writes.length;
+  await page.goto('https://portal.invalid/iacstack');
+  await mount();
+  await button('Preview files').click();
+  await button('Submit for review').click();
+  await page.keyboard.press('Escape');
+  assert.equal(writes.length, from);
+  await button('Submit for review').click();
+  await button('Confirm submission').press('Enter');
+  await page.getByText('Submitted to Scaffolder.').waitFor();
+  assert.deepEqual(writes.slice(from), ['requests']);
+  assert.doesNotMatch(await page.locator('body').innerText(), /PR created|MR created/);
+  const at = new Date().toISOString();
+  const itemState = { name: 'web', status: 'prCreated', state: 'unknown' };
+  const proposal = {
+    kind: 'PR',
+    source: 'flow',
+    url: 'https://git.intra.example/platform/infra/pulls/42',
+    at,
+  };
+  compositionDetail = {
+    ...row,
+    customerFlow: true,
+    task: 'host42',
+    status: 'prCreated',
+    proposal,
+    items: [itemState],
+  };
+  await link.click();
+  await page.waitForURL('**/iacstack?area=myRequests&request=*');
+  await mount();
+  const receipt = page.locator('.ia-proposal-receipt');
+  await receipt.getByText('PR created').waitFor();
+  assert.equal(
+    await receipt.getByRole('link', { name: 'View PR' }).getAttribute('href'),
+    proposal.url,
+  );
+  await page.getByText('No cluster confirmation yet.').waitFor();
+  await language.selectOption('pt-BR');
+  await receipt.getByText('PR criado').waitFor();
+  await receipt.getByRole('link', { name: 'Ver PR' }).waitFor();
+  await receipt
+    .getByText('Após o merge, acompanhe a criação do recurso em Minhas Solicitações.')
+    .waitFor();
+  await language.selectOption('en');
+  compositionDetail = { ...compositionDetail, proposal: undefined, status: 'flowCompleted' };
+  await button('Refresh').click();
+  await page.getByText(/Task completed without confirmation/).waitFor();
+  assert.equal(await receipt.count(), 0);
+  compositionDetail = {
+    ...compositionDetail,
+    status: 'mrCreated',
+    proposal: { kind: 'MR', source: 'recipe', at },
+    reviewApproval: 'approved',
+    gitObservedAt: at,
+    items: [
+      { ...itemState, state: 'approval', approval: 'Pending', correlated: true, observedAt: at },
+    ],
+  };
+  await button('Refresh').click();
+  await receipt.getByText('MR created').waitFor();
+  assert.equal(await receipt.getByRole('link').count(), 0);
+  await page.getByText(/Git review approved/).waitFor();
+  await page.getByText(/Awaiting plan approval/).waitFor();
+  await language.selectOption('pt-BR');
+  await receipt.getByText('MR criado').waitFor();
+  await language.selectOption('en');
+  compositionDetail.items = [{ ...itemState, state: 'Verified', correlated: true, observedAt: at }];
+  await button('Refresh').click();
+  await page.locator('article').getByText('Verified', { exact: true }).waitFor();
+  assert.doesNotMatch(
+    await page.locator('body').innerText(),
+    /Merged|Synchronization unconfirmed|After the merge/,
+  );
+  assert.deepEqual(writes.slice(from), ['requests']);
+  console.log(
+    'PASS owned dispatch, explicit PR and MR receipts, PT-BR and EN, optional link, generic completion, independent Controller',
   );
   assert.deepEqual(errors, []);
   console.log(

@@ -1,3 +1,4 @@
+import { flowPolicy, attribution, type FlowRecord, type FlowReceipt } from './flow';
 import type { DatabaseService } from '@backstage/backend-plugin-api';
 import { parse } from 'yaml';
 import { randomUUID } from 'node:crypto';
@@ -15,6 +16,7 @@ const records = 'iacstack_orders',
   tickets = 'iacstack_confirmations';
 const pending = 'iacstack_dispatch';
 const paths = 'iacstack_path_claims';
+const flowMigration = '003_flow_receipts';
 const dispatchMigration = '002_order_dispatch';
 const now = () => new Date().toISOString();
 const migration = '001_request_receipts';
@@ -24,6 +26,8 @@ export const journalSettings = z
     retentionDays: z.number().int().min(1).max(3650).default(90),
     replayDays: z.number().int().min(1).max(3650),
     writesEnabled: z.boolean(),
+    flowPolicies: z.array(flowPolicy).max(500).optional(),
+    observations: z.array(attribution).max(5000).optional(),
     maintenance: z
       .object({
         enabled: z.boolean(),
@@ -35,111 +39,137 @@ export const journalSettings = z
   })
   .strict();
 export type JournalConfig = z.infer<typeof journalSettings>;
-export async function openStore(service: DatabaseService, config: JournalConfig) {
+export async function openStore(
+  service: DatabaseService,
+  config: JournalConfig,
+  observations?: () => unknown,
+) {
   const db = await service.getClient();
   if (!service.migrations?.skip)
     await db.migrate.latest({
       tableName: 'iacstack_migrations',
       migrationSource: {
-        getMigrations: async () => [migration, dispatchMigration],
+        getMigrations: async () => [migration, dispatchMigration, flowMigration],
         getMigrationName: (name: string) => name,
         getMigration: async (name: string) =>
-          name === dispatchMigration
+          name === flowMigration
             ? {
                 up: async (tx: DB) => {
-                  await tx.schema.alterTable(tickets, (t) => t.string('tenant'));
-                  await tx.schema.alterTable(records, (t) => t.string('base'));
-                  await tx.schema.createTable(pending, (t) => {
-                    t.string('request').primary();
-                    t.string('tenant').notNullable();
-                    t.string('task');
-                    t.unique(['tenant', 'task']);
+                  await tx.schema.alterTable(records, (t) => {
+                    t.text('flow');
+                    t.text('flowReceipt');
+                    t.text('recipeReceipt');
                   });
-                  await tx.schema.createTable(paths, (t) => {
-                    t.string('key').primary();
-                    t.string('request').notNullable().index();
-                  });
-                  // 001 already reserves physical cluster/namespace/name globally.
-                  // Keep those exact keys and child rows across the upgrade.
                 },
                 down: async () => {
-                  throw Error('Preserve dispatch and replay history');
+                  throw Error('Preserve flow receipts');
                 },
               }
-            : {
-                up: async (tx: DB) => {
-                  await tx.schema.createTable(tickets, (t) => {
-                    t.string('id').primary();
-                    t.string('binding').notNullable();
-                    t.string('expires').notNullable();
-                  });
-                  await tx.schema.createTable(records, (t) => {
-                    t.string('id').primary();
-                    for (const k of [
-                      'tenant',
-                      'actor',
-                      'owner',
-                      'boundary',
-                      'destination',
-                      'mode',
-                      'catalog',
-                      'item',
-                      'version',
-                      'digest',
-                      'created',
-                      'changed',
-                      'status',
-                      'stamp',
-                      'task',
-                      'source',
-                    ])
-                      t.string(k).notNullable();
-                    t.string('closed');
-                    t.text('proof');
-                    t.unique(['tenant', 'task']);
-                    t.index(['tenant', 'boundary', 'created', 'id']);
-                  });
-                  await tx.schema.createTable(children, (t) => {
-                    t.string('request').notNullable();
-                    t.string('name').notNullable();
-                    t.text('dependencies').notNullable();
-                    t.string('reservation').unique().notNullable();
-                    t.string('digest').notNullable();
-                    t.string('status').notNullable();
-                    t.string('uid');
-                    t.integer('generation');
-                    t.primary(['request', 'name']);
-                  });
-                  await tx.schema.createTable(events, (t) => {
-                    t.increments('seq');
-                    t.string('request').index();
-                    t.string('name');
-                    t.string('status');
-                    t.string('at');
-                    t.string('evidence');
-                  });
+            : name === dispatchMigration
+              ? {
+                  up: async (tx: DB) => {
+                    await tx.schema.alterTable(tickets, (t) => t.string('tenant'));
+                    await tx.schema.alterTable(records, (t) => t.string('base'));
+                    await tx.schema.createTable(pending, (t) => {
+                      t.string('request').primary();
+                      t.string('tenant').notNullable();
+                      t.string('task');
+                      t.unique(['tenant', 'task']);
+                    });
+                    await tx.schema.createTable(paths, (t) => {
+                      t.string('key').primary();
+                      t.string('request').notNullable().index();
+                    });
+                    // 001 already reserves physical cluster/namespace/name globally.
+                    // Keep those exact keys and child rows across the upgrade.
+                  },
+                  down: async () => {
+                    throw Error('Preserve dispatch and replay history');
+                  },
+                }
+              : {
+                  up: async (tx: DB) => {
+                    await tx.schema.createTable(tickets, (t) => {
+                      t.string('id').primary();
+                      t.string('binding').notNullable();
+                      t.string('expires').notNullable();
+                    });
+                    await tx.schema.createTable(records, (t) => {
+                      t.string('id').primary();
+                      for (const k of [
+                        'tenant',
+                        'actor',
+                        'owner',
+                        'boundary',
+                        'destination',
+                        'mode',
+                        'catalog',
+                        'item',
+                        'version',
+                        'digest',
+                        'created',
+                        'changed',
+                        'status',
+                        'stamp',
+                        'task',
+                        'source',
+                      ])
+                        t.string(k).notNullable();
+                      t.string('closed');
+                      t.text('proof');
+                      t.unique(['tenant', 'task']);
+                      t.index(['tenant', 'boundary', 'created', 'id']);
+                    });
+                    await tx.schema.createTable(children, (t) => {
+                      t.string('request').notNullable();
+                      t.string('name').notNullable();
+                      t.text('dependencies').notNullable();
+                      t.string('reservation').unique().notNullable();
+                      t.string('digest').notNullable();
+                      t.string('status').notNullable();
+                      t.string('uid');
+                      t.integer('generation');
+                      t.primary(['request', 'name']);
+                    });
+                    await tx.schema.createTable(events, (t) => {
+                      t.increments('seq');
+                      t.string('request').index();
+                      t.string('name');
+                      t.string('status');
+                      t.string('at');
+                      t.string('evidence');
+                    });
+                  },
+                  down: async () => {
+                    throw Error('Preserve request history');
+                  },
                 },
-                down: async () => {
-                  throw Error('Preserve request history');
-                },
-              },
       },
     });
   for (const table of [tickets, records, children, events, pending, paths])
     requireThat(await db.schema.hasTable(table), 503, 'MigrationRequired');
   requireThat(
     (await db.schema.hasTable('iacstack_migrations')) &&
-      (await db('iacstack_migrations').whereIn('name', [migration, dispatchMigration])).length ===
-        2,
+      (
+        await db('iacstack_migrations').whereIn('name', [
+          migration,
+          dispatchMigration,
+          flowMigration,
+        ])
+      ).length === 3,
     503,
     'MigrationRequired',
   );
   requireThat(
-    (await db.schema.hasColumn(tickets, 'tenant')) && (await db.schema.hasColumn(records, 'base')),
+    (await db.schema.hasColumn(records, 'flow')) &&
+      (await db.schema.hasColumn(records, 'flowReceipt')) &&
+      (await db.schema.hasColumn(records, 'recipeReceipt')) &&
+      (await db.schema.hasColumn(tickets, 'tenant')) &&
+      (await db.schema.hasColumn(records, 'base')),
     503,
     'MigrationRequired',
   );
-  return new RequestStore(db, config);
+  return new RequestStore(db, config, observations);
 }
 type Channel = 'git' | 'kubernetesIntent';
 export type Envelope = {
@@ -155,7 +185,10 @@ export type Envelope = {
   stamp: string;
   source: string;
 };
-type Row = Envelope & {
+export type Row = Envelope & {
+  flow?: string;
+  flowReceipt?: string;
+  recipeReceipt?: string;
   id: string;
   status: string;
   task: string;
@@ -283,7 +316,18 @@ export class RequestStore {
   constructor(
     private db: DB,
     readonly config: JournalConfig,
+    private readonly imported?: () => unknown,
   ) {}
+  // A broken optional host feed must never prevent reading an existing receipt.
+  observations() {
+    try {
+      return journalSettings.shape.observations.safeParse(
+        this.imported ? this.imported() : this.config.observations,
+      ).data;
+    } catch {
+      return undefined;
+    }
+  }
   async independent(actor: string, cluster: string, namespace: string, name: string) {
     const reservation = hash([hash([cluster, namespace]), name]);
     const prior = await this.db(children)
@@ -312,6 +356,7 @@ export class RequestStore {
     physical: string,
     repository?: string,
     base?: string,
+    flow?: FlowRecord,
   ) {
     permit(this.config.writesEnabled);
     const task = 'pending:' + id;
@@ -338,6 +383,7 @@ export class RequestStore {
         await tx(records).insert({
           ...entry,
           base: base ?? null,
+          ...(flow ? { flow: JSON.stringify(flow) } : {}),
           tenant,
           id,
           task,
@@ -373,6 +419,59 @@ export class RequestStore {
       throw e;
     }
     return true;
+  }
+  // One durable fence precedes the network call. A timeout cannot recreate it.
+  async claimFlow(id: string, entry: Envelope) {
+    const tenant = this.config.tenant,
+      at = now();
+    permit(this.config.writesEnabled);
+    await this.db.transaction(async (tx) => {
+      requireThat(
+        (await tx(pending).where({ tenant, request: id }).whereNull('task').delete()) === 1,
+      );
+      requireThat(
+        await tx(tickets)
+          .where({ tenant, id, binding: hash([tenant, entry]) })
+          .where('expires', '>', at)
+          .first(),
+      );
+      requireThat(
+        (await tx(records)
+          .where({ id, tenant, status: 'registered', stamp: entry.stamp })
+          .whereNotNull('flow')
+          .update({ status: 'uncertain', changed: at })) === 1,
+      );
+      await tx(events).insert({ request: id, status: 'uncertain', at });
+    });
+  }
+  async identifyFlow(id: string, task: string) {
+    const tenant = this.config.tenant,
+      at = now();
+    await this.db.transaction(async (tx) => {
+      requireThat(
+        (await tx(records)
+          .where({ tenant, id, task: 'pending:' + id, status: 'uncertain' })
+          .whereNotNull('flow')
+          .update({ task, status: 'queued', changed: at })) === 1,
+      );
+      await tx(events).insert({ request: id, status: 'queued', at });
+    });
+  }
+  async progressFlow(row: Row, status: string, receipt?: FlowReceipt) {
+    const at = now();
+    if (status === row.status) return;
+    await this.db.transaction(async (tx) => {
+      const changed = await tx(records)
+        .where({ id: row.id, tenant: this.config.tenant, task: row.task, status: row.status })
+        .whereNotNull('flow')
+        .whereNull('flowReceipt')
+        .update({
+          status,
+          changed: at,
+          ...(receipt ? { flowReceipt: JSON.stringify(receipt) } : {}),
+        });
+      if (changed) await tx(events).insert({ request: row.id, status, at });
+    });
   }
   async bind(entry: Envelope, id: string, task: string, worker: boolean) {
     permit(this.config.writesEnabled && /^[a-zA-Z0-9_-]{1,128}$/.test(task));
@@ -410,6 +509,7 @@ export class RequestStore {
       const status = worker ? 'received' : 'queued';
       const changed = await tx(records)
         .where(target)
+        .whereNull('flow')
         .whereIn('status', ['registered', 'queued'])
         .whereIn('task', ['pending:' + id, task])
         .update({ task, status, changed: at });
@@ -428,6 +528,7 @@ export class RequestStore {
       uid?: string;
       generation?: number;
       proof?: Evidence;
+      recipe?: FlowReceipt;
       expected?: string;
       evidence?: string;
       terminal?: boolean;
@@ -445,6 +546,7 @@ export class RequestStore {
           changed: at,
           ...(!opts.name ? { status } : {}),
           ...(opts.terminal ? { closed: at } : {}),
+          ...(opts.recipe ? { recipeReceipt: JSON.stringify(opts.recipe) } : {}),
           ...(opts.proof ? { proof: JSON.stringify(opts.proof) } : {}),
         });
       requireThat(res === 1);

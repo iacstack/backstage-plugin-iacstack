@@ -1,3 +1,4 @@
+import type { FlowClient } from './flow';
 import { labCatalog } from './platformLab';
 import { controllerCapability, supportsNativeBindings } from './versions';
 import { hasHistory, type RequestStore } from './requestStore';
@@ -590,6 +591,7 @@ export function router(
   observe?: (p: Session, req: Request, id: string) => Promise<unknown>,
   store?: RequestStore,
   task?: (req: Request, id: string) => Promise<unknown>,
+  flow?: (req: Request) => FlowClient,
 ) {
   const r = express.Router();
   const limits = new Map<string, { reset: number; count: number }>();
@@ -661,7 +663,13 @@ export function router(
       '/v1/requests',
       route(async (p, req) => {
         confirmed(req);
-        return registerRequest(store, p, repo, req.body);
+        return registerRequest(
+          store,
+          p,
+          repo,
+          req.body,
+          flow ? { client: flow(req), refresh: () => authenticate(req) } : undefined,
+        );
       }),
     );
     r.post(
@@ -698,6 +706,7 @@ export function router(
           client,
           z.object({ child: dns.optional() }).strict().parse(req.query).child,
           task ? (id) => task(req, id) : undefined,
+          flow?.(req),
         ),
       ),
     );
@@ -716,6 +725,7 @@ export function router(
           client,
           undefined,
           task ? (id) => task(req, id) : undefined,
+          flow?.(req),
         ),
       ),
     );
@@ -800,13 +810,13 @@ export function router(
       if (req.body?.model === 'composition') {
         if (!store || req.params.action !== 'preview' || !p.access.some((a) => a.scope.platformLab))
           throw new Failure(422, 'CompositionUnavailable');
-        return confirm(store, p, req.body, repo);
+        return confirm(store, p, req.body, repo, flow?.(req));
       }
       if (req.body && Object.hasOwn(req.body, 'catalog')) {
         valid(['preview', 'simulate'].includes(req.params.action));
         if (req.params.action === 'preview' && tracked(p, req.body)) {
           supported(store);
-          return confirm(store, p, req.body, repo);
+          return confirm(store, p, req.body, repo, flow?.(req));
         }
         return libraryPreview(p, req.body, repo, req.params.action === 'simulate');
       }

@@ -1,3 +1,4 @@
+import { address, type FlowTarget } from './flow';
 import { supportsNativeBindings, matchesRuntimePins } from './versions';
 import { snapshot } from './snapshot';
 import { authorizedEntries } from './audience';
@@ -603,6 +604,7 @@ async function previewChecked(
   scm: Review,
   output: Review | undefined,
   destinationScope: RepoScope,
+  flow?: FlowTarget,
 ) {
   const s = a.scope,
     g = destinationScope.catalog;
@@ -636,9 +638,11 @@ async function previewChecked(
   for (const pin of [...r.pins, ...(original?.pins ?? [])]) {
     requireThat(sha256(await scm.read(pathFor(pin), sourceRevision)) === pin.digest);
   }
-  const destination = !g
-    ? 'Kubernetes · ' + s.cluster + '/' + s.namespace
-    : (g.host ?? 'github.com') + '/' + g.owner + '/' + g.repository + '@' + g.branch;
+  const destination = flow
+    ? address(flow)
+    : !g
+      ? 'Kubernetes · ' + s.cluster + '/' + s.namespace
+      : (g.host ?? 'github.com') + '/' + g.owner + '/' + g.repository + '@' + g.branch;
   const stamp = hash([
     ...(a.library?.grant.history
       ? [a.library.grant.history, a.library.grant.id, a.destinationId]
@@ -649,6 +653,7 @@ async function previewChecked(
       : []),
     a.grant.user,
     g?.provider,
+    ...(flow ? [flow] : []),
     ...(g?.publishing ? [g.publishing] : []),
     ...(a.library
       ? [
@@ -745,7 +750,9 @@ export async function libraryPreview(
         target.policy &&
         Date.parse(target.policy.expires) > Date.now(),
     );
-  const output = direct ? undefined : target ? await repo(scope) : source;
+  if (target?.flow)
+    permit(!submit && a.grant.history?.own && session.verbs?.has('requests.readOwn'));
+  const output = direct || target?.flow ? undefined : target ? await repo(scope) : source;
   const principal = target
     ? {
         ...view,
@@ -760,7 +767,15 @@ export async function libraryPreview(
         },
       }
     : view;
-  const preview = await previewChecked(principal, input, source, output, scope);
+  const preview = await previewChecked(principal, input, source, output, scope, target?.flow);
+  if (target?.flow) {
+    supported(source.revision);
+    requireThat((await source.revision()) === preview.sourceRevision);
+    if (a.revision) {
+      const current = await snapshot(selectLibrary(session, input.catalog), repo);
+      requireThat(current.revision === a.revision && hash(current.config) === hash(a.config));
+    }
+  }
   if (!submit)
     return direct
       ? { ...preview, files: preview.files.map((f) => ({ ...f, path: f.name })) }

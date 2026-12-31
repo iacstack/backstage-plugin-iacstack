@@ -1,0 +1,66 @@
+# Illustrative fragments. No live credentials, admission claims or active policy.
+# Merge the destinations into a tracked consumption catalog with its existing
+# runtimes, grants and trusted source. Keep only the routes you have reviewed.
+destinations:
+  - id: web-github
+    delivery: git
+    cluster: lab
+    namespace: web
+    provider: github
+    host: github.com
+    owner: example
+    repository: infra
+    branch: main
+  - id: mobile-gitlab
+    delivery: git
+    cluster: lab
+    namespace: mobile
+    provider: gitlab
+    host: gitlab.com
+    owner: example
+    repository: infra
+    branch: main
+  - id: payments
+    delivery: git
+    cluster: lab
+    namespace: payments
+    host: git.intra.example
+    owner: platform
+    repository: infra
+    branch: main
+    publishing:
+      contract: scaffolder-flow/v1
+      templateRef: template:default/open-infra-review-v3
+      templateDigest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      bindingRevision: payments-v3
+      parameters:
+        project: destination.fullName
+        target: destination.branch
+        ticket: request.id
+        service: intent.name
+        changes:
+          from: preview.files
+          fields: { file: path, text: contentUtf8 }
+      result:
+        kind: PR
+        created: { pointer: /pullRequest/created, equals: true }
+        number: /pullRequest/number
+        url: /pullRequest/url
+      reviewLink:
+        path: /platform/infra/pulls/{number}
+
+# Separate platform policy, under iacstack.requests.flowPolicies.
+# Expired by design. Set these attestations only after testing actual host controls.
+flowPolicies:
+  - catalog: platform
+    destination: payments
+    bindingRevision: payments-v3
+    target: git.intra.example/platform/infra@main
+    templateRef: template:default/open-infra-review-v3
+    templateDigest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    expires: "2000-01-01T00:00:00Z"
+    immutableExecution: true
+    targetConfined: true
+    delegatedOnly: true
+    authorizationAtWrite: true
+    replayProtected: true

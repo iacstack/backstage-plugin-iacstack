@@ -43,3 +43,5 @@ For new architecture-affecting work, read relevant records and contracts during 
 - [ADR 0027 — Exclusive parent creation and individual plan authority](0027-governed-intent-and-review.md) · Accepted
 
 - [ADR 0028 — Host navigation and frontend compatibility](0028-host-navigation.md) · Accepted
+
+- [ADR 0030 — Authorized Scaffolder workflows by destination](0030-authorized-scaffolder-flows.md) · Accepted

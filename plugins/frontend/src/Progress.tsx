@@ -234,11 +234,11 @@ export function StatusBadge({ value, label = value }: { value: string; label?: s
   const { t } = useLanguage();
   const [tone, Icon] = /^(verified|synced|no changes)$/i.test(value)
     ? (['good', CheckCircle2] as const)
-    : /^(failed|refused|denied|deny|rejected|closed|blocked|taskFailed|clusterDenied|scmDenied)$/i.test(
+    : /^(failed|flowFailed|refused|denied|deny|rejected|closed|blocked|taskFailed|clusterDenied|scmDenied)$/i.test(
           value,
         )
       ? (['bad', CircleX] as const)
-      : /^(running|applying|pending|queued|registered|received|submitted|open|planning|authorization requested|approved|merged|proposed|accepted|decision accepted)$/i.test(
+      : /^(running|applying|pending|queued|registered|received|submitted|open|planning|authorization requested|approved|merged|proposed|mrCreated|prCreated|accepted|decision accepted)$/i.test(
             value,
           )
         ? (['live', Clock3] as const)

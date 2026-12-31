@@ -1,5 +1,7 @@
 # RFC — Trusted publication and independent Git observation
 
+[ADR 0030](../adr/0030-authorized-scaffolder-flows.md) introduces a separate [workflow receipt](../scaffolder-flows.md) for explicitly configured consumption destinations. The independent reader and writer requirements below continue for the registered contract.
+
 **Accepted design · IaC Stack for Backstage 0.5.0 · 2026-12-30 UTC**
 
 [Current contract](https://github.com/iacstack/backstage-plugin-iacstack/blob/2e4bdd2b914945a05d9ff118677da51cb0d43c58/docs/scm.md) · [ADR 0025](../adr/0025-host-publishers.md) · [Request lifecycle](rfc-request-access.md)

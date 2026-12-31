@@ -68,7 +68,11 @@ export function createIacstackBackend(bindings?: Pick<HostPublishing, 'readers'>
           registry.addPermissions(permissions);
           const configAccess = readSettings(config);
           const cfg = journalSettings.optional().parse(config.getOptional('iacstack.requests'));
-          const store = cfg ? await openStore(database, cfg) : undefined;
+          const store = cfg
+            ? await openStore(database, cfg, () =>
+                config.getOptional('iacstack.requests.observations'),
+              )
+            : undefined;
           permit(store || !configAccess.catalogs.some((c) => c.grants.some((g) => g.history)));
           permit(store || !configAccess.scopes.some((s) => s.platformLab));
           if (store && cfg?.maintenance?.enabled) {
@@ -156,6 +160,30 @@ export function createIacstackBackend(bindings?: Pick<HostPublishing, 'readers'>
                   (await discovery.getBaseUrl('scaffolder')) + '/v2/tasks/' + id,
                   token,
                 );
+              },
+              (req) => {
+                async function call(
+                  service: 'catalog' | 'scaffolder',
+                  path: string,
+                  submission?: Parameters<typeof taskJson>[2],
+                ) {
+                  const credentials = await auth.credentials(req, { allow: ['user'] });
+                  permit(!credentials.principal.actor);
+                  const { token } = await serviceAuth.getPluginRequestToken({
+                    onBehalfOf: credentials,
+                    targetPluginId: service,
+                  });
+                  return taskJson((await discovery.getBaseUrl(service)) + path, token, submission);
+                }
+                return {
+                  entity: (ref) => call('catalog', '/entities/by-name/template/' + ref.slice(9)),
+                  dispatch: (input) => call('scaffolder', '/v2/tasks', input),
+                  read: (id, events) =>
+                    call(
+                      'scaffolder',
+                      '/v2/tasks/' + encodeURIComponent(id) + (events ? '/events' : ''),
+                    ),
+                };
               },
             ),
           );

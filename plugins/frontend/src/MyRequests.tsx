@@ -53,6 +53,9 @@ type Detail = Item & {
       };
     }[];
   };
+  customerFlow?: boolean;
+  reviewApproval?: 'approved' | 'rejected';
+  proposal?: { kind: 'PR' | 'MR'; source: 'recipe' | 'flow'; at: string; url?: string };
   git?: string;
   gitObservedAt?: string;
   reason?: string;
@@ -66,6 +69,8 @@ type Detail = Item & {
     name: string;
     status: string;
     sync?: string;
+    correlated?: boolean;
+    syncAt?: string;
     handle?: string;
     reason?: string;
     drift?: string;
@@ -81,6 +86,10 @@ type Detail = Item & {
 };
 type Event = { name?: string; at: string; status: string; seq: number };
 const labels: Record<string, string> = {
+  prCreated: 'PR created',
+  mrCreated: 'MR created',
+  flowCompleted: 'Task completed',
+  flowFailed: 'Task failed',
   registered: 'Registered',
   queued: 'Queued',
   received: 'Received',
@@ -109,8 +118,10 @@ function terminal(result: View) {
   )
     return true;
   if (
-    d.reason ||
-    (d.mode === 'git' && (d.git !== 'merged' || stale(d.gitObservedAt ?? d.observedAt)))
+    (d.reason && !d.items.every((n) => n.correlated)) ||
+    (d.mode === 'git' &&
+      !d.items.every((n) => n.correlated) &&
+      (d.git !== 'merged' || stale(d.gitObservedAt ?? d.observedAt)))
   )
     return false;
   return (
@@ -119,7 +130,7 @@ function terminal(result: View) {
       (n) =>
         !n.reason &&
         !stale(n.observedAt ?? d.observedAt) &&
-        (d.mode === 'git' ? n.sync === 'Synced' : n.status === 'accepted') &&
+        (d.mode === 'git' ? n.correlated || n.sync === 'Synced' : n.status === 'accepted') &&
         (['Verified', 'No changes', 'failed'].includes(n.state) || n.approval === 'Rejected'),
     )
   );
@@ -265,17 +276,69 @@ function RequestView({
                 <p>{t('The parent was accepted. Execution remains unverified.')}</p>
               )}
               {d.status === 'partial' && <Guidance reason="partial" />}
-              <Guidance
-                reason={
-                  d.reason ??
-                  (d.git === 'open' || d.git === 'closed'
-                    ? d.git
-                    : d.status === 'partial'
-                      ? undefined
-                      : d.status)
-                }
-              />
-              {stale(d.observedAt) && badge('Stale')}
+              {d.proposal && (
+                <div className="ia-proposal-receipt">
+                  <strong>{t(d.proposal.kind === 'MR' ? 'MR created' : 'PR created')}</strong>
+                  {d.proposal.url && /^https:\/\//.test(d.proposal.url) && (
+                    <>
+                      {' '}
+                      ·{' '}
+                      <a href={d.proposal.url} target="_blank" rel="noreferrer">
+                        {t(d.proposal.kind === 'MR' ? 'View MR' : 'View PR')}
+                      </a>
+                    </>
+                  )}
+                  <small>
+                    {' '}
+                    ·{' '}
+                    {t(
+                      d.proposal.source === 'flow'
+                        ? 'Reported by the authorized workflow'
+                        : 'Verified by the repository integration',
+                    )}{' '}
+                    · {date(d.proposal.at)}
+                  </small>
+                  {!d.items.some((n) => n.correlated || n.sync === 'Synced') &&
+                    d.git !== 'merged' &&
+                    d.git !== 'closed' && (
+                      <p>{t('After the merge, track resource creation in My Requests.')}</p>
+                    )}
+                </div>
+              )}
+              {d.customerFlow && d.status === 'flowCompleted' && (
+                <p>
+                  {t(
+                    'Task completed without confirmation of PR or MR creation. Ask the platform team to check the original task. Do not resubmit.',
+                  )}
+                </p>
+              )}
+              {d.customerFlow && d.status === 'refused' && (
+                <p>
+                  {t(
+                    'Submission stopped before dispatch. Check the configuration and preview again.',
+                  )}
+                </p>
+              )}
+              {!(
+                d.customerFlow &&
+                (d.proposal ||
+                  d.status === 'refused' ||
+                  (d.status === 'flowCompleted' && !d.reason))
+              ) && (
+                <Guidance
+                  reason={
+                    d.reason ??
+                    (d.git === 'open' || d.git === 'closed'
+                      ? d.git
+                      : d.status === 'partial'
+                        ? undefined
+                        : d.status)
+                  }
+                />
+              )}
+              {(!d.customerFlow || d.items.some((n) => n.observedAt)) &&
+                stale(d.observedAt) &&
+                badge('Stale')}
               {!d.composition && d.items.length > 0 && (
                 <p>
                   {t('Verified resources')} ·{' '}
@@ -283,11 +346,11 @@ function RequestView({
                     d.items.filter(
                       (n) =>
                         !n.reason &&
-                        !(d.mode === 'git' && gitOld) &&
+                        !(d.mode === 'git' && !n.correlated && gitOld) &&
                         !stale(n.observedAt ?? d.observedAt) &&
                         n.state === 'Verified' &&
                         (d.mode === 'git'
-                          ? n.sync === 'Synced' && d.git === 'merged'
+                          ? n.correlated || (n.sync === 'Synced' && d.git === 'merged')
                           : n.status === 'accepted'),
                     ).length
                   }
@@ -314,7 +377,15 @@ function RequestView({
                   t('Task not confirmed')
                 )}
               </li>
-              {d.mode === 'git' && (
+              {d.reviewApproval && !gitOld && (
+                <li>
+                  {t(
+                    d.reviewApproval === 'approved' ? 'Git review approved' : 'Git review rejected',
+                  )}{' '}
+                  · {t('This decision does not approve the infrastructure plan.')}
+                </li>
+              )}
+              {d.mode === 'git' && ((!d.customerFlow && !d.proposal) || d.git) && (
                 <>
                   <li>
                     {t('Git review')} · {badge(gitOld ? 'Stale' : (d.git ?? 'unknown'))}{' '}
@@ -324,7 +395,7 @@ function RequestView({
                         {t('Observed at')} · {date(d.gitObservedAt)}
                       </small>
                     )}
-                    {!gitOld && d.url && /^https:\/\//.test(d.url) && (
+                    {!d.proposal && !gitOld && d.url && /^https:\/\//.test(d.url) && (
                       <>
                         {' '}
                         ·{' '}
@@ -416,7 +487,10 @@ function RequestView({
             )}
             {!d.composition &&
               d.items.map((n) => {
-                const old = stale(n.observedAt ?? d.observedAt) || (d.mode === 'git' && gitOld);
+                const old =
+                  (!d.customerFlow || !!n.observedAt) &&
+                  (stale(n.observedAt ?? d.observedAt) ||
+                    (d.mode === 'git' && !n.correlated && gitOld));
                 const git = d.mode === 'git';
                 return (
                   <article className="ia-card ia-requests" key={n.name}>
@@ -448,7 +522,9 @@ function RequestView({
                         {t('Delivery')} · {badge(n.status)}
                       </p>
                     )}
-                    {old ? (
+                    {(d.customerFlow || d.proposal) && !n.correlated && !n.sync && !n.observedAt ? (
+                      <p>{t('No cluster confirmation yet.')}</p>
+                    ) : old ? (
                       <>
                         {badge('Stale')}
                         <Guidance reason={n.reason ?? d.reason ?? 'unavailable'} />
@@ -456,9 +532,10 @@ function RequestView({
                     ) : (
                       <>
                         <ol className="ia-timeline">
-                          {git && (
+                          {git && ((!n.correlated && !d.customerFlow) || n.sync) && (
                             <li>
-                              {t('Synchronization')} · {badge(n.sync ?? 'Unknown')}
+                              {t('Synchronization')} · {badge(n.sync ?? 'Unknown')}{' '}
+                              {n.syncAt && date(n.syncAt)}
                             </li>
                           )}
                           {n.policy && (
@@ -499,9 +576,9 @@ function RequestView({
                             )}
                           </p>
                         )}
-                        {(!git || d.git === 'merged') &&
+                        {(!git || n.correlated || (!d.customerFlow && d.git === 'merged')) &&
                           (!d.reason || n.reason || d.status === 'partial') && (
-                            <Guidance reason={nextStep(n, git)} />
+                            <Guidance reason={nextStep(n, git && !n.correlated)} />
                           )}
                         {!!n.outputs && <pre>{JSON.stringify(n.outputs, null, 2)}</pre>}
                       </>
@@ -557,6 +634,10 @@ function RequestView({
             'queued',
             'received',
             'proposed',
+            'prCreated',
+            'mrCreated',
+            'flowCompleted',
+            'flowFailed',
             'accepted',
             'partial',
             'refused',
