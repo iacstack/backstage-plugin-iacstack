@@ -1,4 +1,4 @@
-// RFC 013 at 763baf9. The wire contract is separate from the lab-only runtime gate.
+// RFC 013 at 81e31b0. The wire contract is separate from the lab-only runtime gate.
 import { isDeepStrictEqual as equal } from 'node:util';
 import { RE2JS } from 're2js';
 import { z } from 'zod';
@@ -25,7 +25,7 @@ const discovery = z.object({
   composition: z.string(),
   catalog: z.string(),
   outputContracts: z.string(),
-  history: z.string(),
+  history: z.literal('disabled'),
 });
 export function platformCapabilities(raw: unknown, expected: string, now = Date.now()) {
   const c = discovery.parse(raw);
@@ -35,7 +35,7 @@ export function platformCapabilities(raw: unknown, expected: string, now = Date.
     composition: c.composition === 'v1alpha1' && c.catalog === 'v1',
     catalog: c.catalog === 'v1',
     impact: c.outputContracts === 'v2',
-    attempts: c.history === 'v1',
+    attempts: false,
   };
 }
 

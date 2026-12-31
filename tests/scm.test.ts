@@ -6,8 +6,9 @@ import { join } from 'node:path';
 import { ConfigReader } from '@backstage/config';
 import { readFileSync } from 'node:fs';
 import { goldenInput } from '../plugins/backend/src/blueprint';
-import { access, settings } from '../plugins/backend/src/access';
+import { access, labRevision, settings } from '../plugins/backend/src/access';
 import { repository, unavailable } from '../plugins/backend/src/scm';
+import { deliverComposition, previewComposition } from '../plugins/backend/src/platform';
 import { transport } from '../lab/scm-transport';
 
 const pin = 'a'.repeat(40);
@@ -63,17 +64,66 @@ async function setup(
     target.cluster = 'golden';
     target.namespace = 'day2-operations';
   }
-  const repo = () =>
-    repository(net.config)(target, {
-      task: { id: 'fixture' },
-      createTemporaryDirectory: async () => dir,
-      getInitiatorCredentials: async () => {
-        throw Error('unexpected');
+  const repo = (namespace = target.namespace) =>
+    repository(net.config)(
+      { ...target, namespace },
+      {
+        task: { id: 'fixture' },
+        createTemporaryDirectory: async () => dir,
+        getInitiatorCredentials: async () => {
+          throw Error('unexpected');
+        },
       },
-    });
+    );
   return { net, repo };
 }
 for (const provider of ['github', 'gitlab'] as const) {
+  test(
+    provider + ' I6 preparation sends only the previewed parent through the local transport',
+    async (t) => {
+      const { net, repo } = await setup(t, provider);
+      const vector = (file: string) =>
+        JSON.parse(
+          readFileSync(
+            'conformance/controller/0.9.0/' + labRevision.slice(0, 7) + '/' + file + '.json',
+            'utf8',
+          ),
+        );
+      const request = vector('request');
+      const { templateRef, parameters } = request.spec;
+      const preview = () =>
+        previewComposition(
+          {
+            tenant: 'lab',
+            user: 'user:default/reviewer',
+            cluster: 'east',
+            namespace: request.metadata.namespace,
+            grant: 'db',
+            policy: 'a'.repeat(64),
+            configRevision: 'demo',
+            pin: { ...templateRef, commit: vector('ready').status.template.commit },
+            delivery: { mode: 'git', repository: 'b'.repeat(64), base: pin, root: 'infra' },
+          },
+          vector('capabilities'),
+          vector('catalog'),
+          { model: 'composition', name: request.metadata.name, templateRef, parameters },
+          Date.parse('2026-01-01T00:00:00Z'),
+        );
+      const proposal = preview();
+      assert.equal(proposal.specDigest, vector('preview').specDigest);
+      const result = await deliverComposition(proposal.stamp, async () => preview(), {
+        mode: 'git',
+        task: 'fixture',
+        scm: await repo(request.metadata.namespace),
+      });
+      assert.equal(result.state, 'proposed');
+      assert.equal(net.receipts.length, 1);
+      assert.deepEqual(net.receipts[0].files, [
+        { path: 'infra/east/payments/payments-db.yaml', content: proposal.content },
+      ]);
+      assert.deepEqual(JSON.parse(proposal.content), request);
+    },
+  );
   test(
     provider + ' verifies a reviewed head and merge independently of untrusted link metadata',
     async (t) => {

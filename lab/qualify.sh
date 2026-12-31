@@ -4,7 +4,11 @@ set -euo pipefail
 umask 077
 export IACSTACK_LAB
 IACSTACK_LAB=$(realpath "${1:?private lab directory}")
-suite=${2:-extended}
+suite=${2:-i6-prepare}
+case "$suite" in
+  i6-prepare|i6-kind) exec bash lab/prepare050.sh "$suite" ;;
+esac
+# Historical baseline and exact staged release lane only.
 [[ "$suite" == baseline || "$suite" == extended ]]
 bash lab/install.sh "$IACSTACK_LAB"
 bash lab/access.sh "$IACSTACK_LAB"

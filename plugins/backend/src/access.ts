@@ -148,7 +148,7 @@ const grant = z
       (!g.reviewerGroup || g.actions.includes('review')),
   );
 // An explicit, temporary loopback attestation. This is never a release profile.
-export const labRevision = '763baf977a9776784f60452cab6b154c12511663';
+export const labRevision = '81e31b07149e99becf37a5012faa8b7c2860ff6c';
 const labProfile = z
   .object({
     profile: z.literal('lab'),

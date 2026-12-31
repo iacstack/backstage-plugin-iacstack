@@ -10,18 +10,16 @@ import {
   deliverComposition,
   observeComposition,
 } from '../plugins/backend/src/platform';
-import {
-  childBinding,
-  retainedAttempts,
-  selectiveImpact,
-} from '../plugins/backend/src/platformEvidence';
+import { childBinding, selectiveImpact } from '../plugins/backend/src/platformEvidence';
 import { type Change } from '../plugins/backend/src/scm';
 import { apiVersion } from '../plugins/backend/src/contract';
 const bytes = (name: string) =>
-  readFileSync('conformance/controller/0.9.0/763baf9/' + name + '.json', 'utf8');
+  readFileSync('conformance/controller/0.9.0/81e31b0/' + name + '.json', 'utf8');
 const file = (name: string) => JSON.parse(bytes(name));
 const now = Date.parse('2026-12-30T16:02:00Z');
-const capabilities = file('capabilities'),
+const activeAt = Date.parse('2026-01-01T00:00:00Z');
+// A renewed lease for the later synthetic observations. Discovery reads the original bytes.
+const capabilities = { ...file('capabilities'), readyUntil: new Date(now + 60000).toISOString() },
   catalog = file('catalog'),
   request = file('request'),
   ready = file('ready');
@@ -64,12 +62,14 @@ test('platform v1 gates capabilities independently and refuses an absent or conf
     impact: false,
     attempts: false,
   });
-  assert.deepEqual(platformCapabilities({ ...capabilities, history: 'disabled' }, 'demo', now), {
+  assert.deepEqual(platformCapabilities(file('capabilities'), 'demo', activeAt), {
     composition: true,
     catalog: true,
     impact: true,
     attempts: false,
   });
+  assert.throws(() => platformCapabilities(file('capabilities'), 'demo', activeAt + 180000));
+  assert.throws(() => platformCapabilities(file('capabilities'), 'demo', now));
   assert.throws(() => platformCapabilities(capabilities, 'demo', now + 60000));
   assert.throws(() => platformCapabilities(capabilities, 'changed', now));
   assert.deepEqual(platformCatalog(catalog, 'demo', []), []);
@@ -197,56 +197,44 @@ test('only matching receipt, generation, immutable package and complete current 
     /IdentityChanged/,
   );
 });
-const history = file('history');
-const parent = history.items[0].composition;
-const ref = { namespace: 'payments', name: 'db', uid: history.stackUID, generation: 2 };
-const auth = {
-  scope: 'one',
-  ref,
-  parent,
-  capabilities,
-  configRevision: 'demo',
-  allows: () => true,
+const child = ready.status.children[0];
+const parent = {
+  name: ready.metadata.name,
+  namespace: ready.metadata.namespace,
+  uid: ready.metadata.uid,
+  childID: child.id,
+  templateVersion: ready.status.template.version,
+  templateCommit: ready.status.template.commit,
+  templateDigest: ready.status.template.digest,
 };
-const raw = { kind: 'IaCStack', apiVersion, metadata: ref, status: { executionHistory: history } };
-test('bounded execution history binds the current UID and frozen parent, checks retention and invalidates changed pages', () => {
-  const read = (params = {}, ctx = auth, stack = raw, at = now) =>
-    retainedAttempts(ctx, stack, params, at);
-  const r = read();
-  assert.equal(r.items[0].outcome, 'Ready');
-  assert.doesNotMatch(JSON.stringify(r), /parent-1|child-1|templateDigest/);
-  assert.equal(read({ handle: r.items[0].handle }).items.length, 1);
-  assert.equal(
-    read({}, { ...auth, parent: { ...parent, templateCommit: 'd'.repeat(40) } }).items.length,
+const ref = {
+  namespace: parent.namespace,
+  name: child.name,
+  uid: child.uid,
+  generation: child.generation,
+};
+const auth = { ref, capabilities, configRevision: 'demo', allows: () => true };
+const raw = { kind: 'IaCStack', apiVersion, metadata: ref };
+test('only an explicit history disabled string permits I6 discovery or preview', () => {
+  for (const history of [
+    undefined,
+    null,
+    false,
     0,
-  );
-  assert.equal(read({}, { ...auth, parent: undefined }).items.length, 0);
-  const expired = structuredClone(raw);
-  expired.status.executionHistory.items[0].expiresAt = new Date(now).toISOString();
-  assert.equal(read({}, auth, expired).availability, 'Expired');
-  assert.throws(() => read({}, { ...auth, allows: () => false }), /Forbidden/);
-  assert.throws(
-    () => read({}, auth, { ...raw, metadata: { ...ref, uid: 'same-name' } }),
-    /IdentityChanged/,
-  );
-  assert.throws(
-    () =>
-      read({}, auth, {
-        ...raw,
-        status: { executionHistory: { ...history, stackUID: 'same-name' } },
-      }),
-    /IdentityChanged/,
-  );
-  const two = structuredClone(raw),
-    w = two.status.executionHistory;
-  w.items.push({ ...w.items[0], ordinal: 2, id: 'run-2', sequence: 2 });
-  w.nextOrdinal = 3;
-  const page = read({ limit: 1 }, auth, two);
-  assert.equal(page.items[0].sequence, 2);
-  const next = { limit: 1, cursor: page.nextCursor };
-  assert.equal(read(next, auth, two).items[0].sequence, 1);
-  assert.throws(() => read(next, { ...auth, scope: 'another' }, two), /PageChanged/);
-  assert.throws(() => read(next, auth, raw), /PageChanged/);
+    {},
+    [],
+    'v1',
+    'enabled',
+    'unknown',
+    'Disabled',
+  ]) {
+    const invalid = JSON.parse(JSON.stringify({ ...capabilities, history }));
+    assert.throws(() => platformCapabilities(invalid, 'demo', now));
+    for (const delivery of [git, direct])
+      assert.throws(() =>
+        previewComposition({ ...config, delivery }, invalid, catalog, order, now),
+      );
+  }
 });
 test('impact is the authorized Controller verdict per edge and never a client-computed check', () => {
   const view = file('impact');
@@ -284,19 +272,7 @@ test('impact is the authorized Controller verdict per edge and never a client-co
   }
 });
 
-test('18f993b projections handle incomplete edges, opaque source digests and explicit HistoryGap', () => {
-  const data = structuredClone(raw);
-  const w = data.status.executionHistory;
-  w.items[0].resolvedRevision = 'sha256:' + 'a'.repeat(64);
-  assert.equal(
-    retainedAttempts(auth, data, {}, now).items[0].revision,
-    w.items[0].resolvedRevision,
-  );
-  delete w.items;
-  w.partial = true;
-  w.reason = 'HistoryGap';
-  const gap = retainedAttempts(auth, data, {}, now);
-  assert.ok(gap.partial && gap.availability === 'Unavailable');
+test('incomplete edges stay unknown and unrelated status fields are never read', () => {
   const edge = {
     targetUID: ref.uid,
     targetGeneration: ref.generation,
@@ -305,7 +281,15 @@ test('18f993b projections handle incomplete edges, opaque source digests and exp
     reason: 'Unavailable',
   };
   const view = { schema: 'iacstack.io/impact/v2', items: [edge], partial: true };
-  const target = { ...raw, status: { dependencyImpactV2: view } };
+  const target = {
+    ...raw,
+    status: {
+      dependencyImpactV2: view,
+      get executionHistory() {
+        throw Error('unexpected history read');
+      },
+    },
+  };
   const source = { ref: { ...ref, name: 'network', uid: 'net-1' }, sequence: 2, revision: 'abc' };
   assert.equal(selectiveImpact(auth, target, source, now).assessment, 'Unknown');
   Object.assign(edge, { sourceUID: 'net-1', assessment: 'NotSubscribed' });
@@ -339,12 +323,14 @@ test('discovery performs only named ConfigMap reads in the trusted namespace', a
       };
     },
   };
-  assert.equal((await platformDiscovery(trusted, reader, now)).entries.length, 1);
+  assert.equal((await platformDiscovery(trusted, reader, activeAt)).entries.length, 1);
   assert.deepEqual(reads, [
     '/api/v1/namespaces/platform/configmaps/iacstack-capabilities',
     '/api/v1/namespaces/platform/configmaps/payments-public',
   ]);
-  await assert.rejects(platformDiscovery(trusted, { ...reader, allowed: async () => false }, now));
+  await assert.rejects(
+    platformDiscovery(trusted, { ...reader, allowed: async () => false }, activeAt),
+  );
   assert.equal(reads.length, 2);
 });
 test('a matching child name cannot substitute for a protected parent and immutable revision', () => {

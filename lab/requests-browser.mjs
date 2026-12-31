@@ -71,7 +71,7 @@ try {
       : r.abort(),
   );
   const platform = (file) =>
-    JSON.parse(readFileSync('conformance/controller/0.9.0/763baf9/' + file + '.json', 'utf8'));
+    JSON.parse(readFileSync('conformance/controller/0.9.0/81e31b0/' + file + '.json', 'utf8'));
   const vector = platform('request');
   let compositionDetail;
   await page.exposeFunction('api', async (path, body) => {
@@ -107,6 +107,7 @@ try {
         items: [{ name: vector.metadata.name, state: 'unknown' }],
         composition: {
           phase: 'Failed',
+          historyReason: 'attemptsDisabled',
           complete: false,
           specDigest: platform('preview').specDigest,
           children: [
@@ -116,20 +117,6 @@ try {
               phase: 'Failed',
               observedAt: new Date().toISOString(),
               impacts: [{ source: 'network', assessment: 'NotSubscribed' }],
-              attempts: {
-                availability: 'Available',
-                items: [
-                  {
-                    handle: 'a',
-                    ordinal: 1,
-                    closure: 'Confirmed',
-                    outcome: 'Failed',
-                    reason: 'ExecutionFailed',
-                    recordedAt: row.created,
-                    expiresAt: row.created,
-                  },
-                ],
-              },
             },
           ],
         },
@@ -429,8 +416,9 @@ try {
   await page.goto('https://portal.invalid/iacstack?area=myRequests&request=' + id);
   await mount();
   await page.getByText(/NotSubscribed/).waitFor();
-  await page.getByText(/Retained attempts/).click();
-  await page.getByText(/ExecutionFailed/).waitFor();
+  await page.getByText(/Controller has disabled attempt history/).waitFor();
+  await page.getByRole('heading', { name: 'Delivery history', exact: true }).waitFor();
+  assert.equal(await page.getByText(/Retained attempts/).count(), 0);
   const beforeDiagnostics = [...writes];
   const parent = {
     ...row,

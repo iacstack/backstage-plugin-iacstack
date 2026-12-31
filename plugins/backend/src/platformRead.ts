@@ -4,7 +4,7 @@ import { apiVersion, Failure, hash, id, requireThat } from './contract';
 import type { Session } from './libraries';
 import { sha256 } from './offering';
 import { platformCapabilities, observeComposition, previewComposition } from './platform';
-import { childBinding, retainedAttempts, selectiveImpact } from './platformEvidence';
+import { childBinding, selectiveImpact } from './platformEvidence';
 import { discoverLab } from './platformLab';
 import type { Evidence } from './proposals';
 import { labGrant, type RequestStore } from './requestStore';
@@ -178,7 +178,6 @@ export async function compositionProgress(
   if (s.phase === 'Blocked' || !s.renderDigest)
     return { ...pending, phase: s.phase === 'Ready' ? 'Unknown' : s.phase, reason: s.reason };
   const observation = observeComposition(preview, { uid, generation }, raw);
-  const scope = hash([tenant, p.user, grant.id, row.id, uid, a.grant.identity, enabled]);
   const load = async (child: (typeof observation.children)[number]) => {
     const { name, id: childID } = child;
     requireThat(child.uid && child.generation, 503, 'Unavailable');
@@ -188,7 +187,7 @@ export async function compositionProgress(
     permit(review.allowed && !review.denied);
     const ref = { name, namespace, uid: child.uid, generation: child.generation };
     const stack = await c.call(c.base + resources.stack + '/' + name);
-    const owner = childBinding(stack, ref, {
+    childBinding(stack, ref, {
       namespace,
       name: node.name,
       uid,
@@ -213,9 +212,7 @@ export async function compositionProgress(
       })
       .parse(stack);
     const auth = {
-      scope,
       ref,
-      parent: owner,
       capabilities: caps,
       configRevision: lab.configRevision,
       allows: a.allowed,
@@ -249,20 +246,8 @@ export async function compositionProgress(
       : partial
         ? 'unavailable'
         : undefined;
-  const historyReason = !a.allowed('requests.readAttempts')
-    ? 'attemptsDenied'
-    : !enabled.attempts
-      ? 'attemptsDisabled'
-      : undefined;
+  const historyReason = a.allowed('requests.readAttempts') ? 'attemptsDisabled' : 'attemptsDenied';
   const children = loaded.map(({ auth, stack, child, stale }) => {
-    let attempts;
-    if (!historyReason) {
-      try {
-        attempts = retainedAttempts(auth, stack, { limit: 32 });
-      } catch {
-        attempts = { availability: 'Unavailable' as const, items: [] };
-      }
-    }
     const impacts =
       enabled.impact && a.allowed('requests.readImpact')
         ? (entry.dependencies?.[child.id] ?? []).flatMap((key) => {
@@ -291,7 +276,6 @@ export async function compositionProgress(
       name: child.name,
       phase: stale ? 'Stale' : child.phase,
       observedAt: child.observedAt,
-      attempts,
       impacts,
     };
   });

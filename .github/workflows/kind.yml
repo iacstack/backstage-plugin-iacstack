@@ -5,8 +5,17 @@ on:
     inputs:
       suite:
         type: choice
-        options: [baseline, extended]
-        default: extended
+        options: [i6-prepare, i6-kind, baseline, extended]
+        default: i6-prepare
+        required: true
+      reviewed_sha:
+        description: Exact reviewed Backstage development SHA for I6 only
+        type: string
+      driver:
+        description: Single disposable workflow engine for i6-kind
+        type: choice
+        options: [argo, tekton]
+        default: argo
       candidate_run:
         description: Successful main validate run (both identifiers required for release qualification)
         type: string
@@ -16,7 +25,54 @@ on:
 permissions:
   contents: read
 jobs:
+  prepare:
+    if: inputs.suite == 'i6-prepare' || inputs.suite == 'i6-kind'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      REVIEWED_SHA: ${{ inputs.reviewed_sha }}
+      CANDIDATE_RUN: ${{ inputs.candidate_run }}
+      CANDIDATE_ARTIFACT: ${{ inputs.candidate_artifact_id }}
+      SUITE: ${{ inputs.suite }}
+      DRIVER: ${{ inputs.driver }}
+    steps:
+      - name: Require a reviewed development head on a standard public hosted runner
+        run: |
+          set -euo pipefail
+          [[ $RUNNER_ENVIRONMENT == github-hosted && $GITHUB_REPOSITORY == iacstack/backstage-plugin-iacstack ]]
+          [[ $GITHUB_REF == refs/heads/dev/backstage-v0.5.0 && $GITHUB_SHA == "$REVIEWED_SHA" ]]
+          [[ -z $CANDIDATE_RUN && -z $CANDIDATE_ARTIFACT ]]
+          jq -e '.repository.visibility == "public"' "$GITHUB_EVENT_PATH" >/dev/null
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+      - name: Verify Linux tools
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          mkdir -m 700 tools i6
+          curl -fsSL --retry 3 https://get.helm.sh/helm-v3.19.4-linux-amd64.tar.gz -o helm.tar.gz
+          echo '759c656fbd9c11e6a47784ecbeac6ad1eb16a9e76d202e51163ab78504848862  helm.tar.gz' | sha256sum -c -
+          tar -xzf helm.tar.gz --strip-components=1 -C tools linux-amd64/helm
+          echo "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
+          if [[ $SUITE == i6-kind ]]; then
+            curl -fsSL --retry 3 https://kind.sigs.k8s.io/dl/v0.30.0/kind-linux-amd64 -o tools/kind
+            echo '517ab7fc89ddeed5fa65abf71530d90648d9638ef0c4cde22c2c11f8097b8889  tools/kind' | sha256sum -c -
+            curl -fsSL --retry 3 https://dl.k8s.io/release/v1.35.0/bin/linux/amd64/kubectl -o tools/kubectl
+            echo 'a2e984a18a0c063279d692533031c1eff93a262afcc0afdc517375432d060989  tools/kubectl' | sha256sum -c -
+            chmod 700 tools/kind tools/kubectl
+            python3 -m venv i6-venv
+            i6-venv/bin/python -m pip install --only-binary=:all: PyYAML==6.0.3
+            echo "$RUNNER_TEMP/i6-venv/bin" >> "$GITHUB_PATH"
+          fi
+      - name: Prepare I6 without release or delivery credentials
+        run: bash lab/qualify.sh "$RUNNER_TEMP/i6" "$SUITE"
   offline:
+    if: inputs.suite == 'baseline' || inputs.suite == 'extended'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -37,10 +93,12 @@ jobs:
         id: candidate
         env:
           GH_TOKEN: ${{ github.token }}
+          REVIEWED_SHA: ${{ inputs.reviewed_sha }}
           CANDIDATE_RUN: ${{ inputs.candidate_run }}
           CANDIDATE_ARTIFACT: ${{ inputs.candidate_artifact_id }}
         run: |
           set -euo pipefail
+          test -z "$REVIEWED_SHA"
           if [[ -z "$CANDIDATE_RUN" && -z "$CANDIDATE_ARTIFACT" ]]; then exit 0; fi
           [[ "$GITHUB_REPOSITORY" == iacstack/backstage-plugin-iacstack && "$GITHUB_REF" == refs/heads/main ]]
           [[ "$CANDIDATE_RUN" =~ ^[1-9][0-9]*$ && "$CANDIDATE_ARTIFACT" =~ ^[1-9][0-9]*$ ]]

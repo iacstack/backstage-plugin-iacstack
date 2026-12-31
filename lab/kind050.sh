@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# Hosted Linux only. Reuse the pinned I6 setup functions without running its test matrix.
+set -euo pipefail
+umask 077
+[[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted && ${GITHUB_EVENT_NAME:-} == workflow_dispatch ]]
+[[ $GITHUB_REPOSITORY == iacstack/backstage-plugin-iacstack && $GITHUB_SHA == "$REVIEWED_SHA" ]]
+[[ $GITHUB_REF == refs/heads/dev/backstage-v0.5.0 && $IACSTACK_LAB == "$RUNNER_TEMP/i6" ]]
+[[ $DRIVER == argo || $DRIVER == tekton ]]
+jq -e '.repository.visibility == "public"' "$GITHUB_EVENT_PATH" >/dev/null
+[[ -z ${DOCKER_HOST:-} && -z ${DOCKER_CONTEXT:-} && $(docker context show) == default ]]
+[[ $(docker context inspect default --format '{{.Endpoints.docker.Host}}') == unix:///var/run/docker.sock ]]
+[[ $(docker info --format '{{.OSType}}') == linux ]]
+export CANDIDATE=${1:?controller sha} PARITY_BINARY=terraform IACSTACK_INSTALLATION_NAMESPACE=production
+test "$CANDIDATE" = "$(jq -er .revision conformance/controller/0.9.0/revision.json)"
+export LAB="iacstack-rfc005-007-p$GITHUB_RUN_ID-0-$GITHUB_RUN_ATTEMPT"
+export D="$RUNNER_TEMP/$LAB"
+export PATH="$D:$PATH" KUBECONFIG="$D/kubeconfig"
+unset QUALIFY_UPGRADE PARITY_COMPOSE
+mkdir "$D"
+root=$PWD
+cd "$IACSTACK_LAB/controller"
+cleanup() {
+  if [[ -f "$D/created" ]]; then
+    bash "$IACSTACK_LAB/controller/tests/e2e/parity/kind.sh" down || exit 1
+    test ! -e "$KUBECONFIG" || exit 1
+    echo "Removed owned cluster and lab images for $LAB"
+  fi
+}
+trap cleanup EXIT
+cp -a . "$D/tree"
+cd "$D/tree"
+python3 -B tests/e2e/platform/prepare.py
+bash tests/e2e/parity/kind.sh "$DRIVER"
+test "$(kubectl config current-context)" = "kind-$LAB"
+test "$(cat "$D/created")" = "$LAB"
+test "$(kubectl get nodes -o name)" = "node/$LAB-control-plane"
+# Install the source chart, enable Outputs V2 and prepare an operator-owned local catalog.
+# The setup identity is never passed to the plugin. No parent or execution is submitted.
+python3 -B - <<'PY'
+import json, os, sys
+from pathlib import Path
+sys.path.insert(0, str(Path("tests/e2e/platform").resolve()))
+import live
+from live import b, composition, D, get, command, cli, NS
+if not __debug__ or Path(os.environ["KUBECONFIG"]) != D / "kubeconfig":
+    raise SystemExit("Invalid isolated context")
+if live.ARGO:
+    b.setup()
+cfg = json.loads(command("helm", "get", "values", "candidate", "-n", NS, "-o", "json").stdout)
+assert cfg["image"] == dict(repository="parity-controller", tag=os.environ["LAB"], pullPolicy="Never")
+live.features(cfg)
+commit = composition.catalog(cfg)
+source = D / "catalog-source"
+command("git", "-C", str(source), "diff", "--exit-code", commit, "--", "catalog")
+(D / "template.json").write_bytes((source / "catalog/single/1.0.0/template.yaml").read_bytes())
+command("docker", "cp", str(D / "catalog-source/catalog"), composition.NODE + ":" + composition.ROOT)
+composition.generate("service", "single")
+(D / "commit").write_text(commit)
+(D / "preview.json").write_text(cli("composition", "preview", "-f", str(D / "request.json"),
+                                    "--catalog", composition.AUDIENCE, "-o", "json"))
+for key, name in [("catalog.json", composition.AUDIENCE), ("capabilities.json", "iacstack-capabilities")]:
+    (D / key).write_text(get("cm", name)["data"][key])
+PY
+cd "$root"
+env -u KUBECONFIG node --import tsx lab/platform050.ts "$D" kind-preview
+echo "Prepared $DRIVER and checked a read-only CLI preview. No delivery or execution verdict."

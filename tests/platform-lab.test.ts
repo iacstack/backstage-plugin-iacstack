@@ -25,7 +25,7 @@ import {
 } from '../plugins/backend/src/requestStore';
 
 const vector = (file: string) =>
-  JSON.parse(readFileSync('conformance/controller/0.9.0/763baf9/' + file + '.json', 'utf8'));
+  JSON.parse(readFileSync('conformance/controller/0.9.0/81e31b0/' + file + '.json', 'utf8'));
 const user = 'user:default/test',
   capabilitiesUID = randomUUID(),
   cluster = 'test',
@@ -159,8 +159,7 @@ test(
     const reads: string[] = [];
     const catalog = vector('catalog');
     let uid = capabilitiesUID;
-    let history = 'v1';
-    let executionHistory: unknown;
+    let history: unknown = vector('capabilities').history;
     let review: unknown = { allowed: true };
     let failure: Error | undefined;
     let liveUID: string = child.uid;
@@ -226,7 +225,9 @@ test(
           annotations,
         },
         status: {
-          executionHistory,
+          get executionHistory() {
+            throw Error('unexpected history read');
+          },
           observedGeneration: 2,
           conditions: [{ type: 'Ready', status: 'True', observedGeneration: 2 }],
         },
@@ -334,27 +335,15 @@ test(
     );
     failure = undefined;
     await t.test(
-      'missing, expired, invalid, forbidden and disabled attempts stay separate from current readiness',
+      'I6 never reads retained attempts or changes current readiness and journal entries',
       async () => {
-        const retained = vector('history');
-        retained.items[0].composition.renderDigest = renderDigest;
-        retained.items[0].recordedAt = new Date(1000).toISOString();
-        retained.items[0].expiresAt = new Date(2000).toISOString();
-        for (const [data, availability] of [
-          [undefined, 'Unavailable'],
-          [retained, 'Expired'],
-          [{ ...retained, stackUID: 'private-detail' }, 'Unavailable'],
-        ] as const) {
-          executionHistory = data;
-          const view = await detail();
-          assert.equal(view.composition?.complete, true);
-          assert.equal(view.reason, undefined);
-          const attempts = view.composition?.children[0].attempts;
-          assert.equal(attempts?.availability, availability);
-          assert.deepEqual(attempts?.items, []);
-          assert(!JSON.stringify(view).includes('private-detail'));
+        for (history of [undefined, false, 'v1']) {
+          const before = reads.length;
+          await assert.rejects(prepareLab(p, raw, repo, 'lab', connect));
+          assert.equal(reads.length, before + 1);
+          assert(reads.at(-1)?.endsWith('/iacstack-capabilities'));
         }
-        executionHistory = retained;
+        history = 'disabled';
         const restricted = principal({
           ...scope,
           platformLab: { ...profile, managerSHA256: binary },
@@ -363,20 +352,23 @@ test(
           ],
         });
         const denied = (await detail(restricted)).composition;
-        assert(denied?.complete && 'historyReason' in denied && !denied.children[0].attempts);
+        assert(
+          denied?.complete && 'historyReason' in denied && !('attempts' in denied.children[0]),
+        );
         assert.equal(denied.historyReason, 'attemptsDenied');
         assert(!JSON.stringify(denied).includes('Expired'));
-        history = 'disabled';
         const disabled = (await detail()).composition;
-        assert(disabled?.complete && 'historyReason' in disabled && !disabled.children[0].attempts);
+        assert(
+          disabled?.complete &&
+            'historyReason' in disabled &&
+            !('attempts' in disabled.children[0]),
+        );
         assert.equal(disabled.historyReason, 'attemptsDisabled');
         assert.deepEqual(disabled.children[0].impacts, []);
       },
     );
-    executionHistory = undefined;
     assert.deepEqual(await store.timeline(p, id), events);
     assert.equal((await store.lookup(p, id)).row.status, 'awaitingReadback');
-    history = 'v1';
     await t.test(
       'mixed visibility hides dependency IDs and prefers denial in either order',
       async () => {

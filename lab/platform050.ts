@@ -5,19 +5,103 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import knex from 'knex';
 import { Local } from '../tests/localSqlite';
-import { settings } from '../plugins/backend/src/access';
-import { session } from '../plugins/backend/src/libraries';
-import { labCatalog } from '../plugins/backend/src/platformLab';
-import { openStore, journalSettings } from '../plugins/backend/src/requestStore';
-import { confirm, receive, registerRequest, requestDetail } from '../plugins/backend/src/requests';
+import { labRevision, settings } from '../plugins/backend/dist/access.js';
+import { session } from '../plugins/backend/dist/libraries.js';
+import { labCatalog } from '../plugins/backend/dist/platformLab.js';
+import { openStore, journalSettings } from '../plugins/backend/dist/requestStore.js';
+import {
+  confirm,
+  receive,
+  registerRequest,
+  requestDetail,
+} from '../plugins/backend/dist/requests.js';
+
+import {
+  platformCapabilities,
+  previewComposition,
+  verifyPackage,
+} from '../plugins/backend/dist/platform.js';
+
+const lock = JSON.parse(readFileSync('conformance/controller/0.9.0/revision.json', 'utf8'));
+assert.equal(labRevision, lock.revision, 'compiled backend revision differs from the contract');
+const vectors = 'conformance/controller/0.9.0/' + labRevision.slice(0, 7);
+const jsonAt = (dir: string, file: string) => JSON.parse(readFileSync(join(dir, file), 'utf8'));
+
+// Consume only public documents. This path never opens a store, obtains a
+// credential, submits a request, or attests a host. Only fixtures use a fixed clock.
+function checkPreview(dir: string, fixture: boolean) {
+  const read = (file: string) => jsonAt(dir, file + '.json');
+  const caps = read('capabilities'),
+    catalog = read('catalog'),
+    request = read('request');
+  const cli = read('preview');
+  const now = fixture ? Date.parse('2026-01-01T00:00:00Z') : Date.now();
+  const commit = fixture
+    ? read('ready').status.template.commit
+    : readFileSync(join(dir, 'commit'), 'utf8').trim();
+  const expected = fixture ? 'demo' : 'catalog-' + labRevision.slice(0, 12);
+  assert.deepEqual(platformCapabilities(caps, expected, now), {
+    composition: true,
+    catalog: true,
+    impact: true,
+    attempts: false,
+  });
+  assert.equal(cli.configRevision, expected);
+  assert.equal(cli.validationScope, 'PublicSchema');
+  const { templateRef, parameters } = request.spec;
+  assert.equal(cli.name, request.metadata.name);
+  assert.equal(cli.namespace, request.metadata.namespace);
+  assert.deepEqual(cli.templateRef, templateRef);
+  const pin = { ...templateRef, commit };
+  verifyPackage(
+    pin,
+    commit,
+    readFileSync(join(dir, 'template.json'), 'utf8'),
+    catalog.entries.find(
+      (entry: { name: string; version: string }) =>
+        entry.name === pin.name && entry.version === pin.version,
+    ),
+  );
+  const preview = previewComposition(
+    {
+      tenant: 'lab',
+      user: 'user:default/reviewer',
+      cluster: 'isolated',
+      namespace: request.metadata.namespace,
+      grant: 'preview',
+      policy: 'a'.repeat(64),
+      configRevision: expected,
+      pin,
+      delivery: { mode: 'git', repository: 'b'.repeat(64), base: 'c'.repeat(40), root: 'infra' },
+    },
+    caps,
+    catalog,
+    { model: 'composition', name: request.metadata.name, templateRef, parameters },
+    now,
+  );
+  assert.equal(preview.specDigest, cli.specDigest);
+  assert.deepEqual(preview.childIDs, cli.items);
+  assert.deepEqual(preview.intent, { ...request, spec: { suspend: false, ...request.spec } });
+  console.log(
+    JSON.stringify({
+      stage: fixture ? 'preflight' : 'kind-preview',
+      controller: labRevision,
+      history: caps.history,
+      outputContracts: caps.outputContracts,
+      digest: preview.specDigest,
+    }),
+  );
+}
 
 async function main() {
   const [dir, stage] = process.argv.slice(2);
+  if (stage === 'preflight') return checkPreview(vectors, true);
+  if (stage === 'kind-preview') return checkPreview(dir, false);
   assert(
     dir &&
       ['create', 'blocked', 'read', 'history', 'impact', 'matched', 'recreated'].includes(stage),
   );
-  const json = (file: string) => JSON.parse(readFileSync(join(dir, file), 'utf8'));
+  const json = (file: string) => jsonAt(dir, file);
   const scopes = settings.parse([json('lab-profile.json')]),
     [s] = scopes,
     [grant] = s.grants;
@@ -44,9 +128,7 @@ async function main() {
     if (stage === 'create') {
       const { entries } = await labCatalog(p, s.cluster, s.namespace);
       assert.equal(entries.length, 1);
-      const vector = JSON.parse(
-        readFileSync('conformance/controller/0.9.0/763baf9/request.json', 'utf8'),
-      );
+      const vector = jsonAt(vectors, 'request.json');
       if (s.platformLab.pins[0].version === '2.0.0') {
         vector.metadata.name = 'payments-pair';
         const { name, version, digest } = s.platformLab.pins[0];
@@ -98,7 +180,9 @@ async function main() {
       assert((await submit()).replay);
     }
     const id = readFileSync(join(dir, 'request.id'), 'utf8');
+    const journal = await store.timeline(p, id);
     const view = await requestDetail(store, p, id, repo);
+    assert.deepEqual(await store.timeline(p, id), journal);
     const { nodes } = await store.lookup(p, id);
     assert.equal(nodes.length, 1);
     assert(nodes[0].uid && nodes[0].generation === 1);
@@ -149,12 +233,10 @@ async function main() {
       console.log('Controller V2 NotSubscribed and scoped denial verified');
     }
     if (stage === 'history') {
-      const receipt = progress.children[0]?.attempts;
-      assert(!progress.complete && receipt?.availability === 'Available');
-      assert.equal(receipt.items.length, 1);
-      assert.equal(receipt.items[0].outcome, 'Failed');
-      assert.equal(receipt.items[0].sequence, 1);
-      assert.equal(receipt.items[0].closure, 'Confirmed');
+      assert(journal.length > 0 && progress.children.length > 0);
+      assert('historyReason' in progress && progress.historyReason === 'attemptsDisabled');
+      assert(progress.children.every((child) => !('attempts' in child) && !!child.phase));
+      assert(!JSON.stringify(view).includes('executionHistory'));
       const restricted = session(
         { scopes, catalogs: [] },
         grant.user,
@@ -162,7 +244,12 @@ async function main() {
         new Set<string>(),
       );
       const denied = await requestDetail(store, restricted, id, repo);
-      assert(denied.composition?.children.length === 1 && !denied.composition.children[0].attempts);
+      assert(
+        denied.composition &&
+          'historyReason' in denied.composition &&
+          denied.composition.historyReason === 'attemptsDenied',
+      );
+      assert(denied.composition.children.every((child) => !('attempts' in child)));
       const revoked = session(
         { scopes, catalogs: [] },
         grant.user,
@@ -170,7 +257,8 @@ async function main() {
         new Set<string>(),
       );
       await assert.rejects(requestDetail(store, revoked, id, repo));
-      console.log('One failed receipt, scoped denial and revocation verified');
+      assert.deepEqual(await store.timeline(p, id), journal);
+      console.log('Current status, separate journal, disabled attempts and revocation verified');
     }
     if (stage === 'matched') {
       assert(
@@ -183,7 +271,7 @@ async function main() {
     await db.destroy();
   }
 }
-main().catch((e) => {
-  console.error(e);
+main().catch(() => {
+  console.error('Platform check failed at the selected stage. Inspect the private lab.');
   process.exitCode = 1;
 });

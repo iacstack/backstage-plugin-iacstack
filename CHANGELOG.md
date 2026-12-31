@@ -7,7 +7,7 @@
 - Restrict scope groups by current Catalog membership and immutable UID. Keep the user's individual Kubernetes identity and independent plan decisions.
 - Add keyboard confirmation, per-source status, stale and drift explanations, 12-second refresh, native binding diagnostics and verified review filters in English and Brazilian Portuguese.
 - Separate host publisher and reader registration. GitHub and GitLab bindings now use [optional peers](docs/scm.md).
-- Pin separate [0.8.5 and 0.8.7 profiles](docs/controller-profiles.md). Gate the Controller 763baf9 Composition, Outputs V2 and history adapters behind an explicit isolated lab profile. Official 0.9 support remains pending.
+- Pin separate [0.8.5 and 0.8.7 profiles](docs/controller-profiles.md). Pin [I6 preparation](docs/lab.md#controller-i6-preparation) to Controller 81e31b0. The isolated lab reads the catalog, Composition and Outputs V2 with execution history disabled. The Request Journal retains delivery receipts. Official 0.9 support remains pending.
 - Review the [installation and audit limits](docs/backstage-050.md) and [ADRs 0023–0027](docs/adr/README.md). Runtime and host qualification remain pending.
 
 ## v0.4.0
