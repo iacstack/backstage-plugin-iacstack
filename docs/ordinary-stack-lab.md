@@ -47,3 +47,31 @@ For the default development host use `http://localhost:3000/iacstack` and `http:
 - For an existing checkpoint exercise use `'plan'` while the original plan awaits independent review, `'observed'` after closure or removal of optional signals and `'revoked'` for a denied named read. The protected operator keeps the CLI audit separate. Only the independent reviewer can decide a pending plan after inspecting it. Never decide again on a completed attempt.
 
 Neither comparison writes a marker, supplies missing approval evidence or qualifies D5-13. Preserve the original checkout and markers for the full five-checkpoint exercise. Never archive raw responses, tokens, identities or plan data. On a mismatch, stop and investigate the same request.
+
+## Local readback up to Pending
+
+The [isolated experiment](../lab/ordinary-envtest.sh) checks a new disposable request. It cannot recover an earlier ID or qualify D5-13. Never import its records into a real installation. The operator checks above remain independent.
+
+Use a Linux amd64 lab with Bubblewrap, unprivileged network namespaces, Git, iproute2, OpenSSL, Python with PyYAML, Helm 3.19.4, Go 1.26.12 with the I6 module cache, Chromium, Node 24, installed workspace dependencies and the built 0.5.0 frontend. Set absolute paths for the clean `I6_SOURCE` checkout at `81e31b07149e99becf37a5012faa8b7c2860ff6c`, `KUBEBUILDER_ASSETS` with the Kubernetes 1.35.0 envtest binaries including kubectl, the `WORKFLOW_CRD` YAML for workflows.argoproj.io, `HELM` and `CHROME`. Use Node and Chromium under /usr or /opt. The launcher checks the I6 source, tree, CRDs, manager and Workflow CRD hashes before starting.
+
+```bash
+set -euo pipefail
+plugin="$PWD"
+work=$(mktemp -d)
+export I6_SOURCE KUBEBUILDER_ASSETS WORKFLOW_CRD HELM CHROME
+export I6_MANAGER="$work/manager" I6_CONTROL="$work/control"
+(
+  cd "$I6_SOURCE"
+  export CGO_ENABLED=0 GOTOOLCHAIN=local GOPROXY=off
+  go build -mod=readonly -trimpath -o "$I6_MANAGER" ./cmd
+  go build -mod=readonly -o "$I6_CONTROL" "$plugin/lab/ordinary-envtest.go"
+)
+mkdir "$work/results"
+bash lab/ordinary-envtest.sh "$work/results"
+```
+
+Each invocation creates an isolated API server and etcd with loopback only. The Controller runs as a process. No existing kubeconfig is used. The plugin registers the order with its SQLite journal. Identity, Scaffolder dispatch and the PR receipt use test doubles. A separate local synchronizer checks the Git blob against the dispatch digest and creates one IaCStack with the revision annotation. The Controller creates a Workflow. There is no Argo executor. The lab checks the UID, generation, spec, revision, attempt and Workflow against the admission. It checks both served versions and reads the same v1alpha1 path used by the plugin.
+
+Chromium opens My Requests, reads the timeline and clicks the resource refresh button on each visit. A local HTTPS test transport relays the API discovery, capabilities and stack snapshots. The identity and access reviews are simulated. Without a Deployment the reader must withhold correlation. Only the test transport supplies a temporary synthetic Deployment to exercise the positive read. The browser must then show Pending, attempt 1, no decision and 0/1. Withdrawing that fixture must hide the Controller status again. The request ID, handle and PR receipt must remain unchanged.
+
+Expect four screenshots and a small `trial.json` with `d5_13: false`. One dispatch and one receipt are required per run. No approvals, claims, pods or plan execution are expected. The journal and API credentials live only in temporary storage. The report contains a summary of journal events. It cannot be used as an operator checkpoint.

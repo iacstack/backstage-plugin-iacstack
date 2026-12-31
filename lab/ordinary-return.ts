@@ -33,7 +33,7 @@ const events = z.array(
 );
 export type Capture = { detail: unknown; progress: unknown; timeline: unknown };
 type Target = { request: string; name: string };
-export type Phase = 'receipt' | 'plan' | 'observed' | 'revoked';
+export type Phase = 'receipt' | 'pending' | 'plan' | 'observed' | 'revoked';
 
 export function checkCapture(data: Capture, target: Target, phase: Phase) {
   const {
@@ -81,9 +81,11 @@ export function checkCapture(data: Capture, target: Target, phase: Phase) {
     }
     assert(item.correlated && !item.reason && item.attempt === 1);
     assert(
-      phase === 'plan'
-        ? item.state === 'approval' && item.approval === 'Pending'
-        : item.state === 'Verified' && item.approval === 'Approved',
+      phase === 'pending'
+        ? item.state === 'pending' && !item.approval
+        : phase === 'plan'
+          ? item.state === 'approval' && item.approval === 'Pending'
+          : item.state === 'Verified' && item.approval === 'Approved',
     );
   }
   return {

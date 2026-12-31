@@ -18,10 +18,11 @@ import { labRevision } from '../plugins/backend/src/ordinaryProfile';
 
 export const date = (seconds = 0) => new Date(Date.now() + 1000 * seconds).toISOString();
 export const actor = 'user:default/ana';
-export async function ordinaryFixture(
+export async function ordinaryOrder(
   cleanup: (fn: () => Promise<void>) => void,
   endpoint?: { api: string; caFile: string; tokenFile: string },
   shared = false,
+  local?: { capabilitiesUID: string; configRevision: string; moduleRevision: string },
 ) {
   const dir = mkdtempSync(tmpdir() + '/ordinary-');
   const db = knex({
@@ -56,7 +57,7 @@ export async function ordinaryFixture(
       flowPolicies: [policy],
     }),
   );
-  const revision = 'a'.repeat(40);
+  const revision = local?.moduleRevision ?? 'a'.repeat(40);
   const source = {
     repository: 'https://github.com/example/modules',
     path: 'modules/mail',
@@ -143,8 +144,8 @@ export async function ordinaryFixture(
     },
     deploymentUID: randomUUID(),
     deploymentGeneration: 2,
-    capabilitiesUID: randomUUID(),
-    configRevision: 'fixture',
+    capabilitiesUID: local?.capabilitiesUID ?? randomUUID(),
+    configRevision: local?.configRevision ?? 'fixture',
     integrationHash: fake,
     integration: {
       namespace: 'argo',
@@ -160,6 +161,13 @@ export async function ordinaryFixture(
       reviewDigest: true,
     },
   };
+  // The I6 Argo adapter has no check profile. Go sorts maps but marshals
+  // CheckProfile in declaration order (image, account, UID).
+  if (local)
+    profile.integrationHash = fingerprint([
+      profile.integration,
+      { image: '', serviceAccountName: '', serviceAccountUID: '' },
+    ]);
   const image = 'example.invalid/controller@sha256:' + fake;
   data.iacstack.scopes = [
     {
@@ -263,6 +271,165 @@ export async function ordinaryFixture(
     { path, content: yaml } = preview.files[0];
   const manifest = parse(yaml);
   const { namespace, cluster } = d;
+  const caps = {
+    schema: 'iacstack.io/capabilities/v1',
+    controllerVersion: 'v0.9.0',
+    configRevision: 'fixture',
+    outputContracts: 'v2',
+    composition: 'disabled',
+    catalog: 'disabled',
+    readyUntil: date(120),
+    history: 'disabled',
+  };
+  const cm = {
+    apiVersion: 'v1',
+    kind: 'ConfigMap',
+    metadata: {
+      name: 'iacstack-capabilities',
+      namespace: 'platform',
+      uid: profile.capabilitiesUID,
+    },
+  };
+  const dep = {
+    apiVersion: 'apps/v1',
+    kind: 'Deployment',
+    metadata: {
+      name: 'controller',
+      namespace: 'platform',
+      uid: profile.deploymentUID,
+      generation: 2,
+    },
+    spec: { replicas: 1, template: { spec: { containers: [{ name: 'controller', image }] } } },
+    status: {
+      observedGeneration: 2,
+      replicas: 1,
+      readyReplicas: 1,
+      updatedReplicas: 1,
+      availableReplicas: 1,
+    },
+  };
+  const discovery = () =>
+    Object.entries(nativeFamilies).map(([name, kind]) => ({
+      name,
+      kind,
+      namespaced: true,
+      verbs: ['get'],
+    }));
+  const versions = [discovery(), discovery()];
+  const calls: string[] = [];
+  const auth = { deny: '', who: 'portal:ana' };
+  const base = prefix(namespace);
+  const c: Client = {
+    ...p.access[0],
+    base,
+    argo: undefined,
+    call: async (path, verb = 'GET', body) => {
+      calls.push(verb + ' ' + path);
+      if (verb === 'POST' && path === '/apis/authentication.k8s.io/v1/selfsubjectreviews')
+        return { status: { userInfo: { username: auth.who } } };
+      if (verb === 'POST' && path === '/apis/authorization.k8s.io/v1/selfsubjectaccessreviews') {
+        const a = (body as { spec: { resourceAttributes: Record<string, string> } }).spec
+          .resourceAttributes;
+        const valid = [
+          ['apps', 'platform', 'deployments', 'controller'],
+          ['', 'platform', 'configmaps', 'iacstack-capabilities'],
+          ['iacstack.io', namespace, 'iacstacks', name],
+        ];
+        return {
+          status: {
+            allowed:
+              a.verb === 'get' &&
+              valid.some(
+                (t) => t.join('/') === [a.group, a.namespace, a.resource, a.name].join('/'),
+              ) &&
+              auth.deny !== a.resource,
+          },
+        };
+      }
+      if (verb !== 'GET') throw Error('unexpected write');
+      if (path === '/apis/apps/v1/namespaces/platform/deployments/controller') return dep;
+      if (path === '/api/v1/namespaces/platform/configmaps/iacstack-capabilities')
+        return { ...cm, data: { 'capabilities.json': JSON.stringify(caps) } };
+      if (path === '/apis/iacstack.io/v1alpha1' || path === '/apis/iacstack.io/v1beta1')
+        return {
+          groupVersion: path.slice(6),
+          resources: versions[path.endsWith('alpha1') ? 0 : 1],
+        };
+
+      throw Error('unexpected request');
+    },
+  };
+  return {
+    store,
+    p,
+    config,
+    profile,
+    flow,
+    row,
+    stamp,
+    id,
+    name,
+    digest,
+    path,
+    yaml,
+    manifest,
+    task,
+    namespace,
+    cluster,
+    d,
+    login,
+    client,
+    repo,
+    submit,
+    revision,
+    fake,
+    c,
+    cm,
+    caps,
+    dep,
+    calls,
+    auth,
+    versions,
+    sends: () => sends,
+  };
+}
+export async function ordinaryFixture(
+  cleanup: (fn: () => Promise<void>) => void,
+  endpoint?: { api: string; caFile: string; tokenFile: string },
+  shared = false,
+) {
+  const {
+    store,
+    p,
+    config,
+    profile,
+    flow,
+    row,
+    stamp,
+    id,
+    name,
+    digest,
+    path,
+    manifest,
+    task,
+    namespace,
+    cluster,
+    d,
+    login,
+    client,
+    repo,
+    submit,
+    revision,
+    fake,
+    c,
+    cm,
+    caps,
+    dep,
+    calls,
+    auth,
+    versions,
+    sends,
+  } = await ordinaryOrder(cleanup, endpoint, shared);
   const uid = randomUUID(),
     workflowUID = randomUUID(),
     commit = 'b'.repeat(40),
@@ -411,93 +578,14 @@ export async function ordinaryFixture(
     },
     status,
   };
-  const caps = {
-    schema: 'iacstack.io/capabilities/v1',
-    controllerVersion: 'v0.9.0',
-    configRevision: 'fixture',
-    outputContracts: 'v2',
-    composition: 'disabled',
-    catalog: 'disabled',
-    readyUntil: date(120),
-    history: 'disabled',
-  };
-  const cm = {
-    apiVersion: 'v1',
-    kind: 'ConfigMap',
-    metadata: {
-      name: 'iacstack-capabilities',
-      namespace: 'platform',
-      uid: profile.capabilitiesUID,
-    },
-  };
-  const dep = {
-    apiVersion: 'apps/v1',
-    kind: 'Deployment',
-    metadata: {
-      name: 'controller',
-      namespace: 'platform',
-      uid: profile.deploymentUID,
-      generation: 2,
-    },
-    spec: { replicas: 1, template: { spec: { containers: [{ name: 'controller', image }] } } },
-    status: {
-      observedGeneration: 2,
-      replicas: 1,
-      readyReplicas: 1,
-      updatedReplicas: 1,
-      availableReplicas: 1,
-    },
-  };
-  const discovery = () =>
-    Object.entries(nativeFamilies).map(([name, kind]) => ({
-      name,
-      kind,
-      namespaced: true,
-      verbs: ['get'],
-    }));
-  const versions = [discovery(), discovery()];
-  const calls: string[] = [];
-  const auth = { deny: '', who: 'portal:ana' };
-  const base = prefix(namespace);
-  const c: Client = {
-    ...p.access[0],
-    base,
-    argo: undefined,
-    call: async (path, verb = 'GET', body) => {
+
+  const call = c.call;
+  c.call = async (path, verb = 'GET', body) => {
+    if (verb === 'GET' && path === c.base + 'iacstacks/' + name) {
       calls.push(verb + ' ' + path);
-      if (verb === 'POST' && path === '/apis/authentication.k8s.io/v1/selfsubjectreviews')
-        return { status: { userInfo: { username: auth.who } } };
-      if (verb === 'POST' && path === '/apis/authorization.k8s.io/v1/selfsubjectaccessreviews') {
-        const a = (body as { spec: { resourceAttributes: Record<string, string> } }).spec
-          .resourceAttributes;
-        const valid = [
-          ['apps', 'platform', 'deployments', 'controller'],
-          ['', 'platform', 'configmaps', 'iacstack-capabilities'],
-          ['iacstack.io', namespace, 'iacstacks', name],
-        ];
-        return {
-          status: {
-            allowed:
-              a.verb === 'get' &&
-              valid.some(
-                (t) => t.join('/') === [a.group, a.namespace, a.resource, a.name].join('/'),
-              ) &&
-              auth.deny !== a.resource,
-          },
-        };
-      }
-      if (verb !== 'GET') throw Error('unexpected write');
-      if (path === '/apis/apps/v1/namespaces/platform/deployments/controller') return dep;
-      if (path === '/api/v1/namespaces/platform/configmaps/iacstack-capabilities')
-        return { ...cm, data: { 'capabilities.json': JSON.stringify(caps) } };
-      if (path === '/apis/iacstack.io/v1alpha1' || path === '/apis/iacstack.io/v1beta1')
-        return {
-          groupVersion: path.slice(6),
-          resources: versions[path.endsWith('alpha1') ? 0 : 1],
-        };
-      if (path === base + 'iacstacks/' + name) return stack;
-      throw Error('unexpected request');
-    },
+      return stack;
+    }
+    return call(path, verb, body);
   };
   const read = (child?: string, principal = p) =>
     requestDetail(
@@ -531,6 +619,6 @@ export async function ordinaryFixture(
     dep,
     calls,
     profile: config.scopes[0].ordinaryStackLab!,
-    sends: () => sends,
+    sends,
   };
 }

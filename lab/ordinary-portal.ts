@@ -103,6 +103,9 @@ export async function readPortal(
     if (phase === 'observed') {
       assert(/Controller · (Verified|Verificado) · (Attempt|Tentativa) 1/.test(text));
       assert(/(Plan decision|Decisão do plano) · (Approved|Aprovado)/.test(text));
+    } else if (phase === 'pending') {
+      assert(/Controller · (pending|pendente) · (Attempt|Tentativa) 1/i.test(text));
+      assert(!/Plan decision|Decisão do plano/.test(text));
     } else if (phase === 'plan') {
       assert(/(Plan decision|Decisão do plano) · (Pending|Pendente)/.test(text));
     } else {
