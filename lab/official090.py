@@ -177,6 +177,8 @@ def prepare(manager, api, pin, revision):
          grants=[dict(user="user:default/author", identity=AUTHOR, tokenFile=str(ROOT/"requester.token"),
                       actions=["consume","observeIntent","submitIntent","requests.readOwn"])]))
     save(ROOT / "parameters.json", dict(message=MESSAGE))
+    # The CLI resolves capabilities separately from the request namespace.
+    os.environ["IACSTACK_INSTALLATION_NAMESPACE"] = NS
     common = ["--catalog", AUDIENCE, "-o", "json", "-n", NS]
     generated = k("iacstack","composition","generate", NAME, "--template","single","--version","1.0.0",
                   "--parameters-file", str(ROOT/"parameters.json"), *common)
