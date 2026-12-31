@@ -525,6 +525,9 @@ export async function requestDetail(
   const fact = facts?.length === 1 ? facts[0] : undefined;
   const flow = row.flow ? flowRecord.parse(JSON.parse(row.flow)) : undefined;
   let pending = false;
+  // A journal grant permits a receipt, not access to the underlying task.
+  // Link a live task only when this very read verified its caller and inputs.
+  let liveTask: string | undefined;
   if (
     flow &&
     !row.flowReceipt &&
@@ -536,6 +539,7 @@ export async function requestDetail(
       const recovery = row.task === 'pending:' + id && fact?.task;
       const task = taskId.parse(recovery || row.task);
       const result = await readCompletion(flowClient, flow, task, row.actor);
+      if (result.status === 'queued' || result.status === 'flowFailed') liveTask = task;
       if (recovery) {
         await store.identifyFlow(id, task);
         row = (await store.lookup(p, id)).row;
@@ -654,7 +658,8 @@ export async function requestDetail(
     commit: string | undefined;
   if (review) gitObservedAt = review.at;
   if (flow) {
-    if (!pending && row.actor === p.user && taskId.safeParse(row.task).success) task = row.task;
+    if (!pending && !receipt && liveTask === row.task && row.status !== 'flowCompleted')
+      task = liveTask;
     if (review) {
       if (
         review.merge?.head === review.head &&

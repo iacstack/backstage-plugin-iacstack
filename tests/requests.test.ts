@@ -1154,6 +1154,8 @@ test('Flow journey through preview, registration and My Requests: only the backe
   };
   const again = await (await call(path)).json();
   assert.deepEqual(again.proposal, detail.proposal);
+  assert.equal(again.task, undefined);
+  assert.equal(JSON.stringify(again).includes(f.task.id), false);
   assert.equal(
     (await (await call(path + '/timeline')).json()).filter(
       (v: { status: string }) => v.status === 'prCreated',
@@ -1397,7 +1399,29 @@ test('Flow active task, altered executable and forged events never confirm creat
   const f = await flowFixture(t);
   await f.send();
   f.task.status = 'processing';
-  assert.equal((await f.detail()).status, 'queued');
+  const running = await f.detail();
+  assert.equal(running.status, 'queued');
+  assert.equal(running.task, f.task.id);
+  const peer = { ...f.p, user: 'user:default/teammate' };
+  const shared = await requestDetail(
+    f.store,
+    peer,
+    f.id,
+    f.repo,
+    async () => f.c,
+    undefined,
+    undefined,
+    f.client,
+  );
+  assert.equal(shared.task, undefined);
+  const read = f.client.read;
+  f.client.read = async () => {
+    throw new Failure(403, 'Forbidden');
+  };
+  const revoked = await f.detail();
+  assert.equal(revoked.task, undefined);
+  assert.equal(revoked.reason, 'uncertain');
+  f.client.read = read;
   f.task.status = 'completed';
   f.task.spec.steps[0].action = 'other';
   assert.equal((await f.detail()).proposal, undefined);

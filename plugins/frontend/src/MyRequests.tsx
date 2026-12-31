@@ -373,6 +373,10 @@ function RequestView({
                   <HostLink to={{ task: d.task }}>
                     {t('Track task')} · {d.task}
                   </HostLink>
+                ) : d.customerFlow && (d.proposal || d.status === 'flowCompleted') ? (
+                  t('Task completed')
+                ) : d.customerFlow && d.status === 'flowFailed' ? (
+                  t('Task failed')
                 ) : (
                   t('Task not confirmed')
                 )}
