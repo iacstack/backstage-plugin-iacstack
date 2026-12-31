@@ -151,7 +151,7 @@ const grant = z
   );
 // An explicit, temporary loopback attestation. This is never a release profile.
 export { labRevision };
-const labProfile = z
+const developmentLab = z
   .object({
     profile: z.literal('lab'),
     hostVerified: z.literal(true),
@@ -188,6 +188,18 @@ const labProfile = z
       .optional(),
   })
   .strict();
+// The published linux/amd64 manager is a separate, direct-only lab input.
+// Keep the I6 and ordinary Git contracts unchanged. discoverLab verifies the
+// executable of the running PID on each read, in addition to API discovery.
+const labProfile = z.discriminatedUnion('profile', [
+  developmentLab,
+  developmentLab.extend({
+    profile: z.literal('lab-090-direct'),
+    revision: z.literal('a9a4388f424331988d95db924b5165f1f4cdeb76'),
+    managerSHA256: z.literal('9561e34b36d2f0b17d33acc7071eac66f9cff34f63e89536fdfd7454bda3e4d9'),
+    direct: developmentLab.shape.direct.unwrap(),
+  }),
+]);
 const scope = z
   .object({
     cluster: label,

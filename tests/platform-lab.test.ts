@@ -414,3 +414,33 @@ test(
     assert(!reads.slice(before).some((path) => path.includes('/iacstacks/')));
   },
 );
+
+test('official direct trial isolates the release manager from I6 and rechecks PID bytes', async () => {
+  const published = {
+    ...profile,
+    profile: 'lab-090-direct',
+    revision: 'a9a4388f424331988d95db924b5165f1f4cdeb76',
+    managerSHA256: '9561e34b36d2f0b17d33acc7071eac66f9cff34f63e89536fdfd7454bda3e4d9',
+  };
+  const p = principal({ ...scope, platformLab: published });
+  for (const delta of [
+    { revision: labRevision },
+    { profile: 'lab' },
+    { managerSHA256: 'a'.repeat(64) },
+    { direct: undefined },
+  ]) {
+    assert.throws(() => settings.parse([{ ...scope, platformLab: { ...published, ...delta } }]));
+  }
+  assert.throws(() =>
+    settings.parse([{ ...scope, platformLab: published, api: 'https://outside.invalid' }]),
+  );
+  const { discoverLab } = await import('../plugins/backend/src/platformLab');
+  let called = false;
+  await assert.rejects(
+    discoverLab(labAccess(p, cluster, namespace), async () => {
+      called = true;
+      throw Error('unexpected API');
+    }),
+  );
+  assert.equal(called, false);
+});
