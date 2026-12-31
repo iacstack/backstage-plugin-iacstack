@@ -97,6 +97,9 @@ try {
   app.get('/style.css', (_req, res) =>
     res.type('css').send(readFileSync('plugins/frontend/dist/style.css')),
   );
+  app.get('/mark.svg', (_req, res) =>
+    res.type('image/svg+xml').send(readFileSync('plugins/frontend/dist/mark.svg')),
+  );
   app.use((req, res, next) => {
     if (
       req.method === 'POST' &&
