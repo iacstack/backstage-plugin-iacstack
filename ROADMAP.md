@@ -2,6 +2,16 @@
 
 These milestones describe plugin scope without committing to release dates. v0.3.0 targets Controller 0.8 compatibility. Native composition for Controller 0.8.5 is in development under [ADR 0012](docs/adr/0012-public-output-composition.md). Features that depend on other products stay unavailable until the relevant contracts and runtime versions are verified.
 
+## v0.5.1 · Planned after v0.5.0 — Controller v0.9.1 status vocabulary
+
+**Sequence:** start only after the Backstage plugin v0.5.0 is released. This follow-up does not change the v0.5.0 candidate or block the Controller v0.9.1 release. Validate the published Controller contract before claiming support. See the [Controller status proposal](https://github.com/iacstack/iac-stack-controller/pull/196).
+
+- [ ] Use the Controller's authorized `status.summary` in My Requests, Operations, stack details and Composition views. Present status, approval, drift, next action and age consistently with the CLI. Keep reason, technical phase, closure, actor and delivery in details. Distinguish the time since creation from the last observation.
+- [ ] Show the accepted decision for the current attempt and plan. A delivered decision is not necessarily an approval; an approval is not technical authorization or proof of apply. Do not turn a stale, superseded or unverified record into an available review action. Keep permission checks independent of labels.
+- [ ] Read `DriftDetected` consistently on stacks and compositions. Verify a child change, the aggregate, a higher-priority blocker and recovery. Never infer In sync from missing evidence.
+- [ ] Keep the publishing receipt separate from Controller evidence. Test one request through the portal, including the interval before the Controller receipt arrives. Do not require provider-specific merge monitoring.
+- [ ] Check mixed versions and absent summaries explicitly. Show unknown or stale evidence honestly. Verify focused UI/contract cases against the released Controller, document supported combinations and update English and Brazilian Portuguese labels. No broad requalification of unrelated functionality.
+
 ## v0.5.0 · Planned — adoption, Controller 0.9 integration and extensible publishing
 
 **Baseline:** the published plugin v0.4.0 (`2e4bdd2`) and hands-on Backstage/Kind adoption findings. All work below is scoped to **one v0.5.0 release**, not separate v0.4.1 or v0.6.0 milestones. Priorities P0/P1/P2 determine implementation order within that release, not deferral to another release. This is a roadmap for future design, implementation and qualification, not a statement of delivered features. Recheck cited source paths and reported findings against the actual development baseline.
