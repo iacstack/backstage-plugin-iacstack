@@ -19,7 +19,7 @@ on:
       scenario:
         description: I6 Kind stage (single isolated case only)
         type: choice
-        options: [execute, preview]
+        options: [execute, preview, profiles]
         default: execute
       engine:
         description: IaC tool for the isolated I6 case
@@ -83,6 +83,16 @@ jobs:
           fi
       - name: Prepare I6 without release or delivery credentials
         run: bash lab/qualify.sh "$RUNNER_TEMP/i6" "$SUITE"
+      - name: Verify both published profiles against compiled release pins
+        if: inputs.suite == 'i6-kind' && inputs.scenario == 'profiles'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/check-native-releases.mjs
+      - name: Install each verified release in a separate Kind cluster
+        if: inputs.suite == 'i6-kind' && inputs.scenario == 'profiles'
+        run: |
+          export IACSTACK_LAB="$RUNNER_TEMP/i6"
+          bash lab/kind050.sh "$(jq -er .revision conformance/controller/0.9.0/revision.json)"
   offline:
     if: inputs.suite == 'baseline' || inputs.suite == 'extended'
     runs-on: ubuntu-latest

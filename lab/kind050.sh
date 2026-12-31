@@ -6,7 +6,7 @@ umask 077
 [[ $GITHUB_REPOSITORY == iacstack/backstage-plugin-iacstack && $GITHUB_SHA == "$REVIEWED_SHA" ]]
 [[ $GITHUB_REF == refs/heads/dev/backstage-v0.5.0 && $IACSTACK_LAB == "$RUNNER_TEMP/i6" ]]
 [[ $DRIVER == argo || $DRIVER == tekton ]]
-[[ $SCENARIO == preview || $SCENARIO == execute ]]
+[[ $SCENARIO == preview || $SCENARIO == execute || $SCENARIO == profiles ]]
 [[ $PARITY_BINARY == terraform || $PARITY_BINARY == tofu ]]
 jq -e '.repository.visibility == "public"' "$GITHUB_EVENT_PATH" >/dev/null
 [[ -z ${DOCKER_HOST:-} && -z ${DOCKER_CONTEXT:-} && $(docker context show) == default ]]
@@ -14,6 +14,7 @@ jq -e '.repository.visibility == "public"' "$GITHUB_EVENT_PATH" >/dev/null
 [[ $(docker info --format '{{.OSType}}') == linux ]]
 export CANDIDATE=${1:?controller sha} IACSTACK_INSTALLATION_NAMESPACE=production
 test "$CANDIDATE" = "$(jq -er .revision conformance/controller/0.9.0/revision.json)"
+if [[ $SCENARIO == profiles ]]; then exec bash lab/profiles050.sh; fi
 export LAB="iacstack-rfc005-007-p$GITHUB_RUN_ID-0-$GITHUB_RUN_ATTEMPT"
 export D="$RUNNER_TEMP/$LAB"
 export PATH="$D:$PATH" KUBECONFIG="$D/kubeconfig"

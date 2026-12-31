@@ -66,6 +66,6 @@ sha256sum "$lock" package-lock.json lab/{platform050.ts,prepare050.sh,kind050.sh
   controller/config/crd/*.yaml >controller.sha256)
 cat "$work"/{backstage,controller}.sha256
 echo 'Prepared public contract and simulated GitHub, GitLab and Kubernetes API transports. No qualification verdict.'
-if [[ $suite == i6-kind ]]; then
+if [[ $suite == i6-kind && $SCENARIO != profiles ]]; then
   bash lab/kind050.sh "$revision"
 fi
