@@ -15,3 +15,5 @@ Partially supersede ADR 0002 only for explicitly exclusive preapproved destinati
 Require separate inventory, admission and role verification. Test L01, L03–L05 and J08 before enabling. Creation may trigger an automatic workflow immediately.
 
 Related decisions · [0001](0001-backstage-client-boundary.md) · [0002](0002-gitops-proposals.md) · [0003](0003-identity-operations.md) · [0006](0006-runtime-qualification.md) · [0014](0014-proposal-observations.md) · [0017](0017-native-composition-compatibility.md)
+
+Partially superseded by [ADR 0027](0027-governed-intent-and-review.md). All other guarantees remain in effect.

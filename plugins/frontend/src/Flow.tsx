@@ -6,7 +6,7 @@ type Node = {
   name: string;
   label: string;
   meta: Parameters<typeof CatalogIcon>[0]['meta'] & { title: string };
-  inputs: { key: string; from?: string; source?: string }[];
+  inputs: { key: string; from?: string; source?: string; binding?: string }[];
   outputs: string[];
   dependsOn: string[];
 };
@@ -106,8 +106,17 @@ export function Flow({
                       ))}
                       {n.inputs.map((p) => (
                         <span key={p.key} data-from={p.from} title={p.from}>
-                          {p.key}
-                          {p.from && <span className="of-sr"> ← {p.from}</span>}
+                          {p.from ? (
+                            <>
+                              {p.from} → {n.name}.{p.key}
+                              <span className="of-kind">{t('Dynamic')}</span>
+                            </>
+                          ) : (
+                            <>
+                              {p.key}
+                              <span className="of-kind">{p.binding}</span>
+                            </>
+                          )}
                         </span>
                       ))}
                     </span>

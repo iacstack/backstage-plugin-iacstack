@@ -1,6 +1,15 @@
-import { isComposition } from './versions';
+import type { FlowClient } from './flow';
+import { labCatalog } from './platformLab';
+import { controllerCapability, supportsNativeBindings } from './versions';
 import { hasHistory, type RequestStore } from './requestStore';
-import { confirm, tracked, receive, requestDetail } from './requests';
+import {
+  confirm,
+  tracked,
+  receive,
+  requestDetail,
+  registerRequest,
+  associateTask,
+} from './requests';
 import { eligible as allowedOperation, nativeOptions } from './commands';
 import { publications } from './publications';
 import { checkedJson } from './offering';
@@ -13,6 +22,7 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import {
   Access,
+  labActive,
   controllerVersion,
   isNative,
   Client,
@@ -55,7 +65,7 @@ import {
 } from './commands';
 import { readRetry, receipt } from './retry';
 import { goldenInput } from './blueprint';
-import { describe, Session, selectLibrary } from './libraries';
+import { authorizationKey, describe, Session, selectLibrary } from './libraries';
 import {
   libraryPreview,
   libraryView,
@@ -123,6 +133,27 @@ export function pendingTarget(c: Client, s: Stack, version = controllerVersion) 
     return false;
   }
 }
+// Only platform-pinned attributes of the exact live gate enter review filters.
+export function reviewContext(a: Access, s: Stack) {
+  if (!a.allowed('review') || !a.allowed('decide')) return;
+  const m = s.metadata,
+    x = s.status.execution,
+    g = x?.approval;
+  const pin = a.grant.targets.find((t) => t.name === m.name)?.reviewContext;
+  if (
+    !pin ||
+    !g ||
+    pin.uid !== m.uid ||
+    pin.generation !== m.generation ||
+    pin.workflowUID !== x?.workflowUID ||
+    pin.planID !== g.planID ||
+    pin.nodeID !== g.nodeID ||
+    pin.reviewDigest !== g.preview?.sha256
+  )
+    return;
+  const { requestId, risk, squad } = pin;
+  return { requestId, risk, squad };
+}
 export async function inventory(a: Access, area: Area = 'operations') {
   permit(permitsArea(a, area));
   const { cluster, namespace, team, entities, environment } = a.scope;
@@ -182,6 +213,7 @@ export async function inventory(a: Access, area: Area = 'operations') {
         {
           ...summary(s),
           ...scope,
+          ...(area === 'review' ? reviewContext(a, s) : {}),
           service: code(s.metadata.labels?.['iacstack.io/service']),
           detail: c.allowed('detail'),
           ...(c.allowed('topology') ? { deps: s.spec.dependsOn.map((d) => d.name) } : {}),
@@ -223,11 +255,28 @@ async function fleet(p: Session, requested: unknown) {
   const scopes = p.access,
     catalogs = (p.libraries ?? []).map(describe);
   const keyOf = (mode: string) => (mode === 'design' ? 'studio' : 'catalog');
+  const platforms = scopes
+    .filter(
+      (a) =>
+        a.scope.platformLab &&
+        labActive(a) &&
+        a.allowed('consume') &&
+        a.allowed('observeIntent') &&
+        a.allowed('requests.readOwn') &&
+        (!a.scope.platformLab.direct || a.allowed('submitIntent')),
+    )
+    .map((a) => ({ cluster: a.scope.cluster, namespace: a.scope.namespace }));
   const allowedAreas = areas.filter(
-    (key) => scopes.some((a) => permitsArea(a, key)) || catalogs.some((c) => keyOf(c.mode) === key),
+    (key) =>
+      (key === 'catalog' && platforms.length > 0) ||
+      scopes.some((a) => !a.scope.platformLab && permitsArea(a, key)) ||
+      catalogs.some((c) => keyOf(c.mode) === key),
   );
   const available = hasHistory(p) ? [...allowedAreas, 'myRequests'] : allowedAreas;
-  if (requested === 'myRequests' || (!requested && !allowedAreas.length && hasHistory(p))) {
+  if (
+    requested === 'myRequests' ||
+    (!requested && hasHistory(p) && (!allowedAreas.length || allowedAreas.includes('catalog')))
+  ) {
     permit(hasHistory(p));
     return {
       observedAt: new Date().toISOString(),
@@ -241,7 +290,9 @@ async function fleet(p: Session, requested: unknown) {
   permit(area && allowedAreas.includes(area));
   const selected = catalogs.filter((c) => keyOf(c.mode) === area);
   // Central browsing needs no cluster list or token. Keep older destinations separate.
-  const visible = selected.length ? [] : scopes.filter((a) => permitsArea(a, area));
+  const visible = selected.length
+    ? []
+    : scopes.filter((a) => !a.scope.platformLab && permitsArea(a, area));
   const groups = [];
   for (let i = 0; i < visible.length; i += 4)
     groups.push(...(await Promise.all(visible.slice(i, i + 4).map((a) => inventory(a, area)))));
@@ -251,6 +302,7 @@ async function fleet(p: Session, requested: unknown) {
     areas: available,
     area,
     catalogs: selected,
+    ...(platforms.length && area === 'catalog' ? { platforms } : {}),
   };
 }
 export async function retryView(
@@ -396,8 +448,18 @@ export async function detail(c: Client, s: Stack, execution: unknown, rawSpec: u
     row: summary(s),
     snapshot: snapshot(s),
     runtime,
+    platform: {
+      catalog: controllerCapability(version, 'catalog'),
+      composition: controllerCapability(version, 'composition'),
+      impact: c.allowed('requests.readImpact')
+        ? controllerCapability(version, 'impact')
+        : { status: 'denied' },
+      attempts: c.allowed('requests.readAttempts')
+        ? controllerCapability(version, 'attempts')
+        : { status: 'denied' },
+    },
     publications:
-      isComposition(version) &&
+      supportsNativeBindings(version) &&
       c.allowed('execution') &&
       allowedOperation(c, s, version, 'publications')
         ? publications(s, rawSpec)
@@ -529,6 +591,7 @@ export function router(
   observe?: (p: Session, req: Request, id: string) => Promise<unknown>,
   store?: RequestStore,
   task?: (req: Request, id: string) => Promise<unknown>,
+  flow?: (req: Request) => FlowClient,
 ) {
   const r = express.Router();
   const limits = new Map<string, { reset: number; count: number }>();
@@ -562,7 +625,19 @@ export function router(
           limits.set(key, bucket);
         }
         requireThat(++bucket.count <= (req.method === 'POST' ? 12 : 120), 429, 'RateLimited');
-        res.json(await fn(p, req));
+        const readKey = req.method === 'GET' ? authorizationKey(p) : undefined;
+        const result = await fn(p, req);
+        if (readKey && authorizationKey(await authenticate(req)) !== readKey) {
+          if (req.route?.path?.startsWith('/v1/requests/:id')) throw new Failure(404, 'NotFound');
+          throw new Failure(403, 'Forbidden');
+        }
+        if (
+          req.method === 'POST' &&
+          req.route?.path === '/v1/requests' &&
+          (result as { dispatchAllowed?: boolean })?.dispatchAllowed
+        )
+          res.status(201);
+        res.json(result);
       } catch (e) {
         const failure =
           e instanceof Failure
@@ -581,13 +656,78 @@ export function router(
     };
   }
   if (store) {
+    function confirmed(req: Request) {
+      valid(req.is('application/json') && req.get('x-iacstack-action') === 'confirm');
+    }
+    r.post(
+      '/v1/requests',
+      route(async (p, req) => {
+        confirmed(req);
+        return registerRequest(
+          store,
+          p,
+          repo,
+          req.body,
+          flow ? { client: flow(req), refresh: () => authenticate(req) } : undefined,
+        );
+      }),
+    );
+    r.post(
+      '/v1/requests/:id/task',
+      route(async (p, req) => {
+        confirmed(req);
+        permit(task);
+        const id = z.uuid().parse(req.params.id);
+        const audit = await auditor?.createEvent({
+          eventId: 'request-task',
+          severityLevel: 'high',
+          meta: { actor: p.user, request: id },
+        });
+        try {
+          const result = await associateTask(store, p, repo, id, req.body, (t) => task(req, t));
+          await audit?.success();
+          return result;
+        } catch (e) {
+          await audit?.fail({
+            error: new Error(e instanceof Failure ? e.code : 'AssociationUnavailable'),
+          });
+          throw e;
+        }
+      }),
+    );
+    r.get(
+      '/v1/requests/:id/progress',
+      route((p, req) =>
+        requestDetail(
+          store,
+          p,
+          z.uuid().parse(req.params.id),
+          repo,
+          client,
+          z.object({ child: dns.optional() }).strict().parse(req.query).child,
+          task ? (id) => task(req, id) : undefined,
+          flow?.(req),
+        ),
+      ),
+    );
     r.get(
       '/v1/requests',
       route((p, req) => store.list(p, req.query)),
     );
     r.get(
       '/v1/requests/:id',
-      route((p, req) => requestDetail(store, p, z.uuid().parse(req.params.id), repo)),
+      route((p, req) =>
+        requestDetail(
+          store,
+          p,
+          z.uuid().parse(req.params.id),
+          repo,
+          client,
+          undefined,
+          task ? (id) => task(req, id) : undefined,
+          flow?.(req),
+        ),
+      ),
     );
     r.get(
       '/v1/requests/:id/timeline',
@@ -620,6 +760,10 @@ export function router(
       permit(typeof id === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(id));
       return observe ? observe(p, req, id) : { state: 'unknown' };
     }),
+  );
+  r.get(
+    '/v1/platform/:cluster/:namespace',
+    route((p, req) => labCatalog(p, String(req.params.cluster), String(req.params.namespace))),
   );
   r.get(
     '/v1/fleet',
@@ -662,11 +806,17 @@ export function router(
     '/v1/catalog/:action',
     route(async (p, req) => {
       valid(req.is('application/json') && req.get('x-iacstack-action') === 'confirm');
+      // The new authoring model must never fall through to the legacy renderer.
+      if (req.body?.model === 'composition') {
+        if (!store || req.params.action !== 'preview' || !p.access.some((a) => a.scope.platformLab))
+          throw new Failure(422, 'CompositionUnavailable');
+        return confirm(store, p, req.body, repo, flow?.(req));
+      }
       if (req.body && Object.hasOwn(req.body, 'catalog')) {
         valid(['preview', 'simulate'].includes(req.params.action));
         if (req.params.action === 'preview' && tracked(p, req.body)) {
           supported(store);
-          return confirm(store, p, req.body, repo);
+          return confirm(store, p, req.body, repo, flow?.(req));
         }
         return libraryPreview(p, req.body, repo, req.params.action === 'simulate');
       }

@@ -1,4 +1,6 @@
-import { isComposition, experimental } from './versions';
+import { flowPublishing, flowTarget } from './flow';
+import { publishing } from './publishing';
+import { supportsNativeBindings, releaseProfiles } from './versions';
 import { audience } from './audience';
 import type { Reference } from './offering';
 import type { Config } from '@backstage/config';
@@ -10,7 +12,8 @@ import type { RepoScope } from './scm';
 
 const git = z
   .object({
-    provider: z.enum(['github', 'gitlab']),
+    provider: z.enum(['registered', 'github', 'gitlab']),
+    publishing: publishing.optional(),
     host: dns.refine((h) => h.includes('.') && new URL('https://' + h).hostname === h),
     owner: label,
     repository: label,
@@ -24,8 +27,12 @@ const context = z
 const sha256 = z.string().regex(/^[a-f0-9]{64}$/);
 export const nativeRuntime = z
   .object({
-    bundle: z.literal('4c62eccfcdbca44203a382d88a0aa4dbacabc3c3e5b5434443d802139d753c8c'),
-    version: z.enum(['v0.8.0', 'v0.8.5', experimental.version]).optional(),
+    bundle: z.literal(releaseProfiles['v0.8.5'].readers.manifest),
+    version: z.enum(['v0.8.0', 'v0.8.5', 'v0.8.7']).optional(),
+    sourceRevision: z
+      .string()
+      .regex(/^[a-f0-9]{40}$/)
+      .optional(),
     claimProtocol: z.literal('ControllerClaimV1').optional(),
     revision: sha256,
     controller: sha256,
@@ -41,6 +48,7 @@ export const nativeRuntime = z
 const destination = git
   .partial()
   .extend({
+    publishing: z.union([publishing, flowPublishing]).optional(),
     delivery: z.enum(['git', 'kubernetesIntent']).optional(),
     policy: z
       .object({
@@ -69,26 +77,40 @@ const destination = git
     d.delivery === 'kubernetesIntent'
       ? !!d.policy &&
         !!d.nativeRuntime &&
-        isComposition(d.nativeRuntime.version) &&
+        supportsNativeBindings(d.nativeRuntime.version) &&
         d.nativeRuntime.claimProtocol === 'ControllerClaimV1' &&
         !d.host &&
         !d.owner &&
         !d.repository &&
         !d.provider &&
+        !d.publishing &&
         !d.branch
       : !d.policy &&
-        git.safeParse({
-          provider: d.provider,
-          host: d.host,
-          owner: d.owner,
-          repository: d.repository,
-          branch: d.branch,
-        }).success,
+        (d.publishing?.contract === 'scaffolder-flow/v1'
+          ? !d.provider &&
+            d.delivery === 'git' &&
+            flowTarget.safeParse({
+              host: d.host,
+              owner: d.owner,
+              repository: d.repository,
+              branch: d.branch,
+              publishing: d.publishing,
+            }).success
+          : (d.provider === 'registered') === !!d.publishing &&
+            git.safeParse({
+              provider: d.provider,
+              publishing: d.publishing,
+              host: d.host,
+              owner: d.owner,
+              repository: d.repository,
+              branch: d.branch,
+            }).success),
   );
 const unique = (a: string[]) => new Set(a).size === a.length;
 const rule = z
   .object({
     id: slug.optional(),
+    groupUid: z.string().min(1).max(128).optional(),
     history: z
       .object({
         own: z.boolean(),
@@ -159,6 +181,7 @@ const library = z
                 c.destinations.some((d) => d.id === id && d.delivery === 'kubernetesIntent'),
             )),
       ) &&
+      (c.source.provider === 'registered') === !!c.source.publishing &&
       (host === c.source.host || host === 'github.com') &&
       c.registry.bindings.every(
         (b) =>
@@ -172,7 +195,9 @@ const library = z
       unique(c.grants.map((g) => g.subject)) &&
       (!c.audience || c.audience.catalog === c.id) &&
       (!c.reviewed ||
-        (!c.audience && c.source.provider === 'github' && c.registry.entries.length === 0)) &&
+        (!c.audience &&
+          ['github', 'registered'].includes(c.source.provider) &&
+          c.registry.entries.length === 0)) &&
       c.destinations.every((d) => !d.delegatedRuntime || (c.reviewed && !d.nativeRuntime)) &&
       (!(c.audience || c.reviewed) ||
         (c.grants.every((g) => g.id && !g.catalogVersions) &&
@@ -181,7 +206,13 @@ const library = z
         g.mode === 'design'
           ? !g.destinations.length && !Object.keys(g.context).length
           : g.destinations.length > 0 &&
-            g.destinations.every((key) => c.destinations.some((d) => d.id === key)),
+            g.destinations.every((key) =>
+              c.destinations.some(
+                (d) =>
+                  d.id === key &&
+                  (d.publishing?.contract !== 'scaffolder-flow/v1' || !!g.history?.own),
+              ),
+            ),
       )
     );
   });
@@ -222,8 +253,21 @@ export function readSettings(config: Config) {
   checkKeys(raw);
   const catalogs = libraries.parse(raw);
   const scopes = config.has('iacstack.scopes') ? settings.parse(config.get('iacstack.scopes')) : [];
+  for (const s of scopes) permit(!s.groups || !!s.groupGrants);
+  for (const catalog of catalogs)
+    for (const g of catalog.grants)
+      if (g.subject.startsWith('group:'))
+        permit(
+          (g.groupUid || g.history?.groupUid) &&
+            (!g.groupUid || !g.history || g.groupUid === g.history.groupUid),
+        );
   for (const catalog of catalogs)
     for (const d of catalog.destinations) {
+      permit(
+        !scopes.some(
+          (s) => s.platformLab && s.cluster === d.cluster && s.namespace === d.namespace,
+        ),
+      );
       if (d.delivery === 'kubernetesIntent') {
         const matching = scopes.filter(
           (s) => s.cluster === d.cluster && s.namespace === d.namespace,
@@ -231,7 +275,7 @@ export function readSettings(config: Config) {
         permit(
           matching.length === 1 &&
             !matching[0].catalog &&
-            isComposition(matching[0].deployment.version) &&
+            supportsNativeBindings(matching[0].deployment.version) &&
             matching[0].deployment.version === d.nativeRuntime?.version,
         );
         permit(
@@ -290,6 +334,7 @@ export function session(
               (a) =>
                 a.scope.cluster === d.cluster &&
                 a.scope.namespace === d.namespace &&
+                (!a.group || a.group === original.subject) &&
                 a.allowed('submitIntent'),
             ))
         );
@@ -310,6 +355,27 @@ export function session(
   permit(!(modes.has('decide') && (modes.has('design') || modes.has('consume'))));
   permit(unique(active.map((a) => a.selector!)));
   return { user, verbs, access: operational, libraries: active, historyLibraries };
+}
+
+// Request-local only. Compare effective decisions before disclosing a remote
+// observation or invoking a writer after potentially slow catalog reads.
+export function authorizationKey(principal: Session | Access[]) {
+  const p: Session = Array.isArray(principal) ? { access: principal, user: '' } : principal;
+  return hash([
+    p.user,
+    [...(p.verbs ?? [])].sort(),
+    p.access.map((a) => [
+      a.scope.cluster,
+      a.scope.namespace,
+      ...(a.scope.ordinaryStackLab ? [a.scope] : []),
+      ...(a.scope.platformLab ? [a.scope.platformLab, a.scope.groupGrants] : []),
+      a.group,
+      a.grant,
+      a.grant.actions?.filter((v) => a.allowed(v)),
+    ]),
+    p.libraries?.map((a) => [a.config.id, a.grant]),
+    p.historyLibraries?.map((a) => [a.config.id, a.grant]),
+  ]);
 }
 
 export function describe({ grant, config, selector }: LibraryAccess) {
@@ -381,9 +447,13 @@ export function targetOf(a: LibraryAccess, id?: string) {
   const values = { ...fields, ...grant.context };
   for (const k of Object.keys(values))
     permit(Object.hasOwn(config.samples, k) && typeof config.samples[k] === typeof values[k]);
+  const flow =
+    coordinates.publishing?.contract === 'scaffolder-flow/v1'
+      ? flowTarget.parse(coordinates)
+      : undefined;
   const scope: RepoScope = {
     catalog:
-      delivery === 'kubernetesIntent'
+      delivery === 'kubernetesIntent' || flow
         ? undefined
         : { ...git.parse(coordinates), module: config.module, templates: [] },
     cluster,
@@ -391,5 +461,13 @@ export function targetOf(a: LibraryAccess, id?: string) {
     root,
     purpose: 'consume',
   };
-  return { scope, key, values, runtime, delivery: delivery ?? 'git', policy };
+  return {
+    scope,
+    key,
+    values,
+    runtime,
+    ...(flow ? { flow } : {}),
+    delivery: delivery ?? 'git',
+    policy,
+  };
 }

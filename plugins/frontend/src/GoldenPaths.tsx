@@ -1,7 +1,7 @@
 import { ProposalStatus } from './ProposalStatus.js';
 import { useLanguage } from './language.js';
 import type { ReactNode } from 'react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -15,6 +15,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import type { Call, Group } from './model.js';
+import { HostLink } from './navigation.js';
 import { versionDiff } from './model.js';
 import { useRead } from './Portal.js';
 import { OfferingCatalog } from './OfferingCatalog.js';
@@ -38,6 +39,8 @@ type Type = { type: Kind; fields: Field[] };
 type Form = { stacks: Part[]; fields: Field[] };
 type Preview = {
   delivery?: string;
+  specDigest?: string;
+  templateCommit?: string;
   confirmation?: string;
   owner?: string;
   digest?: string;
@@ -155,17 +158,16 @@ function Choice({
     </label>
   );
 }
-function trackingURL(id: string) {
-  const url = new URL(window.location.href);
-  url.searchParams.set('proposal', id);
-  return url.pathname + url.search + url.hash;
-}
 export function Review({
   call,
   payload,
   enabled,
   guided,
+  compare = false,
+  diagnostics,
 }: {
+  diagnostics?: string;
+  compare?: boolean;
   guided?: { controls: ReactNode; outline: (names?: string[]) => ReactNode; target?: ReactNode };
   call: Call;
   payload: { mode: 'design' | 'consume' } & Record<string, unknown>;
@@ -173,35 +175,49 @@ export function Review({
 }) {
   const { t } = useLanguage();
   const key = JSON.stringify(payload);
+  const [compared, check] = useState(false);
   const [view, set] = useState<{ key: string; preview: Preview }>(),
     [busy, wait] = useState(false),
     [error, fail] = useState(''),
-    [task, done] = useState<{ id: string; key: string }>();
+    [task, done] = useState<{
+      id?: string;
+      key: string;
+      request?: string;
+      direct: boolean;
+      stage:
+        'pending' | 'registered' | 'queued' | 'uncertain' | 'duplicate' | 'unlinked' | 'refused';
+    }>();
   const lock = useRef(false);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const feedback = useRef<HTMLDivElement>(null);
+  const description = useId();
   const preview = view?.key === key ? view.preview : undefined;
   const direct = preview?.delivery === 'kubernetesIntent';
   const submitted = task?.key === key;
+  const definition = (payload.ref ?? payload.definition ?? payload) as {
+    version?: string;
+    id?: string;
+    name?: string;
+  };
   useEffect(() => {
-    if (view && view.key !== key) set(undefined);
-  }, [key, view]);
+    if (view && (view.key !== key || !enabled)) set(undefined);
+  }, [key, view, enabled]);
+  useEffect(() => {
+    if (submitted) feedback.current?.focus();
+  }, [submitted]);
   async function run(submit: boolean) {
-    if (lock.current || !enabled || submitted) return;
     if (
-      submit &&
-      (!preview ||
-        !window.confirm(
-          (preview.owner ? preview.owner + ' · ' : '') +
-            t(direct ? 'Create declarative intent in' : 'Open a PR or MR for human review in') +
-            ' ' +
-            preview.destination +
-            '?\n' +
-            preview.files.map((f) => f.path).join('\n'),
-        ))
+      lock.current ||
+      !enabled ||
+      submitted ||
+      (submit && (!preview || (compare && (!preview.previous || !compared))))
     )
       return;
     lock.current = true;
     wait(true);
     fail('');
+    if (!submit) check(false);
+    const request = preview?.confirmation;
     try {
       if (!submit) {
         set({
@@ -211,6 +227,7 @@ export function Review({
               ['portal.iacstack.io/v1alpha2', 'portal.iacstack.io/v1alpha3'].includes(
                 (payload.definition as { apiVersion: string }).apiVersion,
               )) ||
+              payload.model === 'composition' ||
               'ref' in payload
               ? 'catalog/preview'
               : 'golden/preview',
@@ -218,29 +235,72 @@ export function Review({
           )) as Preview,
         });
       } else if (preview) {
+        const receipt = { key, request, direct };
+        done({ ...receipt, stage: 'pending' });
+        const values = {
+          payload: key,
+          stamp: preview.stamp,
+          ...(request ? { confirmation: request } : {}),
+        };
+        if (direct && !request) throw Error();
+        if (request) {
+          const registration = (await call('requests', values)) as {
+            id: string;
+            state: string;
+            dispatchAllowed: boolean;
+            dispatchOwner?: 'server';
+          };
+          if (
+            registration.id !== request ||
+            typeof registration.dispatchAllowed !== 'boolean' ||
+            (registration.dispatchAllowed && registration.state !== 'registered')
+          )
+            throw Error();
+          if (registration.dispatchOwner === 'server') {
+            if (registration.dispatchAllowed) throw Error();
+            const state = registration.state;
+            done({
+              ...receipt,
+              stage:
+                state === 'refused'
+                  ? 'refused'
+                  : state === 'uncertain' || state === 'flowFailed'
+                    ? 'uncertain'
+                    : state === 'queued'
+                      ? 'queued'
+                      : 'duplicate',
+            });
+            return;
+          }
+          if (!registration.dispatchAllowed) {
+            done({ ...receipt, stage: 'duplicate' });
+            return;
+          }
+          done({ ...receipt, stage: 'registered' });
+        }
         const result = (await call('golden/task', {
           templateRef: direct
             ? 'template:default/iacstack-intent'
             : 'template:default/iacstack-golden',
-          values: {
-            payload: key,
-            stamp: preview.stamp,
-            ...(preview.confirmation ? { confirmation: preview.confirmation } : {}),
-          },
+          values,
         })) as { id?: string };
         if (!result.id || !/^[a-zA-Z0-9_-]{1,128}$/.test(result.id))
           throw Error('Task unconfirmed');
-        done({ id: result.id, key });
+        const acknowledged = { ...receipt, id: result.id };
+        done({ ...acknowledged, stage: 'queued' });
+        if (request)
+          try {
+            await call('requests/' + encodeURIComponent(request) + '/task', { task: result.id });
+          } catch {
+            done({ ...acknowledged, stage: 'unlinked' });
+          }
       }
     } catch {
-      if (!submit) set(undefined);
-      fail(
-        submit
-          ? direct
-            ? 'Check My Requests before resubmitting.'
-            : 'Submission unconfirmed. Check Scaffolder tasks and Git before submitting again.'
-          : 'Preview unavailable. Check inputs, scope, runtime and the published revision.',
-      );
+      if (submit) done({ key, request, direct, stage: 'uncertain' });
+      else {
+        set(undefined);
+        fail('Preview unavailable. Check inputs, scope, runtime and the published revision.');
+      }
     } finally {
       lock.current = false;
       wait(false);
@@ -257,36 +317,118 @@ export function Review({
     </div>
   );
   const receipt = task && (
-    <>
-      <p role="status">
-        {submitted ? t('Submitted to Scaffolder.') : t('Previous submission.')}{' '}
-        <a href={'/create/tasks/' + task.id}>
-          {t(direct ? 'Track task' : 'Track task and review PR or MR')} <ArrowRight />
-        </a>
+    <div ref={feedback} tabIndex={-1} className="ia-submission">
+      {!submitted && <strong>{t('Previous submission.')}</strong>}
+      <p role={task.stage === 'uncertain' || task.stage === 'unlinked' ? 'alert' : 'status'}>
+        {t(
+          task.stage === 'refused'
+            ? 'Submission stopped before dispatch. Check the configuration and preview again.'
+            : task.stage === 'pending'
+              ? 'Submission in progress. Wait for confirmation.'
+              : task.stage === 'registered'
+                ? 'Request registered. Waiting for Scaffolder.'
+                : task.stage === 'duplicate'
+                  ? 'Already registered. Check My Requests for the existing receipt.'
+                  : task.stage === 'uncertain'
+                    ? task.request
+                      ? 'Task not confirmed. Ask the platform team to check the queue. Do not resubmit.'
+                      : 'Submission unconfirmed. Check Scaffolder tasks and Git before submitting again.'
+                    : task.stage === 'unlinked'
+                      ? 'Task created. Link unconfirmed. Ask the platform team to check the receipt. Do not resubmit.'
+                      : 'Submitted to Scaffolder.',
+        )}
       </p>
-      {submitted && preview?.confirmation && (
-        <a href={'?area=myRequests&request=' + encodeURIComponent(preview.confirmation)}>
-          {t('My Requests')}
-        </a>
+      {task.request ? (
+        <p>
+          <HostLink to={{ request: task.request }}>
+            {t('My Requests')} <ArrowRight />
+          </HostLink>
+          <small>{task.request}</small>
+          {task.id && <small>{t('Check My Requests for delivery and execution status.')}</small>}
+        </p>
+      ) : (
+        <p>{t('Task tracking only. Ask the platform team to enable tracked catalog requests.')}</p>
       )}
-      {!direct && 'catalog' in payload && submitted && (
+      {task.id && (
+        <HostLink to={{ task: task.id }}>
+          {t(task.direct ? 'Track task' : 'Track task and review PR or MR')} <ArrowRight />
+        </HostLink>
+      )}
+      {!task.request && task.id && !task.direct && 'catalog' in payload && submitted && (
         <>
-          <a href={trackingURL(task.id)}>{t('Reopen proposal status')}</a>
+          <HostLink to={{ proposal: task.id }}>{t('Reopen proposal status')}</HostLink>
           <ProposalStatus key={task.id} id={task.id} call={call} />
         </>
       )}
-    </>
+    </div>
   );
-  const submitButton = !submitted && (
-    <button disabled={busy} className="primary" onClick={() => run(true)}>
-      {direct ? (
-        t('Create intent')
-      ) : (
-        <>
-          <GitPullRequest /> {t('Submit for review')}
-        </>
-      )}
-    </button>
+  const submitButton = !submitted && preview && enabled && (
+    <>
+      <button
+        type="button"
+        disabled={busy || (compare && !compared)}
+        aria-describedby={busy ? description : compare ? description + '-comparison' : undefined}
+        className="primary"
+        onClick={() => dialog.current?.showModal()}
+      >
+        {direct ? (
+          t('Create intent')
+        ) : (
+          <>
+            <GitPullRequest /> {t('Submit for review')}
+          </>
+        )}
+      </button>
+      <dialog className="ia-confirm" aria-labelledby={description + '-title'} ref={dialog}>
+        <h3 id={description + '-title'}>
+          {t(direct ? 'Create declarative intent in' : 'Open a PR or MR for human review in')}{' '}
+          {preview.destination}?
+        </h3>
+        {preview.owner && (
+          <p>
+            {t('Owner')} · {preview.owner}
+          </p>
+        )}
+        <p>
+          {definition.id ?? definition.name}{' '}
+          {definition.version && (
+            <strong>
+              {t('Version')} · {definition.version}
+            </strong>
+          )}
+        </p>
+        {guided?.target}
+        <p>
+          {t(
+            direct
+              ? 'The Controller may start immediately. Plan approval follows the destination policy.'
+              : 'The proposal goes to Git for independent review. Resources can only be created after approval and synchronization.',
+          )}
+        </p>
+        <ul>
+          {preview.files.map((f) => (
+            <li key={f.path}>
+              <strong>{f.name}</strong> · <code>{f.path}</code>
+            </li>
+          ))}
+        </ul>
+        <div className="ia-line">
+          <button type="button" onClick={() => dialog.current?.close()}>
+            {t('Cancel')}
+          </button>
+          <button
+            type="button"
+            className="primary"
+            onClick={() => {
+              dialog.current?.close();
+              void run(true);
+            }}
+          >
+            {t('Confirm submission')}
+          </button>
+        </div>
+      </dialog>
+    </>
   );
   if (guided) {
     const phase = submitted ? 2 : preview && enabled ? 1 : 0;
@@ -310,12 +452,19 @@ export function Review({
               {guided.controls}
               {error && <p role="alert">{t(error)}</p>}
               <div className="of-next">
-                <small>
-                  {enabled
-                    ? t('You can still edit before submission.')
-                    : t('Complete the required fields to continue.')}
+                <small id={description}>
+                  {busy
+                    ? t('Generating preview…')
+                    : enabled
+                      ? t('You can still edit before submission.')
+                      : t('Complete the required fields to continue.')}
                 </small>
-                <button className="primary" disabled={!enabled || busy} onClick={() => run(false)}>
+                <button
+                  aria-describedby={description}
+                  className="primary"
+                  disabled={!enabled || busy}
+                  onClick={() => run(false)}
+                >
                   {t('Preview files')} <ArrowRight />
                 </button>
               </div>
@@ -346,6 +495,17 @@ export function Review({
                   )}
                 </h3>
                 {preview.owner && <p>{preview.owner}</p>}
+                {preview.specDigest && (
+                  <>
+                    <p>{t('Public schema validation only')}</p>
+                    <p>
+                      SHA-256 · <code>{preview.specDigest}</code>
+                    </p>
+                    <p>
+                      {t('Template commit')} · <code>{preview.templateCommit}</code>
+                    </p>
+                  </>
+                )}
                 {guided.target ?? <p>{preview.destination}</p>}
                 <p>
                   {t(
@@ -355,11 +515,13 @@ export function Review({
                   )}
                 </p>
                 {error && <p role="alert">{t(error)}</p>}
+                {busy && !submitted && <small id={description}>{t('Generating preview…')}</small>}
                 {submitButton}
                 {!submitted && (
                   <>
                     <button
                       disabled={busy}
+                      aria-describedby={busy ? description : undefined}
                       onClick={() => {
                         set(undefined);
                         fail('');
@@ -367,7 +529,11 @@ export function Review({
                     >
                       <ArrowLeft /> {t('Edit request')}
                     </button>
-                    <button disabled={busy} onClick={() => run(false)}>
+                    <button
+                      disabled={busy}
+                      aria-describedby={busy ? description : undefined}
+                      onClick={() => run(false)}
+                    >
                       <RefreshCw /> {t('Regenerate preview')}
                     </button>
                   </>
@@ -383,7 +549,23 @@ export function Review({
   return (
     <section className="gp-review">
       {!preview && !submitted && (
-        <button className="primary" disabled={!enabled || busy} onClick={() => run(false)}>
+        <small id={description}>
+          {t(
+            busy
+              ? 'Generating preview…'
+              : enabled
+                ? 'You can still edit before submission.'
+                : 'Complete the required fields to continue.',
+          )}
+        </small>
+      )}
+      {!preview && !submitted && (
+        <button
+          aria-describedby={[description, diagnostics].filter(Boolean).join(' ')}
+          className="primary"
+          disabled={!enabled || busy}
+          onClick={() => run(false)}
+        >
           {t('Preview files')} <ArrowRight />
         </button>
       )}
@@ -400,7 +582,11 @@ export function Review({
               · {preview.files.length} {preview.files.length === 1 ? t('file') : t('files')}
             </h3>
             {!submitted && (
-              <button disabled={busy} onClick={() => run(false)}>
+              <button
+                disabled={busy}
+                aria-describedby={busy ? description : undefined}
+                onClick={() => run(false)}
+              >
                 <RefreshCw /> {t('Regenerate preview')}
               </button>
             )}
@@ -422,9 +608,29 @@ export function Review({
               <pre>{versionDiff(preview.previous.content, preview.files[0].content)}</pre>
               <h4>{t('Published definition')}</h4>
               <pre>{preview.previous.content}</pre>
+              {compare && (
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={compared}
+                    onChange={(e) => check(e.target.checked)}
+                  />
+                  {t('I reviewed the changes to the published version.')}
+                </label>
+              )}
             </details>
           )}
+          {compare && (
+            <small id={description + '-comparison'}>
+              {t(
+                preview.previous
+                  ? 'Open the comparison and review the changes before submitting.'
+                  : 'Comparison unavailable. Check the original version with the platform team.',
+              )}
+            </small>
+          )}
           {files}
+          {busy && !submitted && <small id={description}>{t('Generating preview…')}</small>}
           {submitButton}
         </>
       )}
@@ -434,6 +640,7 @@ export function Review({
 }
 function Builder({ g, call }: { g: Destination; call: Call }) {
   const { t } = useLanguage();
+  const limit = useId();
   const types = g.golden.types ?? [];
   const [name, setName] = useState(''),
     [version, setVersion] = useState('v1'),
@@ -493,12 +700,20 @@ function Builder({ g, call }: { g: Destination; call: Call }) {
       <h4>{t('Add a stack')}</h4>
       <div className="ia-line">
         {types.map((type) => (
-          <button disabled={nodes.length >= 12} key={type.type} onClick={() => add(type)}>
+          <button
+            aria-describedby={nodes.length >= 12 ? limit : undefined}
+            disabled={nodes.length >= 12}
+            key={type.type}
+            onClick={() => add(type)}
+          >
             <Plus />
             {t(kinds[type.type][0])}
           </button>
         ))}
       </div>
+      {nodes.length >= 12 && (
+        <small id={limit}>{t('A Golden Path can contain up to 12 stacks.')}</small>
+      )}
       {!nodes.length ? (
         <p>{t('Choose a stack type to start.')}</p>
       ) : (
@@ -615,6 +830,7 @@ function Rename({
 }) {
   const { t } = useLanguage();
   const [draft, edit] = useState(name);
+  const reason = useId();
   return (
     <div className="ia-line">
       <label>
@@ -623,11 +839,18 @@ function Rename({
       </label>
       <button
         disabled={!valid(draft) || nodes.some((n) => n.name === draft)}
+        aria-describedby={reason}
         onClick={() => rename(draft)}
       >
         {t('Rename')}
       </button>
-      {draft !== name && <small>{t('Click Rename to update the graph and references.')}</small>}
+      <small id={reason}>
+        {t(
+          !valid(draft) || nodes.some((n) => n.name === draft)
+            ? 'Enter a new, unique lowercase stack name.'
+            : 'Click Rename to update the graph and references.',
+        )}
+      </small>
     </div>
   );
 }
@@ -769,6 +992,13 @@ export function GoldenPaths({
           {legacy ? t('Versioned catalog') : t('Legacy blueprints')}
         </button>
       ) : null}
+      {g?.golden.mode === 'design' && (legacy || !g.golden.registry) && (
+        <p>
+          {t(
+            'To migrate, create a new version in the versioned catalog. Review bindings and compare the preview before publishing. Existing blueprints stay unchanged.',
+          )}
+        </p>
+      )}
       {!g ? (
         <p role="alert">{t('No connected destination selected.')}</p>
       ) : g.golden.unavailable ? (

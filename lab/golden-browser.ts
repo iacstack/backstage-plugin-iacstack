@@ -199,10 +199,9 @@ export async function startGolden() {
         await click(actor === 'designer' ? 'Golden Path Studio' : 'Infrastructure Catalog');
       };
       const send = async () => {
-        page.once('dialog', (d) =>
-          d.message().includes('human review') ? d.accept() : d.dismiss(),
-        );
         await click('Submit for review');
+        await page.getByRole('dialog', { name: /human review/ }).waitFor();
+        await click('Confirm submission');
         await page.getByText('Submitted to Scaffolder.', { exact: false }).waitFor();
       };
       await open();

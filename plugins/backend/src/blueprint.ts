@@ -240,6 +240,7 @@ export function proposal(s: Scope, input: GoldenInput, published?: Blueprint) {
     stacks: view.stacks,
     stamp: hash([
       g.provider ?? 'github',
+      ...(g?.publishing ? [g.publishing] : []),
       g.module,
       destination,
       s.cluster,

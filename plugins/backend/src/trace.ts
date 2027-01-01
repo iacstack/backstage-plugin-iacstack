@@ -4,11 +4,11 @@ import { z } from 'zod';
 import { Client, permit } from './access';
 import { Stack, stackReader, requireThat, label } from './contract';
 import { workflow } from './evidence';
-import type { Repository } from './scm';
+import { reviewLinks, unavailable, type Repository } from './scm';
 import { ref, checkKeys } from './offering';
 import { lifecycle, reopen } from './catalog';
 
-const application = z.object({
+export const application = z.object({
   metadata: z.object({ namespace: label, name: label, deletionTimestamp: z.never().optional() }),
   spec: z.object({
     source: z.object({ repoURL: z.string(), path: z.string() }),
@@ -46,14 +46,18 @@ export async function trace(
   rawSpec: unknown,
   repo: Repository,
   manifestRoot = 'infra',
+  requester = false,
 ): Promise<Trace> {
-  permit(c.allowed('detail') && c.allowed('requests') && c.grant.provenance);
+  permit(
+    c.grant.provenance &&
+      (requester ? c.allowed('observeIntent') : c.allowed('detail') && c.allowed('requests')),
+  );
   const { links, catalog: g } = c.scope;
   const out: Trace = {};
   if (!links || s.metadata.namespace !== c.scope.namespace || s.metadata.deletionTimestamp)
     return out;
   const uid = s.status.execution?.workflowUID;
-  if (links.workflow && uid && c.allowed('execution')) {
+  if (!requester && links.workflow && uid && c.allowed('execution')) {
     try {
       const w = await workflow(c, s, uid);
       out.workflow = links.workflow + '/workflows/' + w.metadata.namespace + '/' + w.metadata.name;
@@ -69,9 +73,8 @@ export async function trace(
   );
   if (!g || matches.length !== 1) return out;
   const { revision, review, sync } = matches[0];
-  if (!['github', 'gitlab'].includes(g.provider ?? 'github')) return out;
-  const root = 'https://' + (g.host ?? 'github.com') + '/' + g.owner + '/' + g.repository;
-  const gl = g.provider === 'gitlab';
+  if (unavailable(g)) return out;
+  const { repository: root, commit, review: reviewPrefix } = reviewLinks(g);
   const directory = manifestRoot + '/' + c.scope.cluster + '/' + s.metadata.namespace;
   try {
     const scm = await repo({ ...c.scope, root: manifestRoot });
@@ -100,12 +103,12 @@ export async function trace(
     for (const k of ['labels', 'annotations'] as const)
       for (const [key, value] of Object.entries(parsed.metadata[k] ?? {}))
         requireThat(s.metadata[k]?.[key] === value);
-    out.commit = root + (gl ? '/-/commit/' : '/commit/') + revision;
+    out.commit = commit + revision;
     out.revision = revision;
     if (review && scm.verify)
       try {
         if (await scm.verify(review, revision)) {
-          out.proposal = root + (gl ? '/-/merge_requests/' : '/pull/') + review.number;
+          out.proposal = reviewPrefix + review.number;
           out.task = '/create/tasks/' + review.task;
         }
       } catch {
@@ -141,7 +144,7 @@ export async function trace(
       } catch {
         /* No verified synchronization. */
       }
-    if (g.registry) {
+    if (!requester && g.registry) {
       const labels = parsed.metadata.labels;
       const r = ref.parse({
         kind: labels?.['portal.iacstack.io/catalog-kind'],

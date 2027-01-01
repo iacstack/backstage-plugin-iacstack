@@ -142,7 +142,7 @@ export function startUx() {
       await page.getByText('Observed Sep 8, 14:05:38', { exact: true }).waitFor();
       assert.equal(await page.evaluate(() => navigator.language), 'pt-BR');
       assert.equal(await page.getByText('Sep 8, 14:02:11', { exact: true }).count(), 4);
-      const cells = () => page.locator('tbody tr td:nth-child(6)').allTextContents();
+      const cells = () => page.locator('tbody tr td:nth-child(6) summary').allTextContents();
       assert.deepEqual(await cells(), [
         'Unknown',
         'N/A',
@@ -152,6 +152,13 @@ export function startUx() {
         'Unknown',
         'Unknown',
       ]);
+      const explanation=page.locator('tbody .ia-drift').first();
+      const summary=explanation.locator('summary');
+      await summary.focus();
+      await summary.press('Enter');
+      assert.match(await explanation.innerText(),/no current verified observation/);
+      await summary.press('Enter');
+      assert.equal(await explanation.getAttribute('open'),null);
       await page.screenshot({ path: join(dir, 'fleet.png') });
       const root = page.locator('.ia-root');
       const logo = await page
@@ -233,11 +240,13 @@ export function startUx() {
         assert.equal(files[i], readFileSync(join('examples/golden', path), 'utf8'));
       }
       await review.screenshot({ path: join(dir, 'preview.png') });
-      page.once('dialog', (d) => d.dismiss());
       await click('Submit for review');
+      await page.getByRole('dialog', { name: /human review/ }).waitFor();
+      await page.keyboard.press('Escape');
+      assert.ok(await button('Submit for review').evaluate((el) => el === document.activeElement));
       assert.equal(tasks, 0);
-      page.once('dialog', (d) => (d.message().includes('human review') ? d.accept() : d.dismiss()));
       await click('Submit for review');
+      await click('Confirm submission');
       await review.getByText('Submitted to Scaffolder.', { exact: false }).waitFor();
       assert.equal(tasks, 1);
       for (const name of ['Preview files', 'Regenerate preview', 'Submit for review'])

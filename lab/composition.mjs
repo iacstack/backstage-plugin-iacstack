@@ -113,6 +113,13 @@ try {
   assert.equal(await page.locator('option[value^="output:"]').count(), 0);
   await selectNode('ec2');
   assert.equal(await page.locator('option[value^="output:"]').count(), 0);
+  assert.match(
+    await page
+      .locator('.of-binding')
+      .filter({ has: bind('subnet_id') })
+      .textContent(),
+    /direct dependency/,
+  );
   await page.getByRole('checkbox', { name: 'vpc', exact: true }).check();
   assert.equal(await bind('subnet_id').locator('option[value^="output:"]').count(), 2);
   assert.equal(await bind('security_group_ids').locator('option[value^="output:"]').count(), 1);
@@ -136,6 +143,7 @@ try {
   await button('Rename').click();
   await selectNode('ec2');
   assert.equal(await bind('subnet_id').inputValue(), 'output:network.subnet_id');
+  assert.match(await page.locator('.of-graph').innerText(), /network\.subnet_id → ec2\.subnet_id/);
   await button('Preview as squad').click();
   await field('Instance name').fill('web');
   assert.equal(

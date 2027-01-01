@@ -9,6 +9,9 @@ export interface Group {
   templates?: string[];
 }
 export interface Row extends Group {
+  requestId?: string;
+  squad?: string;
+  risk?: string;
   controls?: Record<string, string>;
   detail?: boolean;
   name: string;
@@ -62,6 +65,7 @@ export type Library = {
 export type Fleet = {
   area?: Area;
   catalogs?: Library[];
+  platforms?: { cluster: string; namespace: string }[];
   areas?: Area[];
   groups: (Group & { status: string; rows?: Row[] })[];
   observedAt: string;

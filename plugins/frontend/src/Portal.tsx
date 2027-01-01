@@ -1,3 +1,6 @@
+import { HostLink, useNavigation, pageTarget, proposalId } from './navigation.js';
+import { PlatformCatalog } from './PlatformCatalog.js';
+import { Drift } from './Progress.js';
 import { MyRequests } from './MyRequests.js';
 import { ProposalStatus } from './ProposalStatus.js';
 import type { Presentation } from './language.js';
@@ -236,16 +239,22 @@ const filters = [
   'state',
   'drift',
   'approval',
+  'requestId',
+  'squad',
+  'risk',
 ] as const;
 const filterValue = (r: Row, field: (typeof filters)[number]) =>
-  field === 'drift' ? driftLabel(r) : r[field];
+  field === 'drift'
+    ? driftLabel(r)
+    : field === 'risk' || field === 'squad'
+      ? (r[field] ?? 'Unknown')
+      : r[field];
 type PortalProps = {
   settings?: Presentation;
   explicit?: boolean;
   call: Call;
   entity?: string;
   area?: string;
-  navigate?: (a: Area) => void;
 };
 export function Portal(props: PortalProps) {
   return (
@@ -256,27 +265,18 @@ export function Portal(props: PortalProps) {
 }
 function PortalContent(props: PortalProps) {
   const { t, language, theme } = useLanguage();
-  const [local, go] = useState<Area>('operations');
-  const area = props.area ?? local;
+  const { search } = useNavigation();
+  const area = props.area ?? 'operations';
   if (!Object.prototype.hasOwnProperty.call(areaNames, area))
     return <p role="alert">{t('Unknown IaC Stack area.')}</p>;
   // A trusted template link needs only task authorization. Do not request fleet access.
-  const ids =
-    typeof window === 'undefined'
-      ? []
-      : new URLSearchParams(window.location.search).getAll('proposal');
-  if (
-    !props.entity &&
-    !props.explicit &&
-    area === 'operations' &&
-    ids.length === 1 &&
-    /^[a-zA-Z0-9_-]{1,128}$/.test(ids[0])
-  ) {
+  const proposal = proposalId(search);
+  if (!props.entity && !props.explicit && area === 'operations' && proposal) {
     return (
       <div className="ia-root" lang={language} data-appearance={theme}>
         <LanguagePicker />
         <h1>{t('Proposal status')}</h1>
-        <ProposalStatus key={ids[0]} id={ids[0]} call={props.call} />
+        <ProposalStatus key={proposal} id={proposal} call={props.call} />
       </div>
     );
   }
@@ -287,7 +287,6 @@ function PortalContent(props: PortalProps) {
       entity={props.entity}
       explicit={props.explicit}
       area={area as Area}
-      navigate={props.navigate ?? go}
     />
   );
 }
@@ -296,19 +295,16 @@ function Workspace({
   call,
   entity,
   area,
-  navigate,
 }: {
   call: Call;
   entity?: string;
   explicit?: boolean;
   area: Area;
-  navigate: (a: Area) => void;
 }) {
   const { t, language, theme } = useLanguage();
-  const tracking =
-    typeof window === 'undefined'
-      ? null
-      : new URLSearchParams(window.location.search).get('proposal');
+  const nav = useNavigation();
+  const tracking = proposalId(nav.search);
+  const navigate = (next: Area) => nav.navigate(pageTarget(nav, { area: next }));
   const builder = area === 'studio' || area === 'catalog',
     review = area === 'review';
   const [tick, setTick] = useState(0),
@@ -322,13 +318,13 @@ function Workspace({
     [catalog, show] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (auto) {
+    if (auto && area !== 'myRequests') {
       const id = setInterval(() => {
         if (!document.hidden) setTick((n) => n + 1);
       }, 20000);
       return () => clearInterval(id);
     }
-  }, [auto]);
+  }, [auto, area]);
   const { data, error } = useRead<Fleet>(
     call,
     area === 'operations' && !explicit ? 'fleet' : 'fleet?area=' + area,
@@ -339,17 +335,22 @@ function Workspace({
       ? data.area
       : undefined;
   useEffect(() => {
-    if (landing) navigate(landing);
-  }, [landing, navigate]);
+    if (landing) nav.navigate(pageTarget(nav, { area: landing }), { replace: true });
+  }, [landing, nav]);
   const [all, switchScope] = useState(review || builder);
   const { groups, mapped } = scopeView(data?.groups ?? [], entity, all);
   const permitted = data?.areas ?? ['operations'];
   const partial = groups.some((g) => g.status !== 'Connected');
   const rows = groups.flatMap((g) => g.rows ?? []);
+  const availableFilters = filters.filter(
+    (f) =>
+      !['squad', 'risk', 'requestId'].includes(f) ||
+      (review && (values[f] || rows.some((r) => !!r[f]))),
+  );
   const visible = rows.filter(
     (r) =>
       [r.name, r.workflow, r.service].join(' ').toLowerCase().includes(search.toLowerCase()) &&
-      filters.every((f) => !values[f] || filterValue(r, f) === values[f]),
+      availableFilters.every((f) => !values[f] || filterValue(r, f) === values[f]),
   );
   const subset = visible
     .filter(metrics[metric][2])
@@ -381,13 +382,7 @@ function Workspace({
         <LanguagePicker />
         <p role="alert">{error ? t(error) : t('Area unavailable for this account.')}</p>
         {explicit && !entity && (
-          <button
-            onClick={() => {
-              const home = new URL(window.location.href);
-              home.searchParams.delete('area');
-              window.location.assign(home.href);
-            }}
-          >
+          <button onClick={() => nav.navigate(pageTarget(nav, { home: true }), { replace: true })}>
             {t('Return to IaC Stack')}
           </button>
         )}
@@ -434,7 +429,7 @@ function Workspace({
         )}
         <LanguagePicker />
       </header>
-      {!entity && tracking && /^[a-zA-Z0-9_-]{1,128}$/.test(tracking) && (
+      {!entity && tracking && (
         <section>
           <h2>{t('Proposal status')}</h2>
           <ProposalStatus id={tracking} key={tracking} call={call} />
@@ -448,30 +443,32 @@ function Workspace({
           </h1>
           {entity && <small>{entity}</small>}
         </div>
-        <div className="ia-line ia-tools">
-          <label>
-            <input type="checkbox" checked={auto} onChange={() => automatic(!auto)} />{' '}
-            {t('Live · 20s')}
-          </label>
-          <button onClick={refresh}>
-            <RefreshCw /> {t('Refresh')}
-          </button>
-          {area === 'catalog' && offers.length > 0 && (
-            <button className="primary" onClick={() => show(!catalog)}>
-              <Plus /> {t('Request infrastructure')}
+        {area !== 'myRequests' && (
+          <div className="ia-line ia-tools">
+            <label>
+              <input type="checkbox" checked={auto} onChange={() => automatic(!auto)} />{' '}
+              {t('Live · 20s')}
+            </label>
+            <button onClick={refresh}>
+              <RefreshCw /> {t('Refresh')}
             </button>
-          )}
-        </div>
+            {area === 'catalog' && offers.length > 0 && (
+              <button className="primary" onClick={() => show(!catalog)}>
+                <Plus /> {t('Request infrastructure')}
+              </button>
+            )}
+          </div>
+        )}
       </div>
       {catalog && (
         <div className="ia-card">
           <h3>{t('Software Templates')}</h3>
           {offers.map((k) => (
             <p key={k}>
-              <a href={'/create/templates/default/iacstack-' + k}>
+              <HostLink to={{ template: k }}>
                 <GitPullRequest />{' '}
                 {k === 'instance' ? t('Governed EC2') : t('Application environment')} <ArrowRight />
-              </a>{' '}
+              </HostLink>{' '}
               {t('· Platform · v1 ·')}{' '}
               {groups
                 .filter((g) => g.templates?.includes(k))
@@ -485,7 +482,10 @@ function Workspace({
       {!data ? (
         <p role="status">{t('Reading configured clusters…')}</p>
       ) : area === 'myRequests' ? (
-        <MyRequests call={call} tick={tick} />
+        <MyRequests
+          call={call}
+          catalog={permitted.includes('catalog') ? () => navigate('catalog') : undefined}
+        />
       ) : builder ? (
         <>
           <p className="ia-intro">
@@ -500,11 +500,18 @@ function Workspace({
               {t('Some destinations are unavailable. Only connected scopes are selectable.')}
             </p>
           )}
+          {data.platforms?.map((target) => (
+            <PlatformCatalog
+              key={target.cluster + '/' + target.namespace}
+              target={target}
+              call={call}
+            />
+          ))}
           {data.catalogs?.length ? (
             <CentralCatalog catalogs={data.catalogs} call={call} />
           ) : destinations.length ? (
             <GoldenPaths groups={destinations} call={call} close={() => navigate('operations')} />
-          ) : (
+          ) : data.platforms?.length ? null : (
             <p role="status">
               {offers.length
                 ? t('Use Request infrastructure for your approved templates.')
@@ -652,20 +659,24 @@ function Workspace({
                       }}
                     />
                   </label>
-                  {filters.map((f) => (
+                  {availableFilters.map((f) => (
                     <select
                       key={f}
-                      aria-label={t(f)}
+                      aria-label={t(f === 'requestId' ? 'Request ID' : f)}
                       value={values[f] ?? ''}
                       onChange={(e) => {
                         filter({ ...values, [f]: e.target.value });
                         change(0);
                       }}
                     >
-                      <option value="">{t(f[0].toUpperCase() + f.slice(1))}</option>
+                      <option value="">
+                        {t(f === 'requestId' ? 'Request ID' : f[0].toUpperCase() + f.slice(1))}
+                      </option>
                       {[...new Set(rows.map((r) => filterValue(r, f)))].filter(Boolean).map((v) => (
                         <option key={v} value={v}>
-                          {['drift', 'state', 'approval'].includes(f) ? t(v ?? '') : v}
+                          {['drift', 'state', 'approval', 'risk'].includes(f) || v === 'Unknown'
+                            ? t(v ?? '')
+                            : v}
                         </option>
                       ))}
                     </select>
@@ -721,6 +732,24 @@ function Workspace({
                                 {r.name}
                               </button>
                               <small>{r.workflow ?? t('Default alias')}</small>
+                              {review && r.requestId && (
+                                <button
+                                  type="button"
+                                  className="ia-sibling"
+                                  onClick={() => {
+                                    filter({ requestId: r.requestId! });
+                                    find('');
+                                    change(0);
+                                  }}
+                                >
+                                  {t('Request ID')} · {r.requestId}
+                                </button>
+                              )}
+                              {review && (r.squad || r.risk) && (
+                                <small>
+                                  {[r.squad, r.risk && t(r.risk)].filter(Boolean).join(' · ')}
+                                </small>
+                              )}
                             </td>
                             <td>
                               {r.cluster}
@@ -738,7 +767,9 @@ function Workspace({
                                 {r.reason}
                               </small>
                             </td>
-                            <td data-label={t('Drift')}>{t(driftLabel(r))}</td>
+                            <td data-label={t('Drift')}>
+                              <Drift value={driftLabel(r)} />
+                            </td>
                             <td data-label={t('Approval')}>
                               {t(r.approval ?? '—')}
                               {r.state === 'approval' && (

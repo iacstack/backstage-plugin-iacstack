@@ -95,7 +95,8 @@ export async function verifyPortal(browser) {
       contents: `
   import {createRoot} from 'react-dom/client';
   import {Portal} from './plugins/frontend/dist/Portal.js';
-  createRoot(document.getElementById('lab')).render(<Portal area={location.pathname.endsWith("/iacstack") ? "operations" : location.search.slice(1)} call={window.client}/>);
+import {LabNavigation} from './lab/navigation.tsx';
+  createRoot(document.getElementById('lab')).render(<LabNavigation>{<Portal area={location.pathname.endsWith("/iacstack") ? "operations" : location.search.slice(1)} call={window.client}/>}</LabNavigation>);
   `,
     },
     jsx: 'automatic',
@@ -260,8 +261,9 @@ export async function verifyPortal(browser) {
   await button('Submit for review').waitFor();
   assert.deepEqual(parse(await yaml.textContent()).spec.inputs, { tier: 'T3' });
   await field('Language').selectOption('pt-BR');
-  page.once('dialog', (d) => (d.message().includes('revisão humana') ? d.accept() : d.dismiss()));
   await button('Enviar para revisão').click();
+  await page.getByRole('dialog', { name: /revisão humana/ }).waitFor();
+  await button('Confirmar envio').click();
   await page.locator('a[href="/create/tasks/local-ack"]').waitFor();
   await page.locator('.ia-proposal').getByText('Integrado',{exact:true}).waitFor();
   assert.match(await page.locator('.ia-proposal').innerText(),/PR criado/);

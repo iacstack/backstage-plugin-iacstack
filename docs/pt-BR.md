@@ -1,5 +1,50 @@
 # IaC Stack no Backstage
 
+## v0.5.0 em desenvolvimento
+
+### Experimentar localmente
+
+Use Node 24 a partir da 24.15, npm e Chromium instalado. Na raiz do projeto, ajuste o caminho do navegador e execute os comandos em uma cópia isolada.
+
+```sh
+npm ci --ignore-scripts
+npm run build
+CHROME=/usr/bin/chromium node lab/requests-browser.mjs
+CHROME=/usr/bin/chromium node lab/composition.mjs
+UX_LAB=1 CAPTURE=/tmp/iacstack-ux CHROME=/usr/bin/chromium node --import tsx demo/server.ts
+```
+
+Os testes usam dados locais. O último abre o aplicativo Backstage na rota `/iacstack`, salva capturas e encerra o servidor. Esse ensaio não demonstra login, publicação Git, admissão ou execução em cluster reais.
+
+### Pedir e acompanhar
+
+1. Quem tem permissão de consumo e histórico entra em **Minhas solicitações**. Abra o catálogo, escolha um único grupo e destino, preencha os parâmetros e confira a versão, o responsável, os arquivos e o modo de entrega. A entrega direta pode iniciar reconciliação imediatamente.
+2. Confirme uma vez e guarde o link. Se a resposta demorar, abra o pedido e atualize a leitura. Peça à plataforma que confira a fila antes de qualquer reenvio. Outros membros autorizados podem ler o pedido sem acesso à tarefa do autor.
+3. Em Git, acompanhe revisão, merge e sincronização. Na entrega direta, confira a admissão de cada recurso. A tela consulta pedidos ativos a cada 12 segundos em condições normais. Ela aumenta o intervalo após falhas e pausa quando está oculta ou o resultado é final. Uma observação com cinco minutos fica desatualizada. Atualizar uma etapa só repete a leitura.
+4. Encaminhe o plano pendente a um revisor independente em **Revisão de mudanças**. Cada plano tem sua própria evidência, prazo e decisão. A aceitação da decisão ainda pode aguardar entrega. Verifique todas as etapas no Controller.
+5. No Studio, confira a saída do produtor, a entrada do consumidor e a dependência direta. Preserve a versão publicada, compare a nova versão nativa, simule os parâmetros da squad e peça revisão do Git. A migração para o catálogo do Controller 0.9 permanece indisponível.
+
+No [laboratório de Composition](controller-profiles.md#isolated-linux-lab), **Intenção aceita** confirma a entrega do pai. A execução depende da confirmação do Controller e de cada filho. Se o acesso for negado, peça à equipe de plataforma para conferir seu escopo. Em caso de conflito ou dado desatualizado, atualize a consulta e peça à equipe para conferir a identidade e a geração do recurso. Se a leitura estiver indisponível, atualize ou consulte a equipe. Guarde o ID e não reenvie. O histórico de entrega permanece separado das tentativas do Controller, mesmo quando elas expiraram ou o acesso está restrito ou desativado.
+
+### Preparar a atualização do host
+
+Use apenas o par com digests conferidos de uma compilação autorizada. Na raiz do Backstage, siga os [comandos para a 0.5.0](backstage-050.md#host-upgrade-rehearsal). Ao ajustar o caminho de cada arquivo, mantenha o nome completo do pacote antes de `@file:`, tanto no app quanto no backend. Para a versão publicada, use os [arquivos da 0.4.0](install.md#install-the-github-archives). A versão 0.5.0 ainda não foi lançada.
+
+- Instale os [peers do provedor escolhido](scm.md) e registre uma vez a interface, o backend e o módulo do Scaffolder. Se usar a fábrica da organização, siga o exemplo de registro do host. Separe o leitor das credenciais de escrita.
+- Congele envios e esvazie a fila. Teste o backup e a restauração. Aplique as [migrações 001 e 002](requests.md) com escrita e manutenção desligadas. Mantenha um tenant estável. Confira o UID de cada grupo, o vínculo de membro e o teto de ações do usuário em cada [escopo](../examples/app-config.yaml). Os direitos de grupo não se somam.
+- Preserve Git como padrão. Use o [template protegido](../examples/golden.yaml). Restrinja o [modo direto](../examples/intent.yaml) a destinos exclusivos aprovados. Valide o [perfil exato](controller-profiles.md), os controles de admissão e a identidade de cada usuário. Apenas o [laboratório local temporário](controller-profiles.md#isolated-linux-lab) aceita a candidata 81e31b0 do Controller 0.9. O catálogo envia um único IaCStackComposition. Minhas solicitações verifica UID, geração, revisão e vínculo das filhas antes de exibir o estado atual e o impacto V2 autorizados. O Request Journal registra a entrega do pedido. O perfil I6 exige `history: "disabled"` e não consulta `executionHistory`. Consulte o [preparo em Linux](lab.md#controller-i6-preparation). O modo normal permanece desabilitado para 0.9. Não há suporte oficial nem dispensa para o host.
+- Se for necessário reverter, interrompa os envios e reconcilie pedidos em aberto e gravações posteriores ao backup. Preserve o histórico e o acesso de leitura. Restaure o par, os templates e as configurações compatíveis. Não reaplique pedidos nem apague recursos para compensar uma falha.
+
+A instalação continua bloqueada até resolver os peers do React Router em um host compatível e corrigido. Consulte os [alertas de dependências](backstage-050.md#dependency-and-acceptance-limits). O resultado da auditoria local não autoriza exceções no host.
+
+### Navegação e compatibilidade da 0.5.0
+
+Registre o frontend apenas uma vez. Mantenha a aba Infrastructure do Catalog e as integrações da organização. O Backstage controla o histórico e o prefixo de instalação. Por padrão, `iacstack.ongoingTask` aponta para `scaffolder.ongoingTask` e `iacstack.selectedTemplate` para `scaffolder.selectedTemplate`. Use os destinos equivalentes de `app.routes.bindings` se necessário. Quando faltar uma rota, preserve o recibo e procure a equipe da plataforma. Não reenvie o pedido para recuperar o link.
+
+Após o build local, use `CHROME=/usr/bin/chromium node lab/navigation-browser.mjs` para testar o prefixo, voltar e avançar, a proposta isolada e a ausência de rota com serviços simulados. Consulte a [matriz de hosts](backstage-050.md#host-navigation-and-compatibility). Ainda não há perfil de frontend homologado. A instalação estrita com Router DOM 7.18.8 falha em 1.57.0 e 1.58.0 mesmo sem o plugin. O pacote também alcança restrições de Router e Material UI por version-bridge e Catalog React. A 1.57.0 está abaixo dos mínimos da API de frontend e do Catalog.
+
+Em cada versão candidata, verifique primeiro o host limpo fora deste checkout e depois uma cópia com os mesmos dois tgz. Compare os locks, peers, licenças, duplicações e auditorias de produção e completas. Confira a CLI e os tipos sem ignorar declarações, inicialização, registro único, autorização, histórico, links, idiomas e aparências após a atualização. Aguarde versões oficiais corrigidas e compatíveis. A exceção de 0.4.0 não se aplica.
+
 ## v0.4.0
 
 Acompanhe a entrega e a aprovação de cada etapa em Minhas solicitações. Consulte as [notas da versão](release-0.4.0.md), a [instalação](install.md) e a [migração do histórico](requests.md).

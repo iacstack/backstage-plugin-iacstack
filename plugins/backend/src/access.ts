@@ -1,4 +1,12 @@
-import { isComposition, experimental } from './versions';
+import { ordinaryProfile, labRevision, reader091 } from './ordinaryProfile';
+import { createHash } from 'node:crypto';
+import { publishing } from './publishing';
+import {
+  supportsNativeBindings,
+  experimental,
+  matchesRuntimePins,
+  releaseProfiles,
+} from './versions';
 import { z } from 'zod';
 import { inputValue } from './native';
 import { createPermission } from '@backstage/plugin-permission-common';
@@ -27,6 +35,8 @@ const verbs = [
   'design',
   'consume',
   'requests.readOwn',
+  'requests.readImpact',
+  'requests.readAttempts',
   'requests.readGroup',
   'submitIntent',
   'observeIntent',
@@ -70,6 +80,7 @@ const grant = z
     tokenFile: z.string().min(1),
     actions: z.array(z.enum(verbs)),
     provenance: z.boolean().optional(),
+    groupGrant: label.optional(),
     reviewerGroupUid: z.string().min(1).max(128).optional(),
     reviewerGroup: z
       .string()
@@ -83,6 +94,26 @@ const grant = z
             name: dns,
             workflow: label,
             authorizedRunner: z.string().optional(),
+            reviewContext: z
+              .object({
+                uid: z.string().min(1).max(128),
+                generation: z.number().int().positive().safe(),
+                workflowUID: z.string().min(1).max(128),
+                planID: z.string().min(1).max(128),
+                nodeID: z.string().min(1).max(128),
+                reviewDigest: z
+                  .string()
+                  .regex(/^[a-f0-9]{64}$/)
+                  .optional(),
+                requestId: z.uuid().optional(),
+                squad: z
+                  .string()
+                  .regex(/^group:[a-z0-9._-]+\/[a-z0-9._-]+$/)
+                  .optional(),
+                risk: z.enum(['low', 'medium', 'high', 'critical']).optional(),
+              })
+              .strict()
+              .optional(),
             native: z
               .object({
                 uid: z.string().min(1),
@@ -118,12 +149,85 @@ const grant = z
       !!g.reviewerGroup === !!g.reviewerGroupUid &&
       (!g.reviewerGroup || g.actions.includes('review')),
   );
+// An explicit, temporary loopback attestation. This is never a release profile.
+export { labRevision };
+const developmentLab = z
+  .object({
+    profile: z.literal('lab'),
+    hostVerified: z.literal(true),
+    revision: z.literal(labRevision),
+    expires: z.iso.datetime(),
+    managerPID: z.number().int().positive().safe(),
+    managerSHA256: z.string().regex(/^[a-f0-9]{64}$/),
+    capabilitiesUID: z.uuid(),
+    audience: label,
+    configRevision: z.string().min(1).max(128),
+    pins: z
+      .array(
+        z
+          .object({
+            name: label,
+            version: z
+              .string()
+              .max(64)
+              .regex(/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/),
+            digest: z.string().regex(/^sha256:[a-f0-9]{64}$/),
+            commit: z.string().regex(/^[a-f0-9]{40}$/),
+          })
+          .strict(),
+      )
+      .min(1)
+      .max(64),
+    direct: z
+      .object({
+        kind: z.literal('IaCStackComposition'),
+        exclusive: z.literal(true),
+        admissionVerified: z.literal(true),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict();
+// The published linux/amd64 manager is a separate, direct-only lab input.
+// Keep the I6 and ordinary Git contracts unchanged. discoverLab verifies the
+// executable of the running PID on each read, in addition to API discovery.
+const labProfile = z.discriminatedUnion('profile', [
+  developmentLab,
+  developmentLab.extend({
+    ...reader091,
+    profile: z.literal('lab-091-read'),
+    direct: developmentLab.shape.direct.unwrap(),
+  }),
+  developmentLab.extend({
+    profile: z.literal('lab-090-direct'),
+    revision: z.literal('a9a4388f424331988d95db924b5165f1f4cdeb76'),
+    managerSHA256: z.literal('9561e34b36d2f0b17d33acc7071eac66f9cff34f63e89536fdfd7454bda3e4d9'),
+    direct: developmentLab.shape.direct.unwrap(),
+  }),
+]);
 const scope = z
   .object({
     cluster: label,
     namespace: label,
     environment: label,
     team: label,
+    platformLab: labProfile.optional(),
+    ordinaryStackLab: ordinaryProfile.optional(),
+    sharedNamespace: z.literal(true).optional(),
+    groupGrants: z
+      .array(
+        z
+          .object({
+            id: label,
+            subject: z.string().regex(/^group:[a-z0-9._-]+\/[a-z0-9._-]+$/),
+            uid: z.string().min(1).max(128),
+            actions: z.array(z.enum(verbs)).min(1),
+          })
+          .strict(),
+      )
+      .min(1)
+      .max(64)
+      .optional(),
     groups: z
       .array(z.string().regex(/^group:[a-z0-9._-]+\/[a-z0-9._-]+$/))
       .max(64)
@@ -131,8 +235,9 @@ const scope = z
     catalog: z
       .object({
         provider: z
-          .enum(['github', 'gitlab', 'bitbucketCloud', 'bitbucketServer', 'azure'])
+          .enum(['registered', 'github', 'gitlab', 'bitbucketCloud', 'bitbucketServer', 'azure'])
           .optional(),
+        publishing: publishing.optional(),
         host: dns.optional(),
         owner: label,
         repository: label,
@@ -251,6 +356,84 @@ export const settings = z
       const duplicate = () =>
         ctx.addIssue({ code: 'custom', message: 'Ambiguous scope or identity' });
       if (scopes.has(key)) duplicate();
+      const ordinary = s.ordinaryStackLab;
+      if (
+        ordinary &&
+        (!/^https:\/\/127\.0\.0\.1:[0-9]+$/.test(s.api) ||
+          !s.caFile ||
+          !s.sharedNamespace ||
+          s.platformLab ||
+          s.catalog ||
+          s.argo ||
+          s.links ||
+          s.reports ||
+          s.tektonReviews ||
+          s.workflowNamespaces.length ||
+          s.publishedLogs.length ||
+          s.artifacts.length ||
+          s.deployment.version !== (ordinary.profile === 'kind-091' ? 'v0.9.1' : 'v0.9.0') ||
+          s.deployment.native ||
+          !s.deployment.image?.endsWith('@sha256:' + ordinary.artifacts.controllerManifest) ||
+          items.some((t) => t !== s && t.api === s.api && t.namespace === s.namespace) ||
+          s.grants.some(
+            (g) =>
+              !g.provenance ||
+              g.targets.length ||
+              g.actions.length !== 1 ||
+              g.actions[0] !== 'observeIntent' ||
+              g.catalogVersions ||
+              g.reviewerGroup,
+          ))
+      )
+        ctx.addIssue({ code: 'custom', message: 'Invalid isolated stack observation scope' });
+      const lab = s.platformLab;
+      if (
+        lab &&
+        (!/^https:\/\/127\.0\.0\.1:[0-9]+$/.test(s.api) ||
+          !s.caFile ||
+          s.sharedNamespace ||
+          s.deployment.version !== (lab.profile === 'lab-091-read' ? 'v0.9.1' : 'v0.9.0') ||
+          s.deployment.native ||
+          s.deployment.image ||
+          !!s.catalog === !!lab.direct ||
+          s.catalog?.templates.length ||
+          s.catalog?.registry ||
+          s.catalog?.golden ||
+          new Set(lab.pins.map((p) => p.name + '/' + p.version)).size !== lab.pins.length ||
+          items.some((t) => t !== s && t.api === s.api && t.namespace === s.namespace) ||
+          s.grants.some(
+            (g) =>
+              g.targets.length ||
+              g.actions.some(
+                (v) =>
+                  ![
+                    'consume',
+                    'requests.readOwn',
+                    'requests.readGroup',
+                    'observeIntent',
+                    'requests.readAttempts',
+                    'requests.readImpact',
+                    ...(lab.direct && lab.profile !== 'lab-091-read' ? ['submitIntent'] : []),
+                  ].includes(v),
+              ),
+          ))
+      )
+        ctx.addIssue({ code: 'custom', message: 'Invalid isolated Controller laboratory scope' });
+      const rules = s.groupGrants ?? [];
+      if (
+        new Set(rules.map((r) => r.id)).size !== rules.length ||
+        rules.some((r) => !s.groups?.includes(r.subject)) ||
+        (rules.length && s.groups?.some((group) => !rules.some((r) => r.subject === group))) ||
+        s.grants.some((g) => g.groupGrant && !rules.some((r) => r.id === g.groupGrant))
+      )
+        duplicate();
+      // A namespace list can expose unrelated objects. Shared scopes are named reads only.
+      if (s.sharedNamespace && s.grants.some((g) => g.actions.some((a) => a !== 'observeIntent')))
+        ctx.addIssue({
+          code: 'custom',
+          message: 'Shared namespace requires request-only observation',
+        });
+
       if (s.catalog) {
         if (
           (s.catalog.templates.length || s.catalog.golden) &&
@@ -268,6 +451,7 @@ export const settings = z
           });
         const source = module.split('/')[2];
         if (
+          (provider === 'registered') !== !!s.catalog?.publishing ||
           (host === undefined) !== (provider === undefined) ||
           (host &&
             (!URL.canParse('https://' + host) ||
@@ -309,7 +493,19 @@ export const settings = z
   });
 export type Scope = z.infer<typeof scope>;
 export type Grant = z.infer<typeof grant>;
-export type Access = { mine?: boolean; scope: Scope; grant: Grant; allowed: (v: Verb) => boolean };
+export type Access = {
+  mine?: boolean;
+  scope: Scope;
+  grant: Grant;
+  group?: string;
+  allowed: (v: Verb) => boolean;
+};
+export function labActive(a: Access) {
+  const lab = a.scope.platformLab;
+  if (!lab) return false;
+  const remaining = Date.parse(lab.expires) - Date.now();
+  return remaining > 0 && remaining <= 3600000;
+}
 export function access(
   scopes: Scope[],
   user: string,
@@ -317,12 +513,24 @@ export function access(
   ownership?: Set<string>,
 ): Access[] {
   return scopes.flatMap((scope) => {
-    const grant = scope.grants.find((g) => g.user === user);
-    return grant
+    const mapped = scope.grants.find((g) => g.user === user);
+    if (!mapped || (scope.groups && !scope.groups.some((g) => ownership?.has(g)))) return [];
+    // No combination of partial, overlapping group grants. Each scope still uses
+    // the named user's own Kubernetes subject and individual action ceiling.
+    const selected = scope.groupGrants?.filter(
+      (g) => ownership?.has(g.subject) && (!mapped.groupGrant || mapped.groupGrant === g.id),
+    );
+    if (selected && selected.length !== 1) return [];
+    const grant = selected
+      ? { ...mapped, actions: mapped.actions.filter((a) => selected[0].actions.includes(a)) }
+      : mapped;
+
+    return grant.actions.length
       ? [
           {
             scope,
             grant,
+            group: selected?.[0].subject,
             mine: scope.groups?.some((g) => ownership?.has(g)),
             allowed: (v: Verb) =>
               (!grant.reviewerGroup || ownership?.has(grant.reviewerGroup) === true) &&
@@ -462,7 +670,10 @@ export async function client(a: Access, signal?: AbortSignal) {
   const { scope: s, grant: g } = a;
   const token = readFileSync(g.tokenFile, 'utf8').trim();
   permit(token.length > 0 && !/\s/.test(token));
-  const call = connection(s.api, token, s.caFile ? readFileSync(s.caFile) : undefined, signal);
+  const ca = s.caFile ? readFileSync(s.caFile) : undefined;
+  if (s.ordinaryStackLab)
+    permit(ca && createHash('sha256').update(ca).digest('hex') === s.ordinaryStackLab.caSHA256);
+  const call = connection(s.api, token, ca, signal);
   const who = z
     .object({
       status: z.object({
@@ -486,14 +697,21 @@ export async function client(a: Access, signal?: AbortSignal) {
   };
 }
 export type Client = Awaited<ReturnType<typeof client>>;
-export async function can(c: Client, verb: string, resource: string, name?: string) {
+export async function can(
+  c: Client,
+  verb: string,
+  resource: string,
+  name?: string,
+  group = 'iacstack.io',
+  namespace = c.scope.namespace,
+) {
   const r = await c.call('/apis/authorization.k8s.io/v1/selfsubjectaccessreviews', 'POST', {
     apiVersion: 'authorization.k8s.io/v1',
     kind: 'SelfSubjectAccessReview',
     spec: {
       resourceAttributes: {
-        namespace: c.scope.namespace,
-        group: 'iacstack.io',
+        namespace,
+        group,
         resource,
         verb,
         name,
@@ -518,12 +736,12 @@ export async function authorized(c: Client, verb: string, resource: string, name
     return false;
   }
 }
-// Legacy release pins remain the sole inputs to the published-image check.
+// Legacy release pins stay independent of the native profiles.
 export const controllerVersion = 'v0.6.0';
 export const candidateRevision = 'ec20cee51f28b1d1ff482939f8c433f3ed59cad6';
 export const candidateImage =
   'ghcr.io/iacstack/iacstack-controller@sha256:d0845b7e6b74953954b714611e6e289a2362ce2a56c3a8525283ac49687cc802';
-// Metadata only. Native deployments supply their own verified pins.
+// Metadata alone does not authorize any operation.
 export const controllerCompatibility = Object.freeze({
   legacy: Object.freeze({
     version: controllerVersion,
@@ -532,10 +750,11 @@ export const controllerCompatibility = Object.freeze({
   }),
   native: Object.freeze({ version: 'v0.8.0', status: 'development' }),
   experimental,
+  releaseProfiles,
   composition: Object.freeze({ version: 'v0.8.5', status: 'development' }),
 });
 export function isNative(version?: string): version is 'v0.8.0' | 'v0.8.5' | 'v0.8.7' {
-  return version === controllerCompatibility.native.version || isComposition(version);
+  return version === controllerCompatibility.native.version || supportsNativeBindings(version);
 }
 export const retryResource = 'iacstackretryrequests';
 export const retryKind = 'IaCStackRetryRequest';
@@ -545,7 +764,7 @@ export async function compatible(c: Client) {
 // Never infer a controller version from a mutable tag or partial rollout.
 export const checkResource = 'iacstackcheckrequests';
 // Discovery metadata only. Claim is technical and never a portal operation.
-const compositionFamilies = {
+export const nativeFamilies = {
   [resources.stack]: 'IaCStack',
   [resources.run]: 'IaCStackRunRequest',
   [resources.approval]: 'IaCStackApproval',
@@ -556,17 +775,20 @@ const compositionFamilies = {
 };
 export async function runtime(c: Client, forCheck = false) {
   const d = c.scope.deployment;
-  const next = d.version === experimental.version;
-  if (
-    next &&
-    (d.native?.revision !== experimental.revision ||
-      d.native.crdsSHA256 !== experimental.crdsSHA256)
-  )
-    return;
   const native =
     isNative(d.version) &&
     d.native?.readersVerified === true &&
-    d.image?.endsWith('@sha256:' + d.native.controllerSHA256);
+    d.image?.endsWith('@sha256:' + d.native.controllerSHA256) &&
+    matchesRuntimePins(
+      {
+        version: d.version,
+        sourceRevision: d.native.revision,
+        controller: d.native.controllerSHA256,
+        runner: d.native.runnerSHA256,
+        crds: d.native.crdsSHA256,
+      },
+      'deployment',
+    );
   if (!native && (d.version !== controllerVersion || !d.image || d.image !== candidateImage))
     return;
   try {
@@ -609,13 +831,17 @@ export async function runtime(c: Client, forCheck = false) {
     const api = schema.parse(discovery);
     const complete = (group: typeof api, version: string) =>
       group.groupVersion === 'iacstack.io/' + version &&
-      Object.entries(compositionFamilies).every(([name, kind]) => {
+      Object.entries(nativeFamilies).every(([name, kind]) => {
         const matches = group.resources.filter((r) => r.name === name);
         return matches.length === 1 && matches[0].namespaced === true && matches[0].kind === kind;
       });
-    if (isComposition(d.version) && !complete(api, 'v1alpha1')) return;
-    if (next && !complete(schema.parse(await c.call('/apis/iacstack.io/v1beta1')), 'v1beta1'))
-      return;
+    if (supportsNativeBindings(d.version)) {
+      for (const version of releaseProfiles[d.version].served) {
+        const group =
+          version === 'v1alpha1' ? api : schema.parse(await c.call('/apis/iacstack.io/' + version));
+        if (!complete(group, version)) return;
+      }
+    }
     if (
       forCheck &&
       (!native ||

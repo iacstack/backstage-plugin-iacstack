@@ -37,13 +37,22 @@ jobs:
       - name: Validate workflow syntax
         run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -shellcheck= -pyflakes=
       - run: bash lab/check.sh
+      - run: python3 -B lab/test_execute050.py
       - run: python3 -B scripts/test_release_guard.py
       - run: npm ci --ignore-scripts
       - run: npm run lint
       - run: npm test
       - run: npm run build
+      - name: Check compiled I6 driver against the pinned public vector
+        run: |
+          npm exec -- tsc --noEmit --strict --target ES2022 --module CommonJS --moduleResolution node --skipLibCheck --esModuleInterop lab/knex.d.ts lab/platform050.ts
+          node --import tsx lab/platform050.ts "$RUNNER_TEMP" preflight
       - name: Type-check the cloud probe without execution
         run: npm exec -- tsc --noEmit --strict --target ES2022 --module CommonJS --moduleResolution node --skipLibCheck --esModuleInterop lab/eks-probe.ts
+      - name: Check ordinary request readback with a synthetic host and Controller
+        run: |
+          npm exec -- tsc --noEmit --strict --target ES2022 --module CommonJS --moduleResolution node --skipLibCheck --esModuleInterop lab/knex.d.ts lab/ordinary-*.ts
+          CHROME="$(command -v google-chrome)" node --import tsx lab/ordinary-browser.ts
       - name: Check catalog paging, focus and selection using the runner browser
         run: |
           export CHROME="$(command -v google-chrome)"
@@ -59,6 +68,7 @@ jobs:
           version=$(python3 -B scripts/release_guard.py version)
           npm run release:pack -- "v$version" "$RUNNER_TEMP/release"
           python3 -B scripts/release_guard.py archives "$RUNNER_TEMP/release" "$version"
+          bash lab/int087.sh "$RUNNER_TEMP/release" --contracts-only
       - name: Determine whether exact main version is unreleased
         id: unreleased
         if: github.repository == 'iacstack/backstage-plugin-iacstack' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
@@ -77,7 +87,9 @@ jobs:
         if: steps.unreleased.outputs.stage == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash scripts/check-controller-release.sh
+        run: |
+          bash scripts/check-controller-release.sh
+          node scripts/check-native-releases.mjs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         id: bundle
         if: steps.unreleased.outputs.stage == 'true'

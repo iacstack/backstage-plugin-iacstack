@@ -16,6 +16,11 @@ iacstack:
         version: v0.6.0
         image: ${IACSTACK_CONTROLLER_IMAGE}
       groups: [group:default/alpha]
+      groupGrants:
+        - id: alpha
+          subject: group:default/alpha
+          uid: replace-with-immutable-catalog-group-uid
+          actions: [fleet, detail, topology, requests, reconcile, run, template, execution, history, artifact, review, decide]
       workflowNamespaces: [day2-operations]
       sourceHosts: [github.com]
       publishedLogs: [preview]

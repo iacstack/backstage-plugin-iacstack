@@ -48,12 +48,14 @@ iacstack:
         - subject: user:default/designer
           mode: design
         - subject: group:default/payment
+          groupUid: replace-with-immutable-catalog-group-uid
           mode: consume
           destinations: [payment]
           context:
             project: checkout
           catalogVersions: [Offering/queue/v1]
         - subject: group:default/orders
+          groupUid: replace-with-immutable-catalog-group-uid
           mode: consume
           destinations: [orders]
           context:

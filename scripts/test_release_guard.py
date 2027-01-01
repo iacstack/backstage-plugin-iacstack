@@ -72,7 +72,8 @@ class GuardTests(unittest.TestCase):
         q.update(path=".github/workflows/kind.yml", event="workflow_dispatch",
                  display_title=f"Backstage Kind extended 61 {SHA}")
         qualification(q, SHA, "51", "61")
-        for title in (f"Backstage Kind baseline 61 {SHA}", f"Backstage Kind extended 62 {SHA}",
+        for title in (f"Backstage Kind i6-prepare 61 {SHA}", f"Backstage Kind i6-kind 61 {SHA}",
+                      f"Backstage Kind baseline 61 {SHA}", f"Backstage Kind extended 62 {SHA}",
                       f"Backstage Kind extended development {SHA}"):
             bad = dict(q, display_title=title)
             with self.assertRaises(ValueError):

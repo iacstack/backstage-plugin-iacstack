@@ -1,6 +1,7 @@
 import { useLanguage } from './language.js';
 import { VersionBadges } from './OfferingCatalog.js';
 import { useState } from 'react';
+import { HostLink, traceTask } from './navigation.js';
 import {
   Call,
   Detail,
@@ -805,7 +806,9 @@ function Links({ call, base, tick }: EvidenceProps) {
             ) : (
               <small>{t('Proposal unverified')}</small>
             )}
-            {data.task && <a href={data.task}>{t('Scaffolder task')}</a>}
+            {data.task && (
+              <HostLink to={{ task: traceTask(data.task) ?? '' }}>{t('Scaffolder task')}</HostLink>
+            )}
             {data.commit && (
               <a href={data.commit}>
                 {t('Git commit')} {data.revision?.slice(0, 12)}

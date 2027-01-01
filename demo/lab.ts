@@ -144,6 +144,7 @@ export async function startLab(scopes = labConfig()) {
       mockServices.logger.factory(),
       mockServices.auth.factory(),
       mockServices.database.factory(),
+      mockServices.scheduler.factory(),
       mockServices.discovery.factory(),
       mockServices.httpAuth.factory(),
       mockServices.userInfo.factory(),

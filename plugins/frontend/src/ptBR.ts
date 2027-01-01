@@ -1,5 +1,89 @@
 // English UI messages are the source keys and the fallback for unsupported languages.
 export const ptBR: Readonly<Record<string, string>> = {
+  NoChanges: 'Sem alterações',
+  Denied: 'Negada',
+  AuthorizationRequested: 'Autorização solicitada',
+  'Waiting for window': 'Aguardando janela',
+  'Waiting for dependencies': 'Aguardando dependências',
+  'Awaiting authorization': 'Aguardando autorização',
+  'Awaiting approval': 'Aguardando aprovação',
+  'Review required': 'Revisão necessária',
+  Unchanged: 'Sem alteração',
+  Changed: 'Alterado',
+  Baseline: 'Referência inicial',
+  Operator: 'Operador',
+  Reviewer: 'Revisor',
+  InSync: 'Sincronizado',
+  DriftDetected: 'Desvio detectado',
+  Available: 'Disponível',
+  Uncertain: 'Incerto',
+  'Decision changed': 'Decisão alterada',
+  Requested: 'Solicitada',
+  NotRequested: 'Não solicitada',
+  NotApplicable: 'Não se aplica',
+  Wait: 'Aguardar',
+  None: 'Nenhuma',
+  'Review plan': 'Revisar plano',
+  'Check dependency': 'Conferir dependência',
+  'View logs': 'Ver logs',
+  'Verify outcome': 'Verificar resultado',
+  Claimed: 'Reivindicada',
+  Confirmed: 'Confirmada',
+  'Stack age': 'Idade da Stack',
+  'Operational details': 'Detalhes operacionais',
+  'Execution data': 'Dados da execução',
+  Comparison: 'Comparação',
+  Effect: 'Efeito',
+  'Execution phase': 'Fase da execução',
+  'Write authorization': 'Autorização de escrita',
+  'Decision delivery': 'Entrega da decisão',
+  'Next action': 'Próxima ação',
+  'An independent reviewer must check the exact plan with the Controller.':
+    'Um revisor independente deve conferir o plano exato no Controller.',
+  'The plan expired. Ask the platform team to check the current execution. Do not resubmit.':
+    'O plano expirou. Peça à equipe de plataforma para conferir a execução atual. Não reenvie.',
+  'MR created': 'MR criado',
+  'View PR': 'Ver PR',
+  'View MR': 'Ver MR',
+  'Task completed': 'Tarefa concluída',
+  'Task failed': 'Falha na tarefa',
+  'Reported by the authorized workflow': 'Informado pelo fluxo autorizado',
+  'Verified by the repository integration': 'Verificado pela integração do repositório',
+  'After the merge, track resource creation in My Requests.':
+    'Após o merge, acompanhe a criação do recurso em Minhas Solicitações.',
+  'Task completed without confirmation of PR or MR creation. Ask the platform team to check the original task. Do not resubmit.':
+    'Tarefa concluída sem confirmação da criação do PR ou MR. Peça à equipe de plataforma para conferir a tarefa original. Não reenvie.',
+  'Submission stopped before dispatch. Check the configuration and preview again.':
+    'Falha antes do envio. Confira a configuração e refaça a prévia.',
+  'No cluster confirmation yet.': 'Ainda sem confirmação do cluster.',
+  'Git review approved': 'Revisão Git aprovada',
+  'Git review rejected': 'Revisão Git rejeitada',
+  'This decision does not approve the infrastructure plan.':
+    'Esta decisão não aprova o plano de infraestrutura.',
+  'Link unavailable. Ask the platform team to check the host route.':
+    'Link indisponível. Peça à equipe da plataforma para verificar a rota do portal.',
+  'Controller catalog · lab only': 'Catálogo do Controller · apenas laboratório',
+  'Composition name': 'Nome da composição',
+  'Controller creates the child resources.': 'O Controller cria os recursos filhos.',
+  'Awaiting readback': 'Aguardando leitura de confirmação',
+  'The parent was accepted. Execution remains unverified.':
+    'O recurso pai foi aceito. A execução ainda não foi verificada.',
+  'The observation is stale or conflicts with the current resource. Refresh and ask the platform team to check its identity and generation. Do not resubmit.':
+    'A observação está desatualizada ou diverge do recurso atual. Atualize e peça à equipe de plataforma para conferir a identidade e a geração do recurso. Não reenvie.',
+  'Access to attempt history is denied. Ask the platform team to check your history permission.':
+    'Acesso ao histórico de tentativas negado. Peça à equipe de plataforma para conferir sua permissão de leitura do histórico.',
+  'The Controller has disabled attempt history. Use the current status and delivery history.':
+    'O histórico de tentativas está desativado no Controller. Consulte o estado atual e o histórico de entrega.',
+  'Retained attempts have expired. Check the current status and delivery history.':
+    'As tentativas retidas expiraram. Consulte o estado atual e o histórico de entrega.',
+  'Attempt history is unavailable. Refresh or ask the platform team to check the Controller.':
+    'Histórico de tentativas indisponível. Atualize ou peça à equipe de plataforma para verificar o Controller.',
+  'Retained attempts': 'Tentativas retidas',
+  'Output impact': 'Impacto das saídas',
+  'Template commit': 'Commit do template',
+  'Public schema validation only': 'Somente validação do esquema público',
+  PinUnavailable: 'Revisão fixada indisponível',
+  Expires: 'Expira em',
   'No changes': 'Sem alterações',
   'Waiting for dependency': 'Aguardando dependência',
   'Dependency cycle': 'Ciclo de dependências',
@@ -677,4 +761,156 @@ export const ptBR: Readonly<Record<string, string>> = {
   Team: 'Equipe',
   environment: 'ambiente',
   Environment: 'Ambiente',
+  Registered: 'Registrada',
+  Queued: 'Na fila',
+  'PR or MR created': 'PR criado ou MR criada',
+  'Verified resources': 'Recursos verificados',
+  Registration: 'Registro',
+  'Task not confirmed': 'Tarefa sem confirmação',
+  'Ask the platform team to review the rejection before submitting another request.':
+    'Peça à equipe de plataforma para revisar a rejeição antes de enviar outra solicitação.',
+  'Refresh all': 'Atualizar tudo',
+  'Refreshing…': 'Atualizando…',
+  'Final status · manual refresh': 'Estado final · atualização manual',
+  'Live · 12s': 'Ao vivo · 12s',
+  'Last successful read': 'Última consulta bem-sucedida',
+  'Observations become stale after 5 minutes.':
+    'As observações ficam desatualizadas após 5 minutos.',
+  'SCM permission denied. Ask the repository owner to verify access before resubmitting.':
+    'Acesso ao Git negado. Peça ao responsável pelo repositório para verificar o acesso antes de reenviar.',
+  'Scaffolder failed. Ask the platform team to check the task and existing receipts. Do not resubmit.':
+    'Falha no Scaffolder. Peça à equipe de plataforma para conferir a tarefa e os recibos existentes. Não reenvie.',
+  'Awaiting a receipt. The platform team can check the queue. Refresh without resubmitting.':
+    'Aguardando recibo. A equipe de plataforma pode verificar a fila. Atualize sem reenviar.',
+  'Cluster access denied. Ask the platform team to check your scope and permissions.':
+    'Acesso ao cluster negado. Peça à equipe de plataforma para verificar seu escopo e suas permissões.',
+  'Observation unavailable. Refresh or ask the platform team. Do not resubmit.':
+    'Observação indisponível. Atualize ou consulte a equipe de plataforma. Não reenvie.',
+  'Outcome unknown. Ask the platform team to reconcile the receipt before resubmitting.':
+    'Resultado desconhecido. Peça à equipe de plataforma para conferir o recibo antes de reenviar.',
+  'Synchronization unconfirmed. Ask the GitOps owner to check the merged revision.':
+    'Sincronização sem confirmação. Peça ao responsável pelo GitOps para verificar a revisão integrada.',
+  'Delivery unconfirmed. Ask the platform team to verify the existing receipt. Do not resubmit.':
+    'Entrega sem confirmação. Peça à equipe de plataforma para conferir o recibo existente. Não reenvie.',
+  'Task not confirmed. Ask the platform team to check the queue. Do not resubmit.':
+    'Tarefa sem confirmação. Peça à equipe de plataforma para verificar a fila. Não reenvie.',
+  'Task queued. Wait for the receipt or ask the platform team to check the queue.':
+    'Tarefa na fila. Aguarde o recibo ou peça à equipe de plataforma para verificar a fila.',
+  'Request received. Wait for a delivery receipt. Do not resubmit.':
+    'Solicitação recebida. Aguarde o recibo de entrega. Não reenvie.',
+  'Delivery refused. Ask the platform team to verify permissions and the approved destination.':
+    'Entrega recusada. Peça à equipe de plataforma para verificar as permissões e o destino aprovado.',
+  'Partial delivery. The platform team must reconcile each resource. Keep accepted resources and do not resubmit.':
+    'Entrega parcial. A equipe de plataforma precisa conferir cada recurso. Preserve os recursos aceitos e não reenvie.',
+  'An independent reviewer must review the proposed changes in Git.':
+    'Um revisor independente deve analisar as mudanças propostas no Git.',
+  'Review closed without merge. Check the decision with the repository owner.':
+    'Revisão encerrada sem integração. Consulte a decisão com o responsável pelo repositório.',
+  'Ask the platform team to check the dependency and the latest plan.':
+    'Peça à equipe de plataforma para verificar a dependência e o plano mais recente.',
+  'Ask the operator to inspect the failed attempt and verify retry eligibility.':
+    'Peça ao operador para analisar a falha e verificar se é permitido repetir a tentativa.',
+  'Drift checks do not apply to this mode.':
+    'A verificação de divergência não se aplica a esse modo.',
+  'There is no current verified observation.': 'Não há uma observação atual verificada.',
+  'The observation no longer represents the current resource.':
+    'A observação já não representa o recurso atual.',
+  'The source did not report a drift result.':
+    'A fonte não informou o resultado da verificação de divergência.',
+  'The observed resource differs from its desired state.':
+    'O recurso observado difere do estado desejado.',
+  'Submission in progress. Wait for confirmation.': 'Envio em andamento. Aguarde a confirmação.',
+  'Request registered. Waiting for Scaffolder.': 'Solicitação registrada. Aguardando o Scaffolder.',
+  'Already registered. Check My Requests for the existing receipt.':
+    'Solicitação já registrada. Consulte o recibo em Minhas solicitações.',
+  'Task created. Link unconfirmed. Ask the platform team to check the receipt. Do not resubmit.':
+    'Tarefa criada. Vínculo sem confirmação. Peça à equipe de plataforma para verificar o recibo. Não reenvie.',
+  'Check My Requests for delivery and execution status.':
+    'Consulte a entrega e a execução em Minhas solicitações.',
+  'Task tracking only. Ask the platform team to enable tracked catalog requests.':
+    'Apenas a tarefa pode ser acompanhada. Peça à equipe de plataforma para habilitar o acompanhamento das solicitações do catálogo.',
+  Cancel: 'Cancelar',
+  'Confirm submission': 'Confirmar envio',
+  'Generating preview…': 'Gerando prévia…',
+  'To migrate, create a new version in the versioned catalog. Review bindings and compare the preview before publishing. Existing blueprints stay unchanged.':
+    'Para migrar, crie uma versão no catálogo versionado. Revise os vínculos e compare a prévia antes de publicar. Os blueprints existentes serão preservados.',
+  'I reviewed the changes to the published version.':
+    'Revisei as alterações em relação à versão publicada.',
+  'Open the comparison and review the changes before submitting.':
+    'Abra a comparação e revise as alterações antes do envio.',
+  'Comparison unavailable. Check the original version with the platform team.':
+    'Comparação indisponível. Confira a versão original com a equipe de plataforma.',
+  'Request ID': 'ID da solicitação',
+  squad: 'squad',
+  Squad: 'Squad',
+  risk: 'risco',
+  Risk: 'Risco',
+  low: 'baixo',
+  medium: 'médio',
+  high: 'alto',
+  critical: 'crítico',
+  Dynamic: 'Dinâmico',
+  'Create a native version of the consumer to bind outputs.':
+    'Crie uma versão nativa do consumidor para vincular saídas.',
+  'The platform supplies this field through context.':
+    'A plataforma fornece esse campo pelo contexto.',
+  'An override rule requires an explicit value.':
+    'Uma regra de substituição exige um valor explícito.',
+  'This input is reserved. Only public fields can receive outputs.':
+    'Esta entrada é reservada. Apenas campos públicos podem receber saídas.',
+  'Select an allowed value instead of a dynamic output.':
+    'Escolha um valor permitido em vez de uma saída dinâmica.',
+  'A pattern requires a value that can be validated before execution.':
+    'O padrão exige um valor que possa ser validado antes da execução.',
+  'Bounds require a value that can be validated before execution.':
+    'Os limites exigem um valor que possa ser validado antes da execução.',
+  'Add the producer before the consumer.': 'Adicione o produtor antes do consumidor.',
+  'Use a native producer with public outputs.': 'Use um produtor nativo com saídas públicas.',
+  'Use a Continuous producer.': 'Use um produtor no modo Continuous.',
+  'Select this stack as a direct dependency.': 'Selecione esta stack como dependência direta.',
+  'Publish a typed public output in a new producer version.':
+    'Publique uma saída pública tipada em uma nova versão do produtor.',
+  'Output type must match the input type.': 'O tipo da saída precisa ser igual ao da entrada.',
+  'Correct the binding or choose another source.': 'Corrija o vínculo ou escolha outra origem.',
+  'This field requires a public output. Omit it only when optional.':
+    'Este campo exige uma saída pública. Omita-o apenas se for opcional.',
+  'Why are outputs unavailable?': 'Por que algumas saídas estão indisponíveis?',
+  'Use a new version from v1 to v999999, higher than the original.':
+    'Use uma nova versão de v1 a v999999, maior que a original.',
+  'Bind these shared fields to an input or remove them.':
+    'Vincule estes campos compartilhados a uma entrada ou remova-os.',
+  'Align the override with allowed values and defaults. Remove any context conflict.':
+    'Alinhe a substituição com os valores permitidos e padrão. Remova conflitos com o contexto.',
+  'Run a successful simulation of this version before previewing files.':
+    'Conclua uma simulação desta versão com sucesso antes de revisar os arquivos.',
+  'Choose an approved Argo or Tekton binding with a pinned release.':
+    'Escolha um vínculo aprovado do Argo ou Tekton com versão fixada.',
+  'Start with OnDemand, review the native binding, simulate the new version and compare it with the original.':
+    'Comece em OnDemand, revise o vínculo nativo, simule a nova versão e compare-a com a original.',
+  'Create a new native version': 'Criar uma nova versão nativa',
+  'Migrate to Controller catalog': 'Migrar para o catálogo do Controller',
+  'Unavailable until a compatible Controller release has been qualified.':
+    'Indisponível até a qualificação de uma versão compatível do Controller.',
+  'Keep the published ID when creating a version.': 'Mantenha o ID publicado ao criar uma versão.',
+  'Disconnect the linked input before removing this dependency.':
+    'Desvincule a entrada antes de remover esta dependência.',
+  'This dependency would create a cycle.': 'Esta dependência criaria um ciclo.',
+  'Waiting for a trigger. Ask an authorized operator to check the execution policy.':
+    'Aguardando acionamento. Peça a um operador autorizado para verificar a política de execução.',
+  'Ask the platform team to review why reconciliation was suspended.':
+    'Peça à equipe de plataforma para verificar por que a reconciliação foi suspensa.',
+  'The Controller is waiting. Ask the platform team to check the dependencies.':
+    'O Controller está aguardando. Peça à equipe de plataforma para verificar as dependências.',
+  'Execution is in progress. Wait for the Controller to verify the result.':
+    'Execução em andamento. Aguarde a verificação do resultado pelo Controller.',
+  'Waiting for technical authorization. Ask the platform team to check the gate.':
+    'Aguardando autorização técnica. Peça à equipe de plataforma para verificar a etapa de autorização.',
+  'Refresh available at': 'Atualização disponível às',
+  'Observation interrupted': 'Consulta interrompida',
+  'A producer can publish up to 32 outputs.': 'Um produtor pode publicar até 32 saídas.',
+  'Use a unique lowercase name starting with a letter. Digits and underscores are allowed.':
+    'Use um nome único em minúsculas começando com uma letra. Dígitos e sublinhados são permitidos.',
+  'A Golden Path can contain up to 12 stacks.': 'Um Golden Path pode conter até 12 stacks.',
+  'Enter a new, unique lowercase stack name.':
+    'Informe um novo nome exclusivo para a stack em letras minúsculas.',
 };

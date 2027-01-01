@@ -110,7 +110,7 @@ test('one cluster status preserves forbidden, unavailable and partial namespaces
       new Set(groups.map((k) => 'group:default/' + k)),
     );
     assert.equal(a.filter((t) => t.mine).length, groups.length);
-    assert.equal(a.length, 3);
+    assert.equal(a.length, groups.length);
   }
   assert.equal(
     access(scopes, 'user:default/else', new Set(['fleet']), new Set(['group:default/a'])).length,

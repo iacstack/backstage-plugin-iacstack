@@ -5,8 +5,35 @@ on:
     inputs:
       suite:
         type: choice
-        options: [baseline, extended]
-        default: extended
+        options: [i6-prepare, i6-kind, native-direct, portal-090, baseline, extended]
+        default: i6-prepare
+        required: true
+      evidence_certificate:
+        description: Public one-time DER certificate for the portal-090 receipt (base64)
+        type: string
+      reviewed_sha:
+        description: Exact reviewed Backstage development SHA for development only
+        type: string
+      driver:
+        description: Single disposable workflow engine for development
+        type: choice
+        options: [argo, tekton]
+        default: argo
+      profile:
+        description: Published Controller for native-direct (manual Terraform NGINX)
+        type: choice
+        options: [v0.8.5, v0.8.7]
+        default: v0.8.5
+      scenario:
+        description: I6 Kind stage (single isolated case only)
+        type: choice
+        options: [execute, local-git, preview, profiles]
+        default: execute
+      engine:
+        description: IaC tool for the isolated I6 case
+        type: choice
+        options: [terraform, tofu]
+        default: terraform
       candidate_run:
         description: Successful main validate run (both identifiers required for release qualification)
         type: string
@@ -16,7 +43,82 @@ on:
 permissions:
   contents: read
 jobs:
+  prepare:
+    if: inputs.suite == 'i6-prepare' || inputs.suite == 'i6-kind' || inputs.suite == 'native-direct' || inputs.suite == 'portal-090'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      REVIEWED_SHA: ${{ inputs.reviewed_sha }}
+      CANDIDATE_RUN: ${{ inputs.candidate_run }}
+      CANDIDATE_ARTIFACT: ${{ inputs.candidate_artifact_id }}
+      SUITE: ${{ inputs.suite }}
+      DRIVER: ${{ inputs.driver }}
+      NATIVE_PROFILE: ${{ inputs.profile }}
+      SCENARIO: ${{ inputs.scenario }}
+      PARITY_BINARY: ${{ inputs.engine }}
+    steps:
+      - name: Require a reviewed development head on a standard public hosted runner
+        run: |
+          set -euo pipefail
+          [[ $RUNNER_ENVIRONMENT == github-hosted && $GITHUB_REPOSITORY == iacstack/backstage-plugin-iacstack ]]
+          [[ $GITHUB_REF == refs/heads/dev/backstage-v0.5.0 && $GITHUB_SHA == "$REVIEWED_SHA" ]]
+          [[ -z $CANDIDATE_RUN && -z $CANDIDATE_ARTIFACT ]]
+          jq -e '.repository.visibility == "public"' "$GITHUB_EVENT_PATH" >/dev/null
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+      - name: Verify Linux tools
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          mkdir -m 700 tools i6
+          curl -fsSL --retry 3 https://get.helm.sh/helm-v3.19.4-linux-amd64.tar.gz -o helm.tar.gz
+          echo '759c656fbd9c11e6a47784ecbeac6ad1eb16a9e76d202e51163ab78504848862  helm.tar.gz' | sha256sum -c -
+          tar -xzf helm.tar.gz --strip-components=1 -C tools linux-amd64/helm
+          echo "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
+          if [[ $SUITE == i6-kind || $SUITE == native-direct || $SUITE == portal-090 ]]; then
+            curl -fsSL --retry 3 https://kind.sigs.k8s.io/dl/v0.30.0/kind-linux-amd64 -o tools/kind
+            echo '517ab7fc89ddeed5fa65abf71530d90648d9638ef0c4cde22c2c11f8097b8889  tools/kind' | sha256sum -c -
+            curl -fsSL --retry 3 https://dl.k8s.io/release/v1.35.0/bin/linux/amd64/kubectl -o tools/kubectl
+            echo 'a2e984a18a0c063279d692533031c1eff93a262afcc0afdc517375432d060989  tools/kubectl' | sha256sum -c -
+            chmod 700 tools/kind tools/kubectl
+            python3 -m venv i6-venv
+            i6-venv/bin/python -m pip install --only-binary=:all: PyYAML==6.0.3
+            echo "$RUNNER_TEMP/i6-venv/bin" >> "$GITHUB_PATH"
+          fi
+      - name: Run a single official direct portal request on disposable Kind
+        id: portal
+        if: inputs.suite == 'portal-090'
+        env:
+          RECEIPT_CERTIFICATE: ${{ inputs.evidence_certificate }}
+        run: bash lab/official090.sh
+      - name: Preserve the encrypted journal and browser evidence only
+        if: always() && inputs.suite == 'portal-090' && steps.portal.outcome != 'skipped'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: portal-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/portal-090.cms
+          if-no-files-found: error
+          retention-days: 1
+      - name: Run the selected development lab without external credentials
+        if: inputs.suite != 'portal-090'
+        run: bash lab/qualify.sh "$RUNNER_TEMP/i6" "$SUITE"
+      - name: Verify both published profiles against compiled release pins
+        if: inputs.suite == 'i6-kind' && inputs.scenario == 'profiles'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/check-native-releases.mjs
+      - name: Install each verified release in a separate Kind cluster
+        if: inputs.suite == 'i6-kind' && inputs.scenario == 'profiles'
+        run: |
+          export IACSTACK_LAB="$RUNNER_TEMP/i6"
+          bash lab/kind050.sh "$(jq -er .revision conformance/controller/0.9.0/revision.json)"
   offline:
+    if: inputs.suite == 'baseline' || inputs.suite == 'extended'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -37,10 +139,12 @@ jobs:
         id: candidate
         env:
           GH_TOKEN: ${{ github.token }}
+          REVIEWED_SHA: ${{ inputs.reviewed_sha }}
           CANDIDATE_RUN: ${{ inputs.candidate_run }}
           CANDIDATE_ARTIFACT: ${{ inputs.candidate_artifact_id }}
         run: |
           set -euo pipefail
+          test -z "$REVIEWED_SHA"
           if [[ -z "$CANDIDATE_RUN" && -z "$CANDIDATE_ARTIFACT" ]]; then exit 0; fi
           [[ "$GITHUB_REPOSITORY" == iacstack/backstage-plugin-iacstack && "$GITHUB_REF" == refs/heads/main ]]
           [[ "$CANDIDATE_RUN" =~ ^[1-9][0-9]*$ && "$CANDIDATE_ARTIFACT" =~ ^[1-9][0-9]*$ ]]
@@ -75,7 +179,9 @@ jobs:
       - name: Check official controller binding
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash scripts/check-controller-release.sh
+        run: |
+          bash scripts/check-controller-release.sh
+          node scripts/check-native-releases.mjs
       - run: |
           [[ "$IACSTACK_LAB_CONTROLLER" =~ ^ghcr\.io/iacstack/iacstack-controller@sha256:[a-f0-9]{64}$ ]]
           [[ "$IACSTACK_LAB_RUNNER" =~ ^ghcr\.io/iacstack/iacstack-runner-opentofu@sha256:[a-f0-9]{64}$ ]]

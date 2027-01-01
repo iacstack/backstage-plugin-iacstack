@@ -1,5 +1,7 @@
 # IaC Stack for Backstage
 
+**0.5.0 development** · [Local quickstart and host migration](docs/backstage-050.md) · [Guia em português](docs/pt-BR.md) · [Controller profiles and limits](docs/controller-profiles.md)
+
 **0.4.0** · [My Requests and installation](docs/release-0.4.0.md) · [Host setup, reviewed catalogs, proposal status and compatibility limits](docs/design/backstage-0.4.0.md).
 
 Version 0.3.0 introduced an English and Brazilian Portuguese language selector, visual Golden Path dependencies and [offering-defined choices](docs/catalog.md#portal-language-and-single-choice-inputs). [Guia em português](docs/pt-BR.md).

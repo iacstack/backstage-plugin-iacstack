@@ -17,3 +17,5 @@ Retention and Git availability limit history. Test expired tasks, changed heads,
 Related records · [0001](0001-backstage-client-boundary.md) · [0002](0002-gitops-proposals.md) · [0003](0003-identity-operations.md) · [0004](0004-evidence-and-topology.md) · [0009](0009-authorized-areas.md)
 
 See [ADR 0019](0019-request-receipts.md) for the limited 0.4.0 extension. Existing installations retain this contract.
+
+Partially superseded by [ADR 0030](0030-authorized-scaffolder-flows.md) for creation receipts from explicitly bound customer workflows. Existing proof requirements remain in force for earlier routes.

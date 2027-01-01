@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { Access, Client, client, compatible, permit, supported } from './access';
-import { digest, requireThat } from './contract';
+import { digest, hash, requireThat } from './contract';
 import {
   GoldenInput,
   goldenInput,
@@ -55,14 +55,22 @@ export function destination(scopes: Access[], input: GoldenInput) {
   permit(a && a.allowed(input.mode) && a.scope.catalog?.golden);
   return a;
 }
-export async function preview(c: Client, input: GoldenInput, scm: Pick<Review, 'read'>) {
+export async function preview(
+  c: Client,
+  input: GoldenInput,
+  scm: Pick<Review, 'read' | 'revision'>,
+) {
   permit(c.allowed(input.mode) && c.scope.catalog?.golden);
   supported(await compatible(c));
   const b =
     input.mode === 'consume'
       ? await published(c, { name: input.name, version: input.version }, scm)
       : undefined;
-  return proposal(c.scope, input, b);
+  const current = proposal(c.scope, input, b);
+  if (!c.scope.catalog.publishing) return current;
+  supported(scm.revision);
+  const revision = await scm.revision();
+  return { ...current, revision, stamp: hash([current.stamp, revision]) };
 }
 export const submission = z.object({ payload: goldenInput, stamp: digest }).strict();
 export async function proposeGolden(
@@ -78,5 +86,12 @@ export async function proposeGolden(
   const scm = await repo(c.scope);
   const current = await preview(c, payload, scm);
   requireThat(current.stamp === stamp);
-  return openProposal(c, current.files, task, scm, payload.mode);
+  return openProposal(
+    c,
+    current.files,
+    task,
+    scm,
+    payload.mode,
+    'revision' in current ? current.revision : undefined,
+  );
 }

@@ -221,3 +221,15 @@ test('INT-087 requires pinned revision and complete, unambiguous alpha and beta 
     assert.equal(await runtime(c), undefined);
   }
 });
+test('an unsupported reader fails before discovery or any IaCStack request', async () => {
+  const { s, w } = inlineFixture(),
+    c = reader(s, [w]);
+  c.scope.deployment.version = 'v0.9.0';
+  let calls = 0;
+  c.call = async () => {
+    calls++;
+    return s;
+  };
+  await assert.rejects(readStack(c, 'agent'), /Unsupported/);
+  assert.equal(calls, 0);
+});
