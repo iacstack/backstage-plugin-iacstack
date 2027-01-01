@@ -1,6 +1,33 @@
 # IaC Stack no Backstage
 
-## v0.5.0 em desenvolvimento
+## v0.5.0 beta
+
+A [versão 0.5.0](https://github.com/iacstack/backstage-plugin-iacstack/releases/tag/v0.5.0) é recomendada para testes e homologação em ambiente isolado. Por estar em beta, ainda não recomendamos o uso em produção.
+
+### Instalar o par publicado
+
+Use uma cópia isolada do Backstage com os novos sistemas de frontend e backend. Mantenha a escrita e a manutenção desativadas. Se vier da 0.4, suspenda os envios, esvazie a fila, pare os processos antigos e teste a restauração do banco antes de migrar.
+
+Na raiz do Backstage, use Linux ou WSL com GitHub CLI, GNU coreutils e o Yarn do host. Baixe os arquivos em uma pasta nova e confira os dois pacotes.
+
+```sh
+plugins="$(mktemp -d)"
+gh release download v0.5.0 --repo iacstack/backstage-plugin-iacstack --dir "$plugins"
+(cd "$plugins" && sha256sum --strict -c SHA256SUMS)
+```
+
+Só continue se **os dois arquivos da 0.5.0** aparecerem com `OK`. No mesmo terminal, instale o frontend no app e o backend no servidor.
+
+```sh
+yarn --cwd packages/app add "@iacstack/backstage-plugin-iacstack@file:$plugins/iacstack-backstage-plugin-iacstack-0.5.0.tgz"
+yarn --cwd packages/backend add "@iacstack/backstage-plugin-iacstack-backend@file:$plugins/iacstack-backstage-plugin-iacstack-backend-0.5.0.tgz"
+```
+
+[Registre os plugins uma única vez](install.md#register-the-plugins). Para builds futuros, preserve os arquivos em uma pasta privada permanente. Não compartilhe referências a caminhos temporários no lockfile.
+
+No Backstage 1.58.0 com Yarn, a página e a aba Infrastructure abriram. O [teste no Kind](https://github.com/iacstack/backstage-plugin-iacstack/actions/runs/53139824777) usou o Controller 0.6.0. Os leitores opcionais da [0.9.1](controller-profiles.md#operational-status-091) foram testados com dados simulados. GitHub e GitLab reais, aprovação humana e migração completa ainda não foram homologados. Confira à parte o [alerta do React Router no host](release-0.5.0.md#host-dependency-advisory).
+
+Se você só quer conhecer as telas com dados simulados, use a alternativa abaixo. Não precisa instalar os pacotes no seu portal.
 
 ### Experimentar localmente
 
@@ -28,7 +55,7 @@ No [laboratório de Composition](controller-profiles.md#isolated-linux-lab), **I
 
 ### Preparar a atualização do host
 
-Use apenas o par com digests conferidos de uma compilação autorizada. Na raiz do Backstage, siga os [comandos para a 0.5.0](backstage-050.md#host-upgrade-rehearsal). Ao ajustar o caminho de cada arquivo, mantenha o nome completo do pacote antes de `@file:`, tanto no app quanto no backend. Para a versão publicada, use os [arquivos da 0.4.0](install.md#install-the-github-archives). A versão 0.5.0 ainda não foi lançada.
+Use os dois pacotes da 0.5.0 verificados acima e confira o [roteiro de migração do host](backstage-050.md#host-upgrade-rehearsal).
 
 - Instale os [peers do provedor escolhido](scm.md) e registre uma vez a interface, o backend e o módulo do Scaffolder. Se usar a fábrica da organização, siga o exemplo de registro do host. Separe o leitor das credenciais de escrita.
 - Congele envios e esvazie a fila. Teste o backup e a restauração. Aplique as [migrações 001 e 002](requests.md) com escrita e manutenção desligadas. Mantenha um tenant estável. Confira o UID de cada grupo, o vínculo de membro e o teto de ações do usuário em cada [escopo](../examples/app-config.yaml). Os direitos de grupo não se somam.

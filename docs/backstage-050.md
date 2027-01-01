@@ -1,8 +1,8 @@
-# Backstage 0.5.0 development guide
+# Backstage 0.5.0 beta guide
 
 [Português (BR)](pt-BR.md) · [Request journal](requests.md) · [Provider matrix](scm.md) · [Controller versions](controller-profiles.md)
 
-This branch is under development. Keep writes and maintenance disabled until the host, authorization policy and recovery procedure have been checked. The [0.4.0 download instructions](install.md) apply to the published version only.
+For an existing host, [download and install both GitHub archives](install.md#install-the-github-archives). For a local demo from source, follow the steps below instead. Keep writes and maintenance disabled until the host, authorization policy and recovery procedure have been checked. See [what was tested](release-0.5.0.md#validation-scope).
 
 ## Try the portal locally
 
@@ -27,13 +27,7 @@ The first two browser checks use the compiled plugin with local fixtures. The fi
 
 ## Host upgrade rehearsal
 
-Use only a matched pair from a separately authorized build. Verify its checksums and the host peer graph **before** installation. Run the commands from the Backstage root with the verified files in `/tmp/plugins`. Yarn requires each local archive to be identified by its package name. Do not fetch a 0.5.0 release from these instructions.
-
-```sh
-(cd /tmp/plugins && sha256sum -c SHA256SUMS)
-yarn --cwd packages/app add @iacstack/backstage-plugin-iacstack@file:/tmp/plugins/iacstack-backstage-plugin-iacstack-0.5.0.tgz
-yarn --cwd packages/backend add @iacstack/backstage-plugin-iacstack-backend@file:/tmp/plugins/iacstack-backstage-plugin-iacstack-backend-0.5.0.tgz
-```
+Before replacing a 0.4.0 host, pause requests, drain the queue, stop old processes and verify a restorable backup of the journal. In an isolated host, [install the matched 0.5.0 archives](install.md#install-the-github-archives) and follow the checks below before enabling any writes.
 
 - Install [only the peers required by the chosen Git binding](scm.md). Register the frontend, backend and Scaffolder module once each as in [installation](install.md). For a custom binding use the factories in [the registration guide](scm.md#registering-an-organization-action) instead of the default backend registrations.
 - Freeze writes and drain the old queue. Back up the database and test restore. Follow the [002 migration and retention settings](requests.md#host-migration). Check every group UID and current membership against [the individual user grant](architecture.md). Rehearse role separation with two users, a revoked group and a user with overlapping memberships.

@@ -1,6 +1,8 @@
 # IaC Stack for Backstage
 
-**0.5.0 development** · [Local quickstart and host migration](docs/backstage-050.md) · [Guia em português](docs/pt-BR.md) · [Controller profiles and limits](docs/controller-profiles.md)
+**[v0.5.0 beta](https://github.com/iacstack/backstage-plugin-iacstack/releases/tag/v0.5.0)** · [Install the matching packages](docs/install.md#install-the-github-archives) · [Local quickstart and host migration](docs/backstage-050.md) · [Guia em português](docs/pt-BR.md) · [Controller profiles and limits](docs/controller-profiles.md)
+
+Recommended for evaluation in an isolated Backstage host. This is a beta, not a production recommendation. [What was tested](docs/release-0.5.0.md#validation-scope).
 
 **0.4.0** · [My Requests and installation](docs/release-0.4.0.md) · [Host setup, reviewed catalogs, proposal status and compatibility limits](docs/design/backstage-0.4.0.md).
 

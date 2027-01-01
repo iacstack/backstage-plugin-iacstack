@@ -1,6 +1,8 @@
 # Install in an existing Backstage app
 
-**Developing v0.5.0** · Use the [local quickstart, migration and peer checks](backstage-050.md). The release download examples below remain pinned to 0.4.0.
+**[v0.5.0 beta](https://github.com/iacstack/backstage-plugin-iacstack/releases/tag/v0.5.0)** · [Install both packages](#install-the-github-archives) · [Migrate a host](backstage-050.md#host-upgrade-rehearsal) · [Português](pt-BR.md). Use an isolated host for evaluation, not production. See the [tested scope](release-0.5.0.md#validation-scope) before choosing a [Controller profile](controller-profiles.md).
+
+## Earlier releases
 
 **Plugin v0.4.0.** Read the [release notes](release-0.4.0.md) and [request journal setup](requests.md). Verify host peer compatibility and audit the resolved router before installation. Backstage frontend-defaults 0.5.9 requires React Router DOM 6, while [GHSA-x8j4-g9rr-8j87](https://github.com/advisories/GHSA-x8j4-g9rr-8j87) requires React Router 7.18.3 or later. Do not override peer checks or ship a vulnerable host.
 
@@ -22,14 +24,24 @@ Pin the runner in each trusted WorkflowTemplate and verify its provenance and ex
 
 ## Install the GitHub archives
 
-After the official release exists, download both archives and SHA256SUMS from its GitHub release. Check that the tag is published and the release is complete before installing.
+Use a disposable copy of a Backstage host with the new frontend and backend systems. Keep writes and maintenance disabled. If upgrading, **stop the old processes and back up the journal before migration**. Check [host dependencies](backstage-050.md#host-navigation-and-compatibility) and [migration steps](requests.md#host-migration) first.
+
+From the Backstage root in one Linux or WSL shell, use GitHub CLI, GNU coreutils and the host’s Yarn. Download the [published pair](https://github.com/iacstack/backstage-plugin-iacstack/releases/tag/v0.5.0) into a fresh directory:
 
 ```sh
-gh release download v0.4.0 --repo iacstack/backstage-plugin-iacstack --dir /tmp/plugins
-(cd /tmp/plugins && sha256sum --strict -c SHA256SUMS)
+plugins="$(mktemp -d)"
+gh release download v0.5.0 --repo iacstack/backstage-plugin-iacstack --dir "$plugins"
+(cd "$plugins" && sha256sum --strict -c SHA256SUMS)
 ```
 
-Follow [the version and deployment limits](release-0.4.0.md) before registering the plugins. Keep the previous host build and configuration for rollback. Remove both plugin registrations, the module and grants to disable this version. Existing Git proposals and Kubernetes requests remain under their owners' control.
+Stop on any error. Expect **two OK results**, one for each v0.5.0 archive. In the same terminal, install the frontend in the app and the backend in the server. Do not mix versions.
+
+```sh
+yarn --cwd packages/app add "@iacstack/backstage-plugin-iacstack@file:$plugins/iacstack-backstage-plugin-iacstack-0.5.0.tgz"
+yarn --cwd packages/backend add "@iacstack/backstage-plugin-iacstack-backend@file:$plugins/iacstack-backstage-plugin-iacstack-backend-0.5.0.tgz"
+```
+
+[Register the plugins](#register-the-plugins) and [check the host](backstage-050.md#host-upgrade-rehearsal). Keep the archives in a durable private directory if the build needs them later. Do not commit temporary paths to a shared lockfile. For the previous release only, use the [v0.4.0 instructions](https://github.com/iacstack/backstage-plugin-iacstack/blob/v0.4.0/docs/install.md). Keep the previous host build and configuration for rollback. Existing proposals and requests remain under their owners’ control.
 
 ## Alternative build from the reviewed checkout
 
@@ -41,14 +53,9 @@ npm test
 npm pack --workspaces
 ```
 
-> For 0.5.0 development, follow the [host compatibility matrix and routing guide](backstage-050.md#host-navigation-and-compatibility). The archive names below belong to 0.4.0.
+These commands build the checked-out source, not a verified copy of the release archives. Use matching versions and check the [host compatibility matrix and routing guide](backstage-050.md#host-navigation-and-compatibility). Use React and React DOM from the host. Installing this plugin does not patch the host. Verify all router copies against [GHSA-x8j4-g9rr-8j87](https://github.com/advisories/GHSA-x8j4-g9rr-8j87) and test entity navigation, query parameters and browser history in the target app.
 
-The two archives are named `iacstack-backstage-plugin-iacstack-0.4.0.tgz` and `iacstack-backstage-plugin-iacstack-backend-0.4.0.tgz`. Copy them into a private local folder accessible to the app's package manager. Run the commands from the Backstage root. Replace `/tmp/plugins` with the absolute path to that folder and keep the package name before `@file:`. Use React and React DOM from the host. The frontend no longer requires a direct React Router peer. The local Backstage fixture uses React 18.3.1 and React Router 7.18.8. Some Backstage packages still declare React Router 6 peers. Check the host's supported adapter, peer ranges and resolved versions before rollout. Installing this plugin does not patch the host. Verify all router copies against [GHSA-x8j4-g9rr-8j87](https://github.com/advisories/GHSA-x8j4-g9rr-8j87) and test entity navigation, query parameters and browser history in the target app.
-
-```sh
-yarn --cwd packages/app add @iacstack/backstage-plugin-iacstack@file:/tmp/plugins/iacstack-backstage-plugin-iacstack-0.4.0.tgz
-yarn --cwd packages/backend add @iacstack/backstage-plugin-iacstack-backend@file:/tmp/plugins/iacstack-backstage-plugin-iacstack-backend-0.4.0.tgz
-```
+## Register the plugins
 
 Register the default frontend export once. If your app discovers installed plugins automatically, verify the page is already present before adding it explicitly. Keep the existing Catalog and Scaffolder features.
 
