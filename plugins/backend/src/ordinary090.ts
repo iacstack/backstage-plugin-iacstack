@@ -507,7 +507,19 @@ function current(c: Client, raw: unknown, claim: Claim, p: Profile) {
   };
 }
 
-export async function observeOrdinary(c: Client, claim: Claim, expected: string) {
+type OrdinaryObservation = {
+  state: string;
+  approval?: string;
+  attempt?: number;
+  policy?: string;
+  since?: string;
+  operational?: ReturnType<typeof operationalStatus>;
+};
+export async function observeOrdinary(
+  c: Client,
+  claim: Claim,
+  expected: string,
+): Promise<OrdinaryObservation> {
   const p = c.scope.ordinaryStackLab;
   permit(
     c.grant.provenance &&
