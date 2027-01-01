@@ -1,3 +1,4 @@
+import { operationalStatus } from './operationalStatus';
 import { z } from 'zod';
 import { fingerprint } from './flow';
 import { client, authorized, can, permit, resources, type Client } from './access';
@@ -92,6 +93,7 @@ export async function compositionProgress(
   );
   permit(a);
   const { c, lab, entries, caps, enabled } = await discoverLab(a, connect);
+  const read091 = lab.profile === 'lab-091-read';
   const { cluster, namespace } = a.scope,
     grant = labGrant(a);
   const entry = entries.find(
@@ -167,6 +169,8 @@ export async function compositionProgress(
       templateRef: parent.spec.templateRef,
       parameters: parent.spec.parameters,
     },
+    Date.now(),
+    read091,
   );
   requireThat(sha256(preview.content) === node.digest);
   const s = parent.status;
@@ -217,10 +221,13 @@ export async function compositionProgress(
     const auth = {
       ref,
       capabilities: caps,
+      read091,
       configRevision: lab.configRevision,
       allows: a.allowed,
     };
+    const operational = read091 ? operationalStatus(stack) : undefined;
     const ready =
+      (!operational || ('status' in operational && operational.status === 'Ready')) &&
       status?.observedGeneration === ref.generation &&
       status.conditions?.some(
         (v) => v.type === 'Ready' && v.status === 'True' && v.observedGeneration === ref.generation,
@@ -228,7 +235,7 @@ export async function compositionProgress(
     const stale =
       (child.observedGeneration !== undefined && child.observedGeneration !== ref.generation) ||
       (status?.observedGeneration !== undefined && status.observedGeneration !== ref.generation);
-    return { auth, stack, child, ref, ready, stale, event: status?.outputContractV2 };
+    return { auth, stack, child, ref, ready, stale, operational, event: status?.outputContractV2 };
   };
   const loaded: Awaited<ReturnType<typeof load>>[] = [];
   // One bounded diagnostic for the parent, independent of child order. Never
@@ -250,7 +257,7 @@ export async function compositionProgress(
         ? 'unavailable'
         : undefined;
   const historyReason = a.allowed('requests.readAttempts') ? 'attemptsDisabled' : 'attemptsDenied';
-  const children = loaded.map(({ auth, stack, child, stale }) => {
+  const children = loaded.map(({ auth, stack, child, stale, operational }) => {
     const impacts =
       enabled.impact && a.allowed('requests.readImpact')
         ? (entry.dependencies?.[child.id] ?? []).flatMap((key) => {
@@ -277,13 +284,21 @@ export async function compositionProgress(
     return {
       id: child.id,
       name: child.name,
-      phase: stale ? 'Stale' : child.phase,
+      ...(operational ? { operational: stale ? { evidence: 'Stale' } : operational } : {}),
+      phase: stale
+        ? 'Stale'
+        : operational &&
+            (operational.evidence !== 'Current' ||
+              (child.phase === 'DriftDetected' && operational.drift !== 'Detected') ||
+              (child.phase === 'Ready' && operational.status !== 'Ready'))
+          ? 'Unknown'
+          : child.phase,
       observedAt: child.observedAt,
       impacts,
     };
   });
   requireThat(
-    platformCapabilities(caps, lab.configRevision).composition &&
+    platformCapabilities(caps, lab.configRevision, Date.now(), read091).composition &&
       Date.parse(lab.expires) > Date.now(),
   );
   const complete =
@@ -291,7 +306,13 @@ export async function compositionProgress(
   const times = children.flatMap((x) => (x.observedAt ? [x.observedAt] : []));
   return {
     complete,
-    phase: !complete && observation.phase === 'Ready' ? 'Unknown' : observation.phase,
+    phase:
+      (!complete && observation.phase === 'Ready') ||
+      (read091 &&
+        observation.phase === 'DriftDetected' &&
+        (partial || !children.some((child) => child.phase === 'DriftDetected')))
+        ? 'Unknown'
+        : observation.phase,
     partial,
     reason,
     historyReason: children.length ? historyReason : undefined,

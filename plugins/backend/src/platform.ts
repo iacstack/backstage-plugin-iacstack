@@ -19,7 +19,7 @@ const templateRef = z.object({ name: label, version: exactVersion, digest: artif
 const configRevision = z.string().min(1).max(128);
 const discovery = z.object({
   schema: z.literal('iacstack.io/capabilities/v1'),
-  controllerVersion: z.literal('v0.9.0'),
+  controllerVersion: z.enum(['v0.9.0', 'v0.9.1']),
   configRevision,
   readyUntil: z.iso.datetime(),
   composition: z.string(),
@@ -27,8 +27,14 @@ const discovery = z.object({
   outputContracts: z.string(),
   history: z.literal('disabled'),
 });
-export function platformCapabilities(raw: unknown, expected: string, now = Date.now()) {
+export function platformCapabilities(
+  raw: unknown,
+  expected: string,
+  now = Date.now(),
+  read091 = false,
+) {
   const c = discovery.parse(raw);
+  requireThat(c.controllerVersion === (read091 ? 'v0.9.1' : 'v0.9.0'));
   const remaining = Date.parse(c.readyUntil) - now;
   requireThat(c.configRevision === expected && remaining > 0 && remaining <= 180000);
   return {
@@ -48,6 +54,7 @@ export async function platformDiscovery(
     configRevision: string;
     pins: Pin[];
     capabilitiesUID?: string;
+    read091?: boolean;
   },
   reader: {
     allowed: (namespace: string, name: string) => Promise<boolean>;
@@ -77,7 +84,7 @@ export async function platformDiscovery(
     return checkedJson(cm.data[key]);
   }
   const caps = await config('iacstack-capabilities', 'capabilities.json');
-  const enabled = platformCapabilities(caps, trusted.configRevision, now);
+  const enabled = platformCapabilities(caps, trusted.configRevision, now, trusted.read091);
   if (!enabled.catalog || !trusted.pins.length) return { enabled, caps, entries: [] };
   const raw = await config(label.parse(trusted.audience), 'catalog.json');
   return { enabled, caps, entries: platformCatalog(raw, trusted.configRevision, trusted.pins) };
@@ -298,9 +305,10 @@ export function previewComposition(
   view: unknown,
   raw: unknown,
   now = Date.now(),
+  read091 = false,
 ) {
   const s = scope.parse(trusted);
-  supported(platformCapabilities(capabilities, s.configRevision, now).composition);
+  supported(platformCapabilities(capabilities, s.configRevision, now, read091).composition);
   if (s.delivery.mode === 'kubernetesIntent') permit(Date.parse(s.delivery.expires) > now);
   checkKeys(raw);
   const input = compositionOrder.parse(raw);

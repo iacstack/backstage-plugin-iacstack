@@ -47,3 +47,5 @@ For new architecture-affecting work, read relevant records and contracts during 
 - [ADR 0030 — Authorized Scaffolder workflows by destination](0030-authorized-scaffolder-flows.md) · Accepted
 
 - [ADR 0031 — Observe an attributed ordinary stack on Controller I6](0031-observe-ordinary-stack-090.md) · Accepted
+
+- [ADR 0032 — Observe Controller 0.9.1 during Backstage 0.5.0 qualification](0032-operational-status-091.md) · Accepted

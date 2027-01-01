@@ -58,7 +58,7 @@ export async function discoverLab(a: Access, connect = client) {
   supported(digest.digest('hex') === lab.managerSHA256);
   const c = await connect(a);
   const discovery = await platformDiscovery(
-    { ...lab, namespace: s.deployment.namespace },
+    { ...lab, namespace: s.deployment.namespace, read091: lab.profile === 'lab-091-read' },
     {
       allowed: async (namespace, name) => {
         const response = await c.call(

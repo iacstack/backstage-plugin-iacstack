@@ -1,3 +1,5 @@
+import { fingerprint } from '../plugins/backend/src/flow';
+import { pins091 } from '../plugins/backend/src/ordinaryProfile';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
@@ -159,6 +161,7 @@ test(
     const reads: string[] = [];
     const catalog = vector('catalog');
     let uid = capabilitiesUID;
+    let modern = false;
     let history: unknown = vector('capabilities').history;
     let review: unknown = { allowed: true };
     let failure: Error | undefined;
@@ -191,6 +194,7 @@ test(
               caps
                 ? {
                     ...vector('capabilities'),
+                    ...(modern ? { controllerVersion: 'v0.9.1' } : {}),
                     history,
                     readyUntil: new Date(Date.now() + 120000).toISOString(),
                   }
@@ -214,6 +218,14 @@ test(
           renderDigest,
         }).map(([k, v]) => ['iacstack.io/composition-' + k, v]),
       );
+      const intent = {
+        uid: liveUID,
+        stack: child.name,
+        namespace,
+        generation: 2,
+        operation: 'apply',
+      };
+      const intentHash = fingerprint(intent);
       return {
         apiVersion: ready.apiVersion,
         kind: 'IaCStack',
@@ -225,11 +237,58 @@ test(
           annotations,
         },
         status: {
+          ...(modern
+            ? {
+                execution: {
+                  phase: 'Applying',
+                  closure: 'Active',
+                  intent,
+                  sequence: 1,
+                  workflowUID: 'workflow-1',
+                  intentHash,
+                  workflow: child.name + '-' + intentHash.slice(0, 16) + '-1',
+                  drift: true,
+                },
+                summary: {
+                  version: 'v1',
+                  stackUID: liveUID,
+                  observedGeneration: 2,
+                  sequence: 1,
+                  workflowUID: 'workflow-1',
+                  evidence: 'Current',
+                  status: 'Applying',
+                  reason: 'DriftDetected',
+                  owner: 'Workflow',
+                  nextAction: 'Wait',
+                  phase: 'Applying',
+                  approval: 'NotApplicable',
+                  delivery: 'NotApplicable',
+                  review: 'NotApplicable',
+                  authorization: 'NotRequested',
+                  closure: 'Active',
+                  effect: 'Unknown',
+                  retry: 'Unknown',
+                  policy: 'Unknown',
+                  outputs: 'Unknown',
+                  comparison: 'Unknown',
+                  executionData: 'Unknown',
+                  drift: 'Detected',
+                  driftCondition: 'DriftDetected',
+                },
+              }
+            : {}),
           get executionHistory() {
             throw Error('unexpected history read');
           },
           observedGeneration: 2,
-          conditions: [{ type: 'Ready', status: 'True', observedGeneration: 2 }],
+          conditions: [
+            {
+              type: modern ? 'DriftDetected' : 'Ready',
+              reason: modern ? 'DriftDetected' : 'Verified',
+              status: 'True',
+              observedGeneration: 2,
+            },
+          ],
         },
       };
     };
@@ -276,6 +335,40 @@ test(
     await store.record(id, row.status);
     const events = await store.timeline(p, id);
     const detail = (viewer = p) => requestDetail(store, viewer, id, repo, connect);
+    await t.test(
+      '0.9.1 existing receipt reads Composition drift without submitIntent',
+      async () => {
+        const target = {
+          ...scope,
+          deployment: { ...scope.deployment, version: 'v0.9.1' },
+          platformLab: { ...profile, ...pins091, profile: 'lab-091-read', managerSHA256: binary },
+        };
+        assert.throws(() => principal(target));
+        const viewer = principal({
+          ...target,
+          grants: [{ ...grant, actions: grant.actions.filter((k) => k !== 'submitIntent') }],
+        });
+        await assert.rejects(prepareLab(viewer, raw, repo, 'lab', connect));
+        modern = true;
+        ready.status.phase = child.phase = 'DriftDetected';
+        child.observedAt = new Date().toISOString();
+        try {
+          const result = await detail(viewer);
+          assert.equal(result.composition?.phase, 'DriftDetected');
+          assert.equal(result.composition?.children[0]?.phase, 'DriftDetected');
+          assert.equal(result.composition?.complete, false);
+          review = { allowed: false };
+          const denied = await detail(viewer);
+          assert.equal(denied.composition?.phase, 'Unknown');
+          assert(!JSON.stringify(denied).includes(child.name));
+        } finally {
+          modern = false;
+          ready.status.phase = child.phase = 'Ready';
+          delete child.observedAt;
+          review = { allowed: true };
+        }
+      },
+    );
     const incomplete = async (reason: string) => {
       const view = await detail();
       assert.equal(view.status, 'accepted');

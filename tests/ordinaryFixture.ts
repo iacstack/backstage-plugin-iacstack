@@ -14,7 +14,7 @@ import { readSettings, session } from '../plugins/backend/src/libraries';
 import { sha256, pathFor } from '../plugins/backend/src/offering';
 import { preloaded } from '../plugins/backend/src/preloaded';
 import { hash } from '../plugins/backend/src/contract';
-import { labRevision } from '../plugins/backend/src/ordinaryProfile';
+import { labRevision, pins091 } from '../plugins/backend/src/ordinaryProfile';
 
 export const date = (seconds = 0) => new Date(Date.now() + 1000 * seconds).toISOString();
 export const actor = 'user:default/ana';
@@ -23,6 +23,7 @@ export async function ordinaryOrder(
   endpoint?: { api: string; caFile: string; tokenFile: string },
   shared = false,
   local?: { capabilitiesUID: string; configRevision: string; moduleRevision: string },
+  modern = false,
 ) {
   const dir = mkdtempSync(tmpdir() + '/ordinary-');
   const db = knex({
@@ -128,6 +129,7 @@ export async function ordinaryOrder(
     tree: '546cbe4a88e8099bb2b0092a7600da9b7323060c',
     vectors: '0b2f1cc2dc20146f25961499741d5a0c07278b7947a6103a4edf2f68d47e6494',
     crds: 'ac79fbccb6998557f2853d9bc0609ccd72b874d35e629709faae4f673e49bc83',
+    ...(modern ? { ...pins091, profile: 'kind-091' } : {}),
     storedVersions: ['v1alpha1'],
     artifacts: {
       platform: 'linux/amd64',
@@ -179,7 +181,12 @@ export async function ordinaryOrder(
       sharedNamespace: true,
       api: endpoint?.api ?? 'https://127.0.0.1:9443',
       caFile: endpoint?.caFile ?? 'unused',
-      deployment: { version: 'v0.9.0', name: 'controller', namespace: 'platform', image },
+      deployment: {
+        version: modern ? 'v0.9.1' : 'v0.9.0',
+        name: 'controller',
+        namespace: 'platform',
+        image,
+      },
       ordinaryStackLab: profile,
       grants: [
         {
@@ -273,7 +280,7 @@ export async function ordinaryOrder(
   const { namespace, cluster } = d;
   const caps = {
     schema: 'iacstack.io/capabilities/v1',
-    controllerVersion: 'v0.9.0',
+    controllerVersion: modern ? 'v0.9.1' : 'v0.9.0',
     configRevision: 'fixture',
     outputContracts: 'v2',
     composition: 'disabled',
@@ -397,6 +404,7 @@ export async function ordinaryFixture(
   cleanup: (fn: () => Promise<void>) => void,
   endpoint?: { api: string; caFile: string; tokenFile: string },
   shared = false,
+  modern = false,
 ) {
   const {
     store,
@@ -429,13 +437,11 @@ export async function ordinaryFixture(
     auth,
     versions,
     sends,
-  } = await ordinaryOrder(cleanup, endpoint, shared);
+  } = await ordinaryOrder(cleanup, endpoint, shared, undefined, modern);
   const uid = randomUUID(),
     workflowUID = randomUUID(),
     commit = 'b'.repeat(40),
-    workflow = 'mail-fixture-1',
     sequence = 1,
-    intentHash = hash('intent'),
     planID = hash('plan'),
     nodeID = 'review',
     previewDigest = hash('preview');
@@ -452,6 +458,13 @@ export async function ordinaryFixture(
     workflowRef: spec.workflowRef,
     sourceRef: spec.sourceRef,
   };
+  const intentHash = modern ? fingerprint(intent) : hash('intent'),
+    workflow = modern
+      ? name.replaceAll('.', '-').slice(0, 44).replace(/-+$/, '') +
+        '-' +
+        intentHash.slice(0, 16) +
+        '-1'
+      : 'mail-fixture-1';
   const attempt = { workflowUID, workflow, sequence, intentHash, intent: fingerprint(intent) };
   const claim = {
     name,

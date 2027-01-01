@@ -59,12 +59,13 @@ export function childBinding(raw: unknown, expected: ObjectRef, owner: z.infer<t
 type Authority = {
   ref: ObjectRef;
   capabilities: unknown;
+  read091?: boolean;
   configRevision: string;
   allows: (action: 'requests.readImpact', ref: ObjectRef) => boolean;
 };
 function read(a: Authority, raw: unknown, now: number) {
   permit(a.allows('requests.readImpact', a.ref));
-  const caps = platformCapabilities(a.capabilities, a.configRevision, now);
+  const caps = platformCapabilities(a.capabilities, a.configRevision, now, a.read091);
   supported(caps.impact);
   const { metadata: m, status } = z
     .object({

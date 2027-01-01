@@ -1,3 +1,4 @@
+import { operationalStatus } from './operationalStatus';
 import { isDeepStrictEqual as equal } from 'node:util';
 import { z } from 'zod';
 import {
@@ -85,7 +86,7 @@ export function installation(s: Scope, tenant: string, catalog: string, destinat
     Date.parse(issued) <= now &&
       now < Date.parse(expires) &&
       Date.parse(expires) - Date.parse(issued) <= 3600000 &&
-      s.deployment.version === 'v0.9.0' &&
+      s.deployment.version === (p.profile === 'kind-091' ? 'v0.9.1' : 'v0.9.0') &&
       s.deployment.image?.endsWith('@sha256:' + p.artifacts.controllerManifest),
   );
   return fingerprint([s.cluster, s.namespace, s.api, s.deployment, identity]);
@@ -139,6 +140,7 @@ export async function ordinaryDiscovery(
       capabilitiesUID: pin.capabilitiesUID,
       configRevision: pin.configRevision,
       audience: 'unused',
+      read091: c.scope.ordinaryStackLab?.profile === 'kind-091',
       pins: [],
     },
     {
@@ -402,7 +404,9 @@ function current(c: Client, raw: unknown, claim: Claim, p: Profile) {
         !x?.approvalState &&
         !x?.acceptedApproval &&
         !x?.approval &&
-        ['ReconcilePending', 'Reconciling'].includes(active[0].type) &&
+        (['ReconcilePending', 'Reconciling'].includes(active[0].type) ||
+          (p.profile === 'kind-091' &&
+            ['ReconcileBlocked', 'Failed', 'Idle'].includes(active[0].type))) &&
         (!x ||
           (x.phase === 'Pending' &&
             x.trigger === 'GitOps' &&
@@ -531,6 +535,19 @@ export async function observeOrdinary(c: Client, claim: Claim, expected: string)
       c.allowed('observeIntent'),
   );
   requireThat(installation(c.scope, p.tenant, p.catalog, p.destination) === expected);
-  platformCapabilities(caps, p.configRevision);
-  return current(c, raw, claim, p);
+  const modern = p.profile === 'kind-091';
+  platformCapabilities(caps, p.configRevision, Date.now(), modern);
+  const original = current(c, raw, claim, p);
+  if (!modern) return original;
+  const operational = operationalStatus(raw);
+  if (operational.evidence !== 'Current') return { state: 'unknown', operational };
+  return {
+    ...original,
+    operational,
+    ...(['Blocked', 'Waiting for dependencies', 'Suspended', 'Waiting for window', 'Idle'].includes(
+      operational.status,
+    )
+      ? { state: 'blocked' }
+      : {}),
+  };
 }

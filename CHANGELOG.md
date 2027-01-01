@@ -2,6 +2,8 @@
 
 ## Unreleased · 0.5.0
 
+- Opt into [read-only 0.9.1 status](docs/controller-profiles.md#operational-status-091) in My Requests. Distinguish plan decisions from delivery, show drift separately and retain the receipt if evidence cannot be confirmed. No new execution or review permissions.
+
 - Use [host navigation](docs/adr/0028-host-navigation.md) for requests, proposals, templates and tasks. Preserve host paths and report missing bindings. Isolate Catalog integration and declare the frontend's public filter types. Strict consumer compatibility remains open.
 - Register confirmed catalog orders before dispatch, reserve names across workers, track individual children and retain uncertain receipts. Read the [journal migration](docs/requests.md) before upgrading.
 - Restrict scope groups by current Catalog membership and immutable UID. Keep the user's individual Kubernetes identity and independent plan decisions.

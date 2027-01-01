@@ -1,4 +1,4 @@
-import { ordinaryProfile, labRevision } from './ordinaryProfile';
+import { ordinaryProfile, labRevision, reader091 } from './ordinaryProfile';
 import { createHash } from 'node:crypto';
 import { publishing } from './publishing';
 import {
@@ -194,6 +194,11 @@ const developmentLab = z
 const labProfile = z.discriminatedUnion('profile', [
   developmentLab,
   developmentLab.extend({
+    ...reader091,
+    profile: z.literal('lab-091-read'),
+    direct: developmentLab.shape.direct.unwrap(),
+  }),
+  developmentLab.extend({
     profile: z.literal('lab-090-direct'),
     revision: z.literal('a9a4388f424331988d95db924b5165f1f4cdeb76'),
     managerSHA256: z.literal('9561e34b36d2f0b17d33acc7071eac66f9cff34f63e89536fdfd7454bda3e4d9'),
@@ -366,7 +371,7 @@ export const settings = z
           s.workflowNamespaces.length ||
           s.publishedLogs.length ||
           s.artifacts.length ||
-          s.deployment.version !== 'v0.9.0' ||
+          s.deployment.version !== (ordinary.profile === 'kind-091' ? 'v0.9.1' : 'v0.9.0') ||
           s.deployment.native ||
           !s.deployment.image?.endsWith('@sha256:' + ordinary.artifacts.controllerManifest) ||
           items.some((t) => t !== s && t.api === s.api && t.namespace === s.namespace) ||
@@ -387,7 +392,7 @@ export const settings = z
         (!/^https:\/\/127\.0\.0\.1:[0-9]+$/.test(s.api) ||
           !s.caFile ||
           s.sharedNamespace ||
-          s.deployment.version !== 'v0.9.0' ||
+          s.deployment.version !== (lab.profile === 'lab-091-read' ? 'v0.9.1' : 'v0.9.0') ||
           s.deployment.native ||
           s.deployment.image ||
           !!s.catalog === !!lab.direct ||
@@ -408,7 +413,7 @@ export const settings = z
                     'observeIntent',
                     'requests.readAttempts',
                     'requests.readImpact',
-                    ...(lab.direct ? ['submitIntent'] : []),
+                    ...(lab.direct && lab.profile !== 'lab-091-read' ? ['submitIntent'] : []),
                   ].includes(v),
               ),
           ))

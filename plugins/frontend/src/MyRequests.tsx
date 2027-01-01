@@ -1,3 +1,4 @@
+import { OperationalStatus, type Operational } from './OperationalStatus.js';
 import { useState, useCallback, useId } from 'react';
 import { useLanguage } from './language.js';
 import { Drift, Guidance, RefreshStatus, StatusBadge, stale, useProgress } from './Progress.js';
@@ -29,6 +30,7 @@ type Detail = Item & {
       id: string;
       name: string;
       phase: string;
+      operational?: Operational;
       observedAt?: string;
       impacts?: {
         source: string;
@@ -79,6 +81,7 @@ type Detail = Item & {
     state: string;
     attempt?: number;
     approval?: string;
+    operational?: Operational;
     policy?: string;
     since?: string;
     outputs?: unknown;
@@ -129,6 +132,7 @@ function terminal(result: View) {
     d.items.every(
       (n) =>
         !n.reason &&
+        (!n.operational || n.operational.evidence === 'Current') &&
         !stale(n.observedAt ?? d.observedAt) &&
         (d.mode === 'git' ? n.correlated || n.sync === 'Synced' : n.status === 'accepted') &&
         (['Verified', 'No changes', 'failed'].includes(n.state) || n.approval === 'Rejected'),
@@ -455,6 +459,9 @@ function RequestView({
                         {t('Observed at')} · {date(child.observedAt)}
                       </small>
                     )}
+                    {child.operational && (
+                      <OperationalStatus data={child.operational} old={stale(child.observedAt)} />
+                    )}{' '}
                     {child.impacts?.map((i) => (
                       <p key={i.source}>
                         {t('Output impact')} · {i.source} · {t(i.assessment)}{' '}
@@ -541,6 +548,7 @@ function RequestView({
                       </>
                     ) : (
                       <>
+                        {n.operational && <OperationalStatus data={n.operational} />}
                         <ol className="ia-timeline">
                           {git && ((!n.correlated && !d.customerFlow) || n.sync) && (
                             <li>
@@ -548,33 +556,35 @@ function RequestView({
                               {n.syncAt && date(n.syncAt)}
                             </li>
                           )}
-                          {n.policy && (
+                          {!n.operational && n.policy && (
                             <li>
                               {t('Policy')} · {text(n.policy)}
                             </li>
                           )}
-                          {n.approval && (
+                          {!n.operational && n.approval && (
                             <li>
                               {t('Plan decision')} · {badge(n.approval)}
                             </li>
                           )}
-                          <li>
-                            Controller · {badge(n.state)}
-                            {n.attempt !== undefined && (
-                              <>
-                                {' '}
-                                · {t('Attempt')} {n.attempt}
-                              </>
-                            )}
-                            {n.since && <> · {date(n.since)}</>}
-                          </li>
+                          {!n.operational && (
+                            <li>
+                              Controller · {badge(n.state)}
+                              {n.attempt !== undefined && (
+                                <>
+                                  {' '}
+                                  · {t('Attempt')} {n.attempt}
+                                </>
+                              )}
+                              {n.since && <> · {date(n.since)}</>}
+                            </li>
+                          )}
                           {n.drift && (
                             <li>
                               {t('Drift')} · <Drift value={n.drift} />
                             </li>
                           )}
                         </ol>
-                        {n.approval === 'Pending' && (
+                        {!n.operational && n.approval === 'Pending' && (
                           <p>
                             {t(
                               d.customerFlow

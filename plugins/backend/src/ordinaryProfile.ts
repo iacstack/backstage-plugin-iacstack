@@ -8,7 +8,7 @@ const positive = z.number().int().positive().safe();
 // Protected operator input only. Digests of local builds are not release pins.
 // The installer verifies pod ownership, image IDs, RBAC and CRD storage outside
 // the user's named GET permissions. A lease may renew for the same inventory.
-export const ordinaryProfile = z.strictObject({
+const i6 = z.strictObject({
   profile: z.literal('kind-i6'),
   tenant: label,
   catalog: label,
@@ -56,6 +56,24 @@ export const ordinaryProfile = z.strictObject({
     reviewDigest: z.literal(true),
   }),
 });
+
+// Controller source, tree, conformance checksums and sorted chart CRDs.
+export const pins091 = {
+  revision: 'e3cbceca50215bbf98cae864b545e41b080d6eb9',
+  tree: '66b8f2510e8e62f9ef6555369a7307aeaecd42af',
+  vectors: 'ad339e942246a543538008e8a4379a82491dabaccd97baae37ac9ffb67e6c471',
+  crds: '2f34dcc89d071e41d3d58c645ab34349f66bf1f3d54af0a2059d878eacc21bcd',
+} as const;
+export const reader091 = {
+  revision: z.literal(pins091.revision),
+  tree: z.literal(pins091.tree),
+  vectors: z.literal(pins091.vectors),
+  crds: z.literal(pins091.crds),
+};
+export const ordinaryProfile = z.discriminatedUnion('profile', [
+  i6,
+  i6.extend({ ...reader091, profile: z.literal('kind-091') }),
+]);
 
 // An independent observer links the actual admitted spec and the first
 // Controller attempt to the immutable flow. Never infer a UID by stack name.
